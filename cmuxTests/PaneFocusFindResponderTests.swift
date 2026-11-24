@@ -33,6 +33,7 @@ struct PaneFocusFindResponderTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             window.orderOut(nil)
             window.close()
@@ -120,6 +121,7 @@ struct PaneFocusFindResponderTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             window.orderOut(nil)
             window.close()
@@ -281,6 +283,7 @@ struct PaneFocusFindResponderTests {
             contentRect: NSRect(x: 0, y: 0, width: 420, height: 240),
             styleMask: [.titled, .closable], backing: .buffered, defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             window.orderOut(nil)
             window.close()
@@ -326,10 +329,12 @@ struct PaneFocusFindResponderTests {
     }
 
     private func makeWindow() -> NSWindow {
-        NSWindow(
+        let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 420, height: 240),
             styleMask: [.titled, .closable], backing: .buffered, defer: false
         )
+        window.isReleasedWhenClosed = false
+        return window
     }
 
     private func attachPreview(to panel: MarkdownPanel, in window: NSWindow) -> MarkdownWebView {
@@ -358,6 +363,7 @@ struct PaneFocusFindResponderTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             window.orderOut(nil)
             window.close()
