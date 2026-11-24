@@ -829,6 +829,7 @@ C0DE71B10000000000000001 /* AppDelegate+AgentChatNotifications.swift in Sources 
 		A5001420 /* MarkdownPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5001418 /* MarkdownPanel.swift */; };
 		A50014F2 /* MarkdownPanelFileLinkResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = A50014F0 /* MarkdownPanelFileLinkResolver.swift */; };
 		D3664002D3664002D3664002 /* MarkdownPanelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3664001D3664001D3664001 /* MarkdownPanelTests.swift */; };
+		A031962426E6467A475AF58A /* CommandClickMarkdownFileLocationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AF74990A052638B601B1E4B /* CommandClickMarkdownFileLocationTests.swift */; };
 		76FDB8406F4B466AE9E38CB5 /* MarkdownViewerNavigationPolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D31CD62D7CC8C2B5CF68DE2 /* MarkdownViewerNavigationPolicyTests.swift */; };
 		B8D658FEEB092E5EDC3CC5E6 /* MarkdownRemoteImageApprovalsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BF24587E8005C87CCAAC26C /* MarkdownRemoteImageApprovalsTests.swift */; };
 		A5001421 /* MarkdownPanelView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5001419 /* MarkdownPanelView.swift */; };
@@ -2447,6 +2448,7 @@ C0DE71B10000000000000002 /* AppDelegate+AgentChatNotifications.swift */ = {isa =
 		A5001418 /* MarkdownPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Panels/MarkdownPanel.swift; sourceTree = "<group>"; };
 		A50014F0 /* MarkdownPanelFileLinkResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Panels/MarkdownPanelFileLinkResolver.swift; sourceTree = "<group>"; };
 		D3664001D3664001D3664001 /* MarkdownPanelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownPanelTests.swift; sourceTree = "<group>"; };
+		4AF74990A052638B601B1E4B /* CommandClickMarkdownFileLocationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandClickMarkdownFileLocationTests.swift; sourceTree = "<group>"; };
 		6D31CD62D7CC8C2B5CF68DE2 /* MarkdownViewerNavigationPolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownViewerNavigationPolicyTests.swift; sourceTree = "<group>"; };
 		9BF24587E8005C87CCAAC26C /* MarkdownRemoteImageApprovalsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownRemoteImageApprovalsTests.swift; sourceTree = "<group>"; };
 		A5001419 /* MarkdownPanelView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Panels/MarkdownPanelView.swift; sourceTree = "<group>"; };
@@ -4743,6 +4745,7 @@ C0DE71B10000000000000002 /* AppDelegate+AgentChatNotifications.swift */ = {isa =
 				D7470001D7470001D7470001 /* MarkdownLinkBoundaryRegressionTests.swift */,
 				D6069001D6069001D6069001 /* MarkdownMermaidZoomTests.swift */,
 				D3664001D3664001D3664001 /* MarkdownPanelTests.swift */,
+				4AF74990A052638B601B1E4B /* CommandClickMarkdownFileLocationTests.swift */,
 				6D31CD62D7CC8C2B5CF68DE2 /* MarkdownViewerNavigationPolicyTests.swift */,
 				9BF24587E8005C87CCAAC26C /* MarkdownRemoteImageApprovalsTests.swift */,
 				D1136201D1136201D1136201 /* PaneFocusFindResponderTests.swift */,
@@ -6711,6 +6714,7 @@ C0DE71B10000000000000002 /* AppDelegate+AgentChatNotifications.swift */ = {isa =
 				D7470002D7470002D7470002 /* MarkdownLinkBoundaryRegressionTests.swift in Sources */,
 				D6069002D6069002D6069002 /* MarkdownMermaidZoomTests.swift in Sources */,
 				D3664002D3664002D3664002 /* MarkdownPanelTests.swift in Sources */,
+				A031962426E6467A475AF58A /* CommandClickMarkdownFileLocationTests.swift in Sources */,
 				76FDB8406F4B466AE9E38CB5 /* MarkdownViewerNavigationPolicyTests.swift in Sources */,
 				B8D658FEEB092E5EDC3CC5E6 /* MarkdownRemoteImageApprovalsTests.swift in Sources */,
 					7490A0017490A0017490A001 /* MemoryPressureMonitorTests.swift in Sources */,

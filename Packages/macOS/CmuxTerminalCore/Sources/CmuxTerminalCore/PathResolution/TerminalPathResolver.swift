@@ -105,4 +105,98 @@ public struct TerminalPathResolver: Sendable {
         guard URL(string: trimmed)?.scheme == nil else { return nil }
         return resolveQuicklookPath(trimmed, cwd: cwd)
     }
+
+    /// Resolves an open-URL request payload to an existing local file,
+    /// keeping a trailing `:line` or `:line:column` location.
+    ///
+    /// The resolver tries the literal file spelling before interpreting a
+    /// trailing `:line` or `:line:column` suffix. This keeps legitimate file
+    /// names such as `report:42` addressable while still accepting the form
+    /// emitted by compilers, test runners, and coding agents (`notes.md:12`).
+    /// Local `file://` URLs are accepted; URL schemes for remote or non-file
+    /// resources are left to the URL router.
+    ///
+    /// - Parameters:
+    ///   - rawText: The raw open-URL text from the runtime.
+    ///   - cwd: The surface's working directory.
+    /// - Returns: The first existing reference, or `nil`.
+    public func resolveOpenURLFileReference(
+        _ rawText: String,
+        cwd: String?
+    ) -> TerminalFileReference? {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        for token in trimmed.pathResolutionCandidates() {
+            let normalizedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !normalizedToken.isEmpty else { continue }
+
+            if let path = localFilePath(for: normalizedToken),
+               let resolvedPath = resolveQuicklookPath(path, cwd: cwd) {
+                return TerminalFileReference(path: resolvedPath)
+            }
+
+            guard let location = parseLocationSuffix(in: normalizedToken),
+                  let path = localFilePath(for: location.path),
+                  let resolvedPath = resolveQuicklookPath(path, cwd: cwd) else {
+                continue
+            }
+            return TerminalFileReference(
+                path: resolvedPath,
+                line: location.line,
+                column: location.column
+            )
+        }
+
+        return nil
+    }
+
+    private func localFilePath(for token: String) -> String? {
+        guard let url = URL(string: token), let scheme = url.scheme else {
+            return token
+        }
+
+        if scheme.caseInsensitiveCompare("file") == .orderedSame {
+            guard url.host == nil || url.host?.isEmpty == true || url.host == "localhost" else {
+                return nil
+            }
+            return url.path
+        }
+        // A bare `report:42` or `notes.md:12:4` parses as a URL whose scheme is
+        // the file name. Only that shape (a name followed by `:digits` groups)
+        // is probed on disk as a path; every other scheme (`mailto:`,
+        // `https://`, `vscode:`) stays a URL.
+        guard let colon = token.firstIndex(of: ":") else { return nil }
+        let afterName = token[token.index(after: colon)...]
+        let isNameWithLocation = !afterName.isEmpty
+            && afterName.allSatisfy { $0.isASCII && ($0.isNumber || $0 == ":") }
+        return isNameWithLocation ? token : nil
+    }
+
+    private func parseLocationSuffix(
+        in token: String
+    ) -> (path: String, line: Int, column: Int?)? {
+        guard let lastColon = token.lastIndex(of: ":") else { return nil }
+        let lastComponent = String(token[token.index(after: lastColon)...])
+        guard let lastNumber = positiveInteger(lastComponent) else { return nil }
+
+        let pathWithLine = String(token[..<lastColon])
+        guard let lineColon = pathWithLine.lastIndex(of: ":") else {
+            return (pathWithLine, lastNumber, nil)
+        }
+
+        let lineComponent = String(pathWithLine[pathWithLine.index(after: lineColon)...])
+        guard let lineNumber = positiveInteger(lineComponent) else {
+            return (pathWithLine, lastNumber, nil)
+        }
+
+        let path = String(pathWithLine[..<lineColon])
+        guard !path.isEmpty else { return nil }
+        return (path, lineNumber, lastNumber)
+    }
+
+    private func positiveInteger(_ rawValue: String) -> Int? {
+        guard let value = Int(rawValue), value > 0 else { return nil }
+        return value
+    }
 }

@@ -3342,7 +3342,10 @@ class GhosttyApp {
                         workspace: workspace,
                         surfaceId: termSurface.id
                     )
-                    guard let resolvedPath = TerminalPathResolver().resolveOpenURLFilePath(trimmedUrlString, cwd: cwd) else {
+                    // `notes.md:12` names no file on disk; a Markdown file
+                    // with a location still opens in the Markdown viewer.
+                    guard let resolvedPath = TerminalPathResolver().resolveOpenURLFilePath(trimmedUrlString, cwd: cwd)
+                        ?? CommandClickFileOpenRouter.markdownPathForFileLocation(trimmedUrlString, cwd: cwd) else {
                         return (false, nil)
                     }
                     guard CommandClickFileOpenRouter.shouldRouteInCmux(path: resolvedPath) else {
