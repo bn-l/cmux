@@ -1875,6 +1875,24 @@
             "diffViewerOpenFileSearch": {
               "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
             },
+            "diffViewerScrollHalfPageDown": {
+              "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
+            },
+            "diffViewerScrollHalfPageUp": {
+              "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
+            },
+            "diffViewerScrollDownEmacs": {
+              "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
+            },
+            "diffViewerScrollUpEmacs": {
+              "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
+            },
+            "diffViewerNextFile": {
+              "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
+            },
+            "diffViewerPreviousFile": {
+              "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
+            },
             "diffViewerNextHunk": {
               "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
             },
@@ -1922,6 +1940,24 @@
           "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
         },
         "diffViewerOpenFileSearch": {
+          "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
+        },
+        "diffViewerScrollHalfPageDown": {
+          "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
+        },
+        "diffViewerScrollHalfPageUp": {
+          "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
+        },
+        "diffViewerScrollDownEmacs": {
+          "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
+        },
+        "diffViewerScrollUpEmacs": {
+          "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
+        },
+        "diffViewerNextFile": {
+          "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
+        },
+        "diffViewerPreviousFile": {
           "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
         },
         "diffViewerNextHunk": {
@@ -2243,6 +2279,12 @@
         "diffViewerScrollToBottom",
         "diffViewerScrollToTop",
         "diffViewerOpenFileSearch",
+        "diffViewerScrollHalfPageDown",
+        "diffViewerScrollHalfPageUp",
+        "diffViewerScrollDownEmacs",
+        "diffViewerScrollUpEmacs",
+        "diffViewerNextFile",
+        "diffViewerPreviousFile",
         "diffViewerNextHunk",
         "diffViewerPreviousHunk"
       ],
