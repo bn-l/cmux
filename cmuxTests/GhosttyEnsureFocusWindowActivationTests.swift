@@ -13,7 +13,9 @@ final class GhosttyEnsureFocusWindowActivationTests: XCTestCase {
         let activeManager = TabManager()
         let otherManager = TabManager()
         let targetWindow = NSWindow()
+        targetWindow.isReleasedWhenClosed = false
         let otherWindow = NSWindow()
+        otherWindow.isReleasedWhenClosed = false
 
         XCTAssertTrue(
             shouldAllowEnsureFocusWindowActivation(
@@ -38,6 +40,7 @@ final class GhosttyEnsureFocusWindowActivationTests: XCTestCase {
     func testAllowsActivationWhenAppHasNoKeyAndNoMainWindow() {
         let targetManager = TabManager()
         let targetWindow = NSWindow()
+        targetWindow.isReleasedWhenClosed = false
 
         XCTAssertTrue(
             shouldAllowEnsureFocusWindowActivation(

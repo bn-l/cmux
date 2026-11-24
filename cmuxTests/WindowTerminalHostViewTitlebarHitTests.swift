@@ -17,6 +17,7 @@ struct WindowTerminalHostViewTitlebarHitTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         let contentView = try #require(window.contentView, "Expected window content view")
         let container = try #require(contentView.superview, "Expected window content container")
@@ -49,6 +50,7 @@ struct WindowTerminalHostViewTitlebarHitTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         let contentView = try #require(window.contentView, "Expected window content view")
         let container = try #require(contentView.superview, "Expected window content container")
@@ -92,6 +94,7 @@ struct WindowTerminalHostViewTitlebarHitTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.identifier = NSUserInterfaceItemIdentifier("cmux.main.test")
         defer { window.orderOut(nil) }
         let contentView = try #require(window.contentView, "Expected window content view")
@@ -123,6 +126,7 @@ struct WindowTerminalHostViewTitlebarHitTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         let contentView = try #require(window.contentView, "Expected window content view")
         let container = try #require(contentView.superview, "Expected window content container")

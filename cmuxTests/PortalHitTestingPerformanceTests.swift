@@ -67,6 +67,7 @@ struct PortalHitTestingPerformanceTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         let contentView = try #require(window.contentView)
@@ -105,6 +106,7 @@ struct PortalHitTestingPerformanceTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         let contentView = try #require(window.contentView)
@@ -165,6 +167,7 @@ struct PortalHitTestingPerformanceTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         let contentView = try #require(window.contentView)
@@ -211,6 +214,7 @@ struct PortalHitTestingPerformanceTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         let contentView = try #require(window.contentView)
@@ -262,6 +266,7 @@ struct PortalHitTestingPerformanceTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         let contentView = try #require(window.contentView)
@@ -301,6 +306,7 @@ struct PortalHitTestingPerformanceTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         let contentView = try #require(window.contentView)
@@ -342,6 +348,7 @@ struct PortalHitTestingPerformanceTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         let contentView = try #require(window.contentView)

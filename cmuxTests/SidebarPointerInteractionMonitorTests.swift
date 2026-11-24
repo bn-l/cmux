@@ -14,6 +14,7 @@ import Testing
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.acceptsMouseMovedEvents = false
         let scrollView = NSScrollView(frame: window.contentView?.bounds ?? .zero)
         window.contentView = scrollView
@@ -39,6 +40,7 @@ import Testing
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.acceptsMouseMovedEvents = false
         let scrollView = NSScrollView(frame: window.contentView?.bounds ?? .zero)
         window.contentView = scrollView

@@ -1351,12 +1351,14 @@ final class WindowBrowserHostViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        firstWindow.isReleasedWhenClosed = false
         let secondWindow = NSWindow(
             contentRect: NSRect(x: 32, y: 32, width: 420, height: 260),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
+        secondWindow.isReleasedWhenClosed = false
         defer {
             secondWindow.orderOut(nil)
             firstWindow.orderOut(nil)
@@ -1384,6 +1386,7 @@ final class WindowBrowserHostViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -1443,6 +1446,7 @@ final class WindowBrowserHostViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -1567,6 +1571,7 @@ final class WindowBrowserHostViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -1652,6 +1657,7 @@ final class WindowBrowserHostViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -1722,6 +1728,7 @@ final class WindowBrowserHostViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -1775,6 +1782,7 @@ final class WindowBrowserHostViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -1835,6 +1843,7 @@ final class WindowBrowserHostViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -1909,6 +1918,7 @@ final class WindowBrowserHostViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -1967,6 +1977,7 @@ final class WindowBrowserHostViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -2026,6 +2037,7 @@ final class WindowBrowserHostViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -2131,6 +2143,7 @@ final class BrowserPanelHostContainerViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -2177,6 +2190,7 @@ final class BrowserPanelHostContainerViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -2229,6 +2243,7 @@ final class BrowserPanelHostContainerViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -2268,6 +2283,7 @@ final class BrowserPanelHostContainerViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -2319,6 +2335,7 @@ final class BrowserPanelHostContainerViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -2375,6 +2392,7 @@ final class BrowserPanelHostContainerViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -2426,6 +2444,7 @@ final class BrowserPanelHostContainerViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -2486,6 +2505,7 @@ final class BrowserPanelHostContainerViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -2535,6 +2555,7 @@ final class BrowserPanelHostContainerViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -2580,6 +2601,7 @@ final class BrowserPanelHostContainerViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -2659,6 +2681,7 @@ final class BrowserPanelHostContainerViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -2712,6 +2735,7 @@ final class BrowserPanelHostContainerViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -2941,6 +2965,7 @@ final class BrowserWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         let portal = WindowBrowserPortal(window: window)
         _ = portal.webViewAtWindowPoint(NSPoint(x: 1, y: 1))
@@ -2998,6 +3023,7 @@ final class BrowserWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
         let portal = WindowBrowserPortal(window: window)
@@ -3031,6 +3057,7 @@ final class BrowserWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
         let portal = WindowBrowserPortal(window: window)
@@ -3091,6 +3118,7 @@ final class BrowserWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
         let portal = WindowBrowserPortal(window: window)
@@ -3134,6 +3162,7 @@ final class BrowserWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
 
@@ -3188,6 +3217,7 @@ final class BrowserWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
         let portal = WindowBrowserPortal(window: window)
@@ -3232,6 +3262,7 @@ final class BrowserWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
         let portal = WindowBrowserPortal(window: window)
@@ -3268,6 +3299,7 @@ final class BrowserWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
         let portal = WindowBrowserPortal(window: window)
@@ -3308,6 +3340,7 @@ final class BrowserWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
         let portal = WindowBrowserPortal(window: window)
@@ -3374,6 +3407,7 @@ final class BrowserWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
         let portal = WindowBrowserPortal(window: window)
@@ -3444,6 +3478,7 @@ final class BrowserWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
         let portal = WindowBrowserPortal(window: window)
@@ -3497,6 +3532,7 @@ final class BrowserWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
         let portal = WindowBrowserPortal(window: window)
@@ -3576,6 +3612,7 @@ final class BrowserWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
         let portal = WindowBrowserPortal(window: window)
@@ -3646,6 +3683,7 @@ final class BrowserWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
         guard let contentView = window.contentView else {
@@ -3691,6 +3729,7 @@ final class BrowserWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
         let portal = WindowBrowserPortal(window: window)
@@ -3760,6 +3799,7 @@ final class BrowserWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
         let portal = WindowBrowserPortal(window: window)
@@ -3791,6 +3831,7 @@ final class BrowserWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
         let portal = WindowBrowserPortal(window: window)
@@ -3840,6 +3881,7 @@ final class BrowserWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
         let portal = WindowBrowserPortal(window: window)
@@ -3893,6 +3935,7 @@ final class BrowserWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
         let portal = WindowBrowserPortal(window: window)
@@ -3951,6 +3994,7 @@ final class BrowserWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
         let portal = WindowBrowserPortal(window: window)
@@ -4006,6 +4050,7 @@ final class BrowserWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
         guard let contentView = window.contentView else {
@@ -4031,6 +4076,7 @@ final class BrowserWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
         guard let contentView = window.contentView else {
@@ -4066,6 +4112,7 @@ final class BrowserWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
         let portal = WindowBrowserPortal(window: window)
@@ -4206,6 +4253,7 @@ final class OmnibarNativeTextFieldCaretTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.contentView = NSView(frame: window.contentRect(forFrameRect: window.frame))
         return window
     }

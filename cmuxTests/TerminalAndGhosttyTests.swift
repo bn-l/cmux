@@ -1000,6 +1000,7 @@ final class TerminalOffscreenStartupTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             panel.hostedView.removeFromSuperview()
             panel.surface.teardownSurface()
@@ -2427,6 +2428,7 @@ final class TerminalNotificationDirectInteractionTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.contentView = NSView(frame: window.contentRect(forFrameRect: window.frame))
         return window
     }
@@ -3231,12 +3233,14 @@ final class WindowTerminalHostViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        firstWindow.isReleasedWhenClosed = false
         let secondWindow = NSWindow(
             contentRect: NSRect(x: 32, y: 32, width: 420, height: 260),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
+        secondWindow.isReleasedWhenClosed = false
         defer {
             secondWindow.orderOut(nil)
             firstWindow.orderOut(nil)
@@ -3270,6 +3274,7 @@ final class WindowTerminalHostViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView,
               let container = contentView.superview else {
@@ -3333,6 +3338,7 @@ final class WindowTerminalHostViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -3390,6 +3396,7 @@ final class WindowTerminalHostViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -3557,6 +3564,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         guard let contentView = window.contentView else {
@@ -3618,6 +3626,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         guard let contentView = window.contentView else {
@@ -3709,6 +3718,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         guard let contentView = window.contentView else {
@@ -3796,6 +3806,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         guard let contentView = window.contentView else {
@@ -3842,6 +3853,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         guard let contentView = window.contentView else {
@@ -3902,6 +3914,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             appDelegate.unregisterMainWindowContextForTesting(windowId: windowId)
             appDelegate.tabManager = originalTabManager
@@ -3982,6 +3995,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             GhosttyNSView.debugGhosttySurfaceKeyEventObserver = nil
             window.orderOut(nil)
@@ -4111,6 +4125,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         guard let contentView = window.contentView else {
@@ -4177,6 +4192,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         let portal = WindowTerminalPortal(window: window)
 
@@ -4213,6 +4229,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         let portal = WindowTerminalPortal(window: window)
 
@@ -4283,6 +4300,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let portal = WindowTerminalPortal(window: window)
         _ = portal.viewAtWindowPoint(NSPoint(x: 1, y: 1))
 
@@ -4312,6 +4330,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
 
@@ -4361,6 +4380,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
 
         _ = TerminalWindowPortalRegistry.viewAtWindowPoint(NSPoint(x: 1, y: 1), in: window)
         XCTAssertEqual(TerminalWindowPortalRegistry.debugPortalCount(), baseline + 1)
@@ -4376,6 +4396,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let portal = WindowTerminalPortal(window: window)
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -4411,6 +4432,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
 
@@ -4476,6 +4498,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let portal = WindowTerminalPortal(window: window)
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -4508,6 +4531,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let portal = WindowTerminalPortal(window: window)
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -4537,6 +4561,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let portal = WindowTerminalPortal(window: window)
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -4578,6 +4603,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let portal = WindowTerminalPortal(window: window)
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -4618,6 +4644,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         let portal = WindowTerminalPortal(window: window)
@@ -4662,6 +4689,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: window)
             window.orderOut(nil)
@@ -4736,6 +4764,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: window)
             window.orderOut(nil)
@@ -4819,6 +4848,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: window)
             window.orderOut(nil)
@@ -4903,6 +4933,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: window)
             window.orderOut(nil)
@@ -4986,6 +5017,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        firstWindow.isReleasedWhenClosed = false
         defer {
             NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: firstWindow)
             firstWindow.orderOut(nil)
@@ -4997,6 +5029,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        secondWindow.isReleasedWhenClosed = false
         defer {
             NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: secondWindow)
             secondWindow.orderOut(nil)

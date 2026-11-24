@@ -51,6 +51,7 @@ final class WindowGlassEffectTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.contentView = originalContentView
 
         let glassEffect = WindowGlassEffect()
@@ -91,6 +92,7 @@ final class WindowGlassEffectTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.contentView = originalContentView
 
         glassEffect.apply(to: window, tintColor: .black, style: .clear)
@@ -133,6 +135,7 @@ final class WindowAccessorTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let coordinator = WindowAccessor.Coordinator()
 
         XCTAssertTrue(coordinator.shouldInvoke(window: window, dedupeByWindow: true, refreshID: "glass-off"))
@@ -149,6 +152,7 @@ final class WindowAccessorTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let coordinator = WindowAccessor.Coordinator()
 
         XCTAssertTrue(coordinator.shouldInvoke(window: window, dedupeByWindow: false, refreshID: "same"))
@@ -187,6 +191,7 @@ final class MainWindowFocusRedrawTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.identifier = NSUserInterfaceItemIdentifier("cmux.main.\(windowId.uuidString)")
         window.contentView = contentView
         defer {
@@ -222,6 +227,7 @@ final class AppDelegateWindowContextRoutingTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.identifier = NSUserInterfaceItemIdentifier("cmux.main.\(id.uuidString)")
         return window
     }
@@ -812,6 +818,7 @@ final class WindowDragHandleHitTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -875,6 +882,7 @@ final class WindowDragHandleHitTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.identifier = NSUserInterfaceItemIdentifier("cmux.main.test")
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
@@ -917,6 +925,7 @@ final class WindowDragHandleHitTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.identifier = NSUserInterfaceItemIdentifier("cmux.main.test")
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
@@ -1094,6 +1103,7 @@ final class WindowDragHandleHitTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -1144,6 +1154,7 @@ final class WindowDragHandleHitTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -1180,6 +1191,7 @@ final class WindowDragHandleHitTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -1200,6 +1212,7 @@ final class WindowDragHandleHitTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        foreignWindow.isReleasedWhenClosed = false
         defer { foreignWindow.orderOut(nil) }
 
         XCTAssertFalse(
@@ -1245,6 +1258,7 @@ final class WindowDragHandleHitTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -1276,6 +1290,7 @@ final class WindowDragHandleHitTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -1310,6 +1325,7 @@ final class WindowDragHandleHitTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.identifier = NSUserInterfaceItemIdentifier("cmux.main.test")
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
@@ -1346,6 +1362,7 @@ final class WindowDragHandleHitTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.identifier = NSUserInterfaceItemIdentifier("cmux.main.test")
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
@@ -1611,6 +1628,7 @@ final class WindowDragHandleHitTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        outerWindow.isReleasedWhenClosed = false
         defer { outerWindow.orderOut(nil) }
         guard let outerContentView = outerWindow.contentView else {
             XCTFail("Expected outer content view")
@@ -1629,6 +1647,7 @@ final class WindowDragHandleHitTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        nestedWindow.isReleasedWhenClosed = false
         defer { nestedWindow.orderOut(nil) }
         guard let nestedContentView = nestedWindow.contentView else {
             XCTFail("Expected nested content view")
@@ -1718,6 +1737,7 @@ final class WindowDragHandleHitTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -1833,6 +1853,7 @@ final class MainWindowDragBehaviorTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         window.isMovable = true
         window.isMovableByWindowBackground = true
@@ -1989,12 +2010,14 @@ struct FullscreenControlsPlacementTests {
 @MainActor
 final class FolderWindowMoveSuppressionTests: XCTestCase {
     private func makeWindow() -> NSWindow {
-        NSWindow(
+        let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 320, height: 180),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
+        return window
     }
 
     func testSuppressionTracksMovableWindowWithoutChangingMovability() {
@@ -2130,6 +2153,7 @@ final class WindowMoveSuppressionHitPathTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let contentView = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = contentView
         return (window, contentView)
@@ -2396,6 +2420,7 @@ final class FilePreviewPDFChromeTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.contentView = hostView
         hostView.addSubview(container)
         NSLayoutConstraint.activate([
@@ -3647,6 +3672,7 @@ final class FilePreviewPanelTextSavingTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let scrollView = NSScrollView(frame: window.contentView?.bounds ?? .zero)
         scrollView.autoresizingMask = [.width, .height]
         window.contentView?.addSubview(scrollView)
@@ -3918,6 +3944,7 @@ final class TmuxWorkspacePaneOverlayTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         guard let contentView = window.contentView else {

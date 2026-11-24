@@ -128,6 +128,7 @@ final class WorkspaceSplitStartupCommandTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         let contentView = try XCTUnwrap(window.contentView)

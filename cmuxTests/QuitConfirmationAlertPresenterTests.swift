@@ -51,6 +51,7 @@ struct QuitConfirmationAlertPresenterTests {
             backing: .buffered,
             defer: false
         )
+        hostWindow.isReleasedWhenClosed = false
 
         var completedResponse: NSApplication.ModalResponse?
         var completedSuppressionState: NSControl.StateValue?

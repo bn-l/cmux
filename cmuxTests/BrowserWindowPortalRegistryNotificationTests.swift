@@ -60,6 +60,7 @@ struct BrowserWindowPortalRegistryNotificationTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
         let contentView = try #require(window.contentView)
@@ -129,6 +130,7 @@ struct BrowserWindowPortalRegistryNotificationTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.contentView = contentView
         defer { window.orderOut(nil) }
         window.orderFrontRegardless()
@@ -140,6 +142,7 @@ struct BrowserWindowPortalRegistryNotificationTests {
             backing: .buffered,
             defer: false
         )
+        unrelatedWindow.isReleasedWhenClosed = false
         unrelatedWindow.contentView = unrelatedContentView
         defer { unrelatedWindow.orderOut(nil) }
         unrelatedWindow.orderFrontRegardless()
@@ -184,6 +187,7 @@ struct BrowserWindowPortalRegistryNotificationTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.contentView = contentView
         defer { window.orderOut(nil) }
         window.orderFrontRegardless()
@@ -225,6 +229,7 @@ struct BrowserWindowPortalRegistryNotificationTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
         let contentView = try #require(window.contentView)

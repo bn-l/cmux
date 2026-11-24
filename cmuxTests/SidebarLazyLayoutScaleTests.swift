@@ -208,6 +208,7 @@ final class SidebarLazyLayoutScaleTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         // ARC owns this window; without this, close() performs AppKit's own
         // release on top of ARC's and the double-release SEGVs the test host
         // at the next autorelease-pool pop (zombies: "-[NSKVONotifying_NSWindow

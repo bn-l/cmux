@@ -1377,6 +1377,7 @@ final class NotificationDockBadgeTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
 
         var openedURL: URL?
         store.configureNotificationSettingsPromptHooksForTesting(

@@ -593,6 +593,7 @@ struct NotificationsPopoverAnchorPolicyTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             Issue.record("Expected content view")
@@ -622,6 +623,7 @@ struct NotificationsPopoverAnchorPolicyTests {
             backing: .buffered,
             defer: false
         )
+        sourceWindow.isReleasedWhenClosed = false
         defer { sourceWindow.orderOut(nil) }
         let otherWindow = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 220, height: 80),
@@ -629,6 +631,7 @@ struct NotificationsPopoverAnchorPolicyTests {
             backing: .buffered,
             defer: false
         )
+        otherWindow.isReleasedWhenClosed = false
         defer { otherWindow.orderOut(nil) }
         guard let sourceContentView = sourceWindow.contentView,
               let otherContentView = otherWindow.contentView else {
@@ -654,6 +657,7 @@ struct NotificationsPopoverAnchorPolicyTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             Issue.record("Expected content view")

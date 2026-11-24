@@ -1172,6 +1172,7 @@ final class AppDelegateShortcutRoutingTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.identifier = NSUserInterfaceItemIdentifier("cmux.main.\(windowId.uuidString)")
 
         let tabManager = TabManager()
@@ -6184,6 +6185,7 @@ final class AppDelegateShortcutRoutingTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        probeWindow.isReleasedWhenClosed = false
         let contentView = NSView(frame: probeWindow.contentRect(forFrameRect: probeWindow.frame))
         let probeView = GhosttyCommandEquivalentProbeView(frame: NSRect(x: 0, y: 0, width: 200, height: 120))
 
@@ -6233,6 +6235,7 @@ final class AppDelegateShortcutRoutingTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        probeWindow.isReleasedWhenClosed = false
         let contentView = NSView(frame: probeWindow.contentRect(forFrameRect: probeWindow.frame))
         let probeView = GhosttyCommandEquivalentProbeView(frame: NSRect(x: 0, y: 0, width: 200, height: 120))
         let menuProbe = MenuActionProbe()
@@ -6289,6 +6292,7 @@ final class AppDelegateShortcutRoutingTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        probeWindow.isReleasedWhenClosed = false
         let contentView = NSView(frame: probeWindow.contentRect(forFrameRect: probeWindow.frame))
         let focusableView = FocusableTestView(frame: NSRect(x: 0, y: 0, width: 200, height: 120))
         let menuProbe = MenuActionProbe()
@@ -6520,6 +6524,7 @@ final class AppDelegateShortcutRoutingTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        probeWindow.isReleasedWhenClosed = false
         let contentView = NSView(frame: probeWindow.contentRect(forFrameRect: probeWindow.frame))
         let focusableView = FocusableTestView(frame: NSRect(x: 0, y: 0, width: 200, height: 120))
         let menuProbe = MenuActionProbe()
@@ -6579,6 +6584,7 @@ final class AppDelegateShortcutRoutingTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        probeWindow.isReleasedWhenClosed = false
         let contentView = NSView(frame: probeWindow.contentRect(forFrameRect: probeWindow.frame))
         let recorder = ShortcutRecorderNSButton(frame: NSRect(x: 0, y: 0, width: 160, height: 28))
         let menuProbe = MenuActionProbe()
@@ -6991,6 +6997,7 @@ final class AppDelegateShortcutRoutingTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        hostWindow.isReleasedWhenClosed = false
         let contentView = NSView(frame: NSRect(x: 0, y: 0, width: 320, height: 80))
         let otherView = FocusableTestView(frame: NSRect(x: 0, y: 40, width: 320, height: 40))
         let textView = TextBoxInputTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 30))

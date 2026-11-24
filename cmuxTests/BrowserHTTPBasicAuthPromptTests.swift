@@ -113,6 +113,7 @@ struct BrowserHTTPBasicAuthPromptTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
 
         let handled = browserHandleHTTPBasicAuthenticationChallenge(
             in: webView,

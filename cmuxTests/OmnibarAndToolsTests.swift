@@ -733,6 +733,7 @@ final class BrowserOmnibarNativeFieldRegistryWindowSelectionTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let contentView = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 32))
         let visibleField = OmnibarNativeTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
         let offWindowField = OmnibarNativeTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
@@ -769,12 +770,14 @@ final class BrowserOmnibarNativeFieldRegistryWindowSelectionTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        sourceWindow.isReleasedWhenClosed = false
         let requestedWindow = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 240, height: 32),
             styleMask: [.borderless],
             backing: .buffered,
             defer: false
         )
+        requestedWindow.isReleasedWhenClosed = false
         let contentView = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 32))
         let sourceField = OmnibarNativeTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
         sourceField.panelId = panelId
@@ -802,6 +805,7 @@ final class BrowserOmnibarNativeFieldRegistryWindowSelectionTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let contentView = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 32))
         let field = OmnibarNativeTextField(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
         let interactionView = BrowserOmnibarInteractionView(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
@@ -1015,6 +1019,7 @@ final class BrowserOmnibarFieldEditorResolutionTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let contentView = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = contentView
 
