@@ -5245,6 +5245,43 @@ final class BrowserLinkOpenSettingsTests: XCTestCase {
         XCTAssertTrue(BrowserLinkOpenSettings.initialInterceptTerminalOpenCommandInCmuxBrowserValue(defaults: defaults))
     }
 
+    // MARK: - Markdown panel links
+
+    /// Markdown links open in the cmux browser when no browser link setting
+    /// sends them out.
+    func testMarkdownLinkWithNoSettingsOpensInCmuxBrowser() throws {
+        let url = try XCTUnwrap(URL(string: "https://example.com/docs"))
+        XCTAssertTrue(BrowserLinkOpenSettings.markdownLinkOpensInCmuxBrowser(url, defaults: defaults))
+    }
+
+    /// An external-open rule sends a Markdown link to the system browser (#18844).
+    func testMarkdownLinkMatchingAnExternalRuleGoesToTheSystemBrowser() throws {
+        defaults.set("billing.example.com", forKey: BrowserLinkOpenSettings.browserExternalOpenPatternsKey)
+        let matching = try XCTUnwrap(URL(string: "https://billing.example.com/invoices"))
+        let other = try XCTUnwrap(URL(string: "https://docs.example.com/"))
+        XCTAssertFalse(BrowserLinkOpenSettings.markdownLinkOpensInCmuxBrowser(matching, defaults: defaults))
+        XCTAssertTrue(BrowserLinkOpenSettings.markdownLinkOpensInCmuxBrowser(other, defaults: defaults))
+    }
+
+    /// A host outside the embedded-browser host list sends a Markdown link to the
+    /// system browser, as it does for a terminal link (#18844).
+    func testMarkdownLinkFollowsEmbeddedBrowserHostList() throws {
+        defaults.set("*.example.com\nlocalhost", forKey: BrowserLinkOpenSettings.browserHostWhitelistKey)
+        let listed = try XCTUnwrap(URL(string: "https://docs.example.com/guide"))
+        let local = try XCTUnwrap(URL(string: "http://localhost:3000/"))
+        let unlisted = try XCTUnwrap(URL(string: "https://github.com/manaflow-ai/cmux"))
+        XCTAssertTrue(BrowserLinkOpenSettings.markdownLinkOpensInCmuxBrowser(listed, defaults: defaults))
+        XCTAssertTrue(BrowserLinkOpenSettings.markdownLinkOpensInCmuxBrowser(local, defaults: defaults))
+        XCTAssertFalse(BrowserLinkOpenSettings.markdownLinkOpensInCmuxBrowser(unlisted, defaults: defaults))
+    }
+
+    /// With the in-app browser disabled every Markdown link goes to the system browser.
+    func testMarkdownLinkWithBrowserDisabledGoesToTheSystemBrowser() throws {
+        BrowserAvailabilitySettings.setDisabled(true, defaults: defaults)
+        let url = try XCTUnwrap(URL(string: "https://example.com/docs"))
+        XCTAssertFalse(BrowserLinkOpenSettings.markdownLinkOpensInCmuxBrowser(url, defaults: defaults))
+    }
+
     func testExternalOpenPatternsDefaultToEmpty() {
         XCTAssertTrue(BrowserLinkOpenSettings.externalOpenPatterns(defaults: defaults).isEmpty)
     }

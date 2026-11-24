@@ -561,6 +561,19 @@ enum BrowserLinkOpenSettings {
         return false
     }
 
+    /// Whether a web link clicked in a Markdown panel opens in the cmux browser.
+    /// Like a terminal link, it goes to the system browser when the in-app
+    /// browser is disabled, an external-open rule matches it, or its host is
+    /// outside the embedded-browser host list.
+    static func markdownLinkOpensInCmuxBrowser(_ url: URL, defaults: UserDefaults = .standard) -> Bool {
+        guard BrowserAvailabilitySettings.isEnabled(defaults: defaults),
+              !shouldOpenExternally(url, defaults: defaults),
+              let host = BrowserInsecureHTTPSettings.normalizeHost(url.host ?? "") else {
+            return false
+        }
+        return hostMatchesWhitelist(host, defaults: defaults)
+    }
+
     private static func normalizeWhitelistPattern(_ rawPattern: String) -> String? {
         let trimmed = rawPattern
             .trimmingCharacters(in: .whitespacesAndNewlines)
