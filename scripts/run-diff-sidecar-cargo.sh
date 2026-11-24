@@ -14,4 +14,9 @@ if ! command -v rustup >/dev/null 2>&1; then
   exit 1
 fi
 
+# Prevent dyld misaligned Mach-O LINKEDIT string pool crashes on macOS 27+ when host
+# proc-macro dylibs or build scripts are stripped during cargo --release builds.
+# Upstream sets this as `[profile.release.build-override] strip = "none"` in Cargo.toml.
+export CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP="${CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_STRIP:-none}"
+
 exec rustup run "$TOOLCHAIN" cargo "$@"
