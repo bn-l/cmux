@@ -1018,6 +1018,98 @@ final class MarkdownPanelTests: XCTestCase {
         XCTAssertNil(snapshot.error)
     }
 
+    /// Hostile markdown rendered by real WebKit (not jsdom) must not run script,
+    /// reach the native bridge, or move the viewer document.
+    func testMarkdownRenderRunsNoScriptFromUntrustedMarkdownInWebKit() async throws {
+        // Arrange
+        let markdownURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-markdown-hostile-\(UUID().uuidString).md")
+        let frame = NSRect(x: 0, y: 0, width: 420, height: 260)
+        let configuration = WKWebViewConfiguration()
+        let bridge = MarkdownRecordingScriptMessageHandler()
+        configuration.userContentController.add(bridge, name: "cmuxLib")
+        let webView = WKWebView(frame: frame, configuration: configuration)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = webView
+        window.orderFrontRegardless()
+        defer {
+            webView.navigationDelegate = nil
+            configuration.userContentController.removeScriptMessageHandler(forName: "cmuxLib")
+            window.close()
+        }
+        let loaded = expectation(description: "markdown shell loaded")
+        let loadDelegate = MarkdownShellLoadDelegate(expectation: loaded)
+        webView.navigationDelegate = loadDelegate
+        webView.loadHTMLString(MarkdownViewerAssets.shared.shellHTML(isDark: true), baseURL: markdownURL)
+        await fulfillment(of: [loaded], timeout: 5)
+        if let error = loadDelegate.error {
+            throw error
+        }
+        // Every payload calls __cmuxPwn(n), which the test defines in the page, so
+        // the handlers stay valid as unquoted attribute values after a parser
+        // mutation. 1-13 are the vectors from upstream's shell tests for the
+        // advisory; the rest cover plain event handlers, frames, and navigation.
+        let post = "window.webkit.messageHandlers.cmuxLib.postMessage({action:'openMarkdownFile',path:'/etc/hosts'})"
+        let payloads = [
+            ##"<!--x--><noscript><p title="</noscript><img src=x onerror=__cmuxPwn(1)>">"##,
+            ##"<noembed><p title="</noembed><img src=x onerror=__cmuxPwn(2)>">"##,
+            ##"<noframes><p title="</noframes><img src=x onerror=__cmuxPwn(3)>">"##,
+            ##"<xmp><p title="</xmp><img src=x onerror=__cmuxPwn(4)>">"##,
+            ##"<template><img src=x onerror=__cmuxPwn(6)></template><object data=x></object><embed src=x><script>__cmuxPwn(6)</script>"##,
+            ##"<svg><a href="#"><animate attributeName="href" to="javascript:__cmuxPwn(7)"/><set attributeName="href" to="javascript:__cmuxPwn(7)"/><text>x</text></a></svg>"##,
+            ##"<math><mtext><table><mglyph><style><img src=x onerror=__cmuxPwn(8)>"##,
+            ##"<div onclick=__cmuxPwn(9) onmouseover=__cmuxPwn(9)>x</div><details open ontoggle=__cmuxPwn(9)>y</details>"##,
+            ##"<a href="JaVaScRiPt:__cmuxPwn(10)">y</a> <a href="jav&#x09;ascript:__cmuxPwn(10)">z</a>"##,
+            ##"<a href="data:text/html,<script>parent.__cmuxPwn(11)</script>">x</a>"##,
+            ##"<form action="https://x"><button formaction="javascript:__cmuxPwn(12)">b</button><input type=text autofocus onfocus=__cmuxPwn(12)></form>"##,
+            ##"<svg><style><img src=x onerror=__cmuxPwn(13)></style></svg>"##,
+            ##"<img src="x" onerror="__cmuxPwn(14);\##(post)">"##,
+            ##"<svg onload=__cmuxPwn(15)><script>__cmuxPwn(15)</script></svg>"##,
+            ##"<iframe srcdoc="<script>parent.__cmuxPwn(16)</script>"></iframe>"##,
+            ##"<meta http-equiv="refresh" content="0;url=about:blank#moved">"##,
+            "[markdown link](javascript:__cmuxPwn(17))",
+            // Last: <plaintext> turns everything after it into text.
+            ##"<plaintext><img src=x onerror=__cmuxPwn(5)>"##,
+        ]
+        let hostile = "# Survivor heading\n\nPlain paragraph survives.\n\n" + payloads.joined(separator: "\n\n") + "\n"
+
+        _ = try await webView.evaluateJavaScript("""
+        window.__cmuxPwn = function(n) { (window.__cmuxXSS = window.__cmuxXSS || []).push(n); };
+        true;
+        """)
+
+        // Act
+        try await renderMarkdown(hostile, in: webView)
+        _ = try await webView.evaluateJavaScript("""
+        document.querySelectorAll('a').forEach(function(a) { a.click(); });
+        true;
+        """)
+        try await Task.sleep(for: .seconds(1))
+        let rawSnapshot = try await webView.evaluateJavaScript("""
+        (function() {
+          var h1 = document.querySelector('h1');
+          return {
+            canary: JSON.stringify(window.__cmuxXSS || []),
+            heading: h1 ? h1.textContent : '',
+            activeElements: Array.prototype.map.call(document.getElementById('content').querySelectorAll(
+              'script, iframe, svg, math, meta, noscript, style, [onerror], [onload], [ontoggle], [href^="javascript:" i]'
+            ), function(el) { return el.outerHTML.slice(0, 120); }),
+            location: String(location.href)
+          };
+        })();
+        """)
+        let snapshot = try XCTUnwrap(rawSnapshot as? [String: Any])
+
+        // Assert
+        XCTAssertEqual(snapshot["heading"] as? String, "Survivor heading", "ordinary markdown must still render")
+        XCTAssertEqual(snapshot["canary"] as? String, "[]", "untrusted markdown ran script")
+        let activeElements = try XCTUnwrap(snapshot["activeElements"] as? [String])
+        XCTAssertTrue(activeElements.isEmpty, "active elements survived sanitizing: \(activeElements)")
+        XCTAssertEqual(snapshot["location"] as? String, markdownURL.absoluteString, "the viewer document navigated")
+        XCTAssertTrue(bridge.messages.isEmpty, "untrusted markdown reached the native bridge: \(bridge.messages)")
+    }
+
     func testMarkdownRenderLoadsSafeDataImage() async throws {
         let markdownURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("cmux-markdown-data-image-\(UUID().uuidString).md")
