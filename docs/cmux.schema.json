@@ -1875,6 +1875,9 @@
             "diffViewerOpenFileSearch": {
               "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
             },
+            "diffViewerToggleViewed": {
+              "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
+            },
             "diffViewerScrollHalfPageDown": {
               "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
             },
@@ -1940,6 +1943,9 @@
           "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
         },
         "diffViewerOpenFileSearch": {
+          "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
+        },
+        "diffViewerToggleViewed": {
           "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
         },
         "diffViewerScrollHalfPageDown": {
@@ -2279,6 +2285,7 @@
         "diffViewerScrollToBottom",
         "diffViewerScrollToTop",
         "diffViewerOpenFileSearch",
+        "diffViewerToggleViewed",
         "diffViewerScrollHalfPageDown",
         "diffViewerScrollHalfPageUp",
         "diffViewerScrollDownEmacs",

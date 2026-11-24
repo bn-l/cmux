@@ -550,6 +550,7 @@ final class CMUXOpenCommandTests: XCTestCase {
             "diffViewerPreviousFile": ["first": stroke("["), "second": stroke("f")],
             "diffViewerNextHunk": ["first": stroke("n")],
             "diffViewerPreviousHunk": ["first": stroke("p")],
+            "diffViewerToggleViewed": ["first": stroke("v")],
         ]
         XCTAssertEqual(Set(shortcuts.keys), Set(expected.keys))
         for (id, binding) in expected {

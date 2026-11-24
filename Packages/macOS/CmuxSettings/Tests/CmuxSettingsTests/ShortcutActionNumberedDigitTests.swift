@@ -53,6 +53,7 @@ struct ShortcutActionNumberedDigitTests {
             .diffViewerPreviousFile,
             .diffViewerNextHunk,
             .diffViewerPreviousHunk,
+            .diffViewerToggleViewed,
         ]
 
         for action in ShortcutAction.allCases {

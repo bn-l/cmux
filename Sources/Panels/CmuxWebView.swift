@@ -301,7 +301,7 @@ final class CmuxWebView: WKWebView {
         .diffViewerScrollDownEmacs, .diffViewerScrollUpEmacs,
         .diffViewerScrollToBottom, .diffViewerScrollToTop,
         .diffViewerOpenFileSearch, .diffViewerNextFile, .diffViewerPreviousFile,
-        .diffViewerNextHunk, .diffViewerPreviousHunk,
+        .diffViewerNextHunk, .diffViewerPreviousHunk, .diffViewerToggleViewed,
     ])
     var allowsFirstResponderAcquisitionEffective: Bool {
         allowsFirstResponderAcquisition || pointerFocusAllowanceDepth > 0
