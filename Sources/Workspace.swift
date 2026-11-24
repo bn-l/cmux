@@ -6896,7 +6896,14 @@ final class Workspace: Identifiable, ObservableObject {
             // ghostty_surface_inherited_config or cmuxCurrentSurfaceFontSizePoints
             // is still reading through the pointer.
             let surface = terminalPanel.surface
-            guard let sourceSurface = surface.surface else { continue }
+            // `liveSurfaceForGhosttyAccess` rather than `surface.surface`: a non-nil
+            // wrapper pointer is not proof the native surface is alive, and reading
+            // through a freed one blocks forever on Ghostty's corrupted surface lock.
+            // It quarantines a pointer the registry no longer owns, so a stale
+            // candidate is skipped exactly like a torn-down one.
+            guard let sourceSurface = surface.liveSurfaceForGhosttyAccess(
+                reason: "inheritedTerminalConfig"
+            ) else { continue }
             var config = cmuxInheritedSurfaceConfig(
                 sourceSurface: sourceSurface,
                 context: GHOSTTY_SURFACE_CONTEXT_SPLIT
