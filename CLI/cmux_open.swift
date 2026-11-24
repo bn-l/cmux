@@ -594,9 +594,15 @@ extension CMUXCLI {
     private static let diffViewerShortcutActions: [ShortcutAction] = [
         .diffViewerScrollDown,
         .diffViewerScrollUp,
+        .diffViewerScrollHalfPageDown,
+        .diffViewerScrollHalfPageUp,
+        .diffViewerScrollDownEmacs,
+        .diffViewerScrollUpEmacs,
         .diffViewerScrollToBottom,
         .diffViewerScrollToTop,
         .diffViewerOpenFileSearch,
+        .diffViewerNextFile,
+        .diffViewerPreviousFile,
     ]
 
     /// The page matches a stroke against `KeyboardEvent.key` lower-cased (Space
@@ -984,8 +990,8 @@ extension CMUXCLI {
             "transparent_background": true,
             "bypass_remote_proxy": true
         ]
+        params["diff_viewer_token"] = viewer.url.scheme == DiffViewerURLMapper.scheme ? (viewer.url.host ?? "") : (viewer.url.path.split(separator: "/").first.map(String.init) ?? "")
         if viewer.url.scheme == DiffViewerURLMapper.scheme {
-            params["diff_viewer_token"] = viewer.url.host ?? ""
             params["diff_viewer_files"] = viewer.allowedFiles.map(\.jsonObject)
         }
         if let windowHandle { params["window_id"] = windowHandle }

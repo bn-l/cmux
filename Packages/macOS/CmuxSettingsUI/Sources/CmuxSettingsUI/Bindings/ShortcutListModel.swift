@@ -200,7 +200,12 @@ final class ShortcutListModel {
     private func detectConflict(for action: ShortcutAction, stroke: StoredShortcut) -> ShortcutAction? {
         let proposedClause = effectiveWhenClause(for: action)
         for other in ShortcutAction.allCases where other != action {
-            guard ShortcutWhenClause.canCoexist(proposedClause, effectiveWhenClause(for: other)) else { continue }
+            guard ShortcutWhenClause.bindingsCollide(
+                proposedClause,
+                lhsHasPriority: action.hasPriorityShortcutRouting,
+                effectiveWhenClause(for: other),
+                rhsHasPriority: other.hasPriorityShortcutRouting
+            ) else { continue }
             let override = latestBindings[other.rawValue]
             let effective = override ?? other.defaultShortcut
             guard let effective, !effective.isUnbound else { continue }
