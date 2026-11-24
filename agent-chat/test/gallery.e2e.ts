@@ -5,7 +5,17 @@ const page = await fetch(`${base}/gallery`);
 if (!page.ok) throw new Error(`/gallery returned ${page.status}`);
 const html = await page.text();
 if (!html.includes('<div id="root"></div>')) throw new Error("/gallery did not return the app shell");
-if (!html.includes('/gallery.js')) throw new Error("/gallery shell did not load gallery.js");
+// Path-token serving (#7723) emits relative asset URLs under a <base href>, so
+// resolve the module script the way the browser does.
+const baseHref = html.match(/<base href="([^"]*)">/)?.[1];
+const scriptSrc = html.match(/<script type="module" src="([^"]+)"><\/script>/)?.[1];
+if (baseHref === undefined || scriptSrc === undefined) {
+  throw new Error("/gallery shell has no <base href> or module script");
+}
+const scriptPath = new URL(scriptSrc, new URL(baseHref, `${base}/gallery`)).pathname;
+if (scriptPath !== "/gallery.js") {
+  throw new Error(`/gallery shell loads ${scriptPath}, not /gallery.js`);
+}
 
 const galleryBundle = await fetch(`${base}/gallery.js`);
 if (!galleryBundle.ok) throw new Error(`/gallery.js returned ${galleryBundle.status}`);
