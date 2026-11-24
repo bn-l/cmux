@@ -6452,7 +6452,6 @@ class TerminalController {
         guard let url = v2String(params, "url") else {
             return .err(code: "invalid_params", message: "Missing url", data: nil)
         }
-
         var basePayload: [String: Any]?
         var resolutionError: V2CallResult?
         v2MainSync {
