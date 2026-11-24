@@ -408,7 +408,7 @@ struct DiffViewerURLSchemeHandlerLifecycleTests {
             JSONSerialization.jsonObject(with: responseData) as? [String: Any]
         )
 
-        #expect(response["ok"] as? Bool == true)
+        #expect(response["ok"] as? Bool == true, "browser.navigate response: \(response)")
         #expect(handler.registeredFile(for: completedViewerURL) != nil)
     }
 
