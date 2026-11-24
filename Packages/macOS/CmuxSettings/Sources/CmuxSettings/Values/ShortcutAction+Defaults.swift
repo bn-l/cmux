@@ -146,6 +146,8 @@ extension ShortcutAction {
         case .diffViewerOpenFileSearch: return ShortcutStroke(key: "/")
         case .diffViewerNextFile: return nil
         case .diffViewerPreviousFile: return nil
+        case .diffViewerNextHunk: return ShortcutStroke(key: "n")
+        case .diffViewerPreviousHunk: return ShortcutStroke(key: "p")
         }
     }
 }

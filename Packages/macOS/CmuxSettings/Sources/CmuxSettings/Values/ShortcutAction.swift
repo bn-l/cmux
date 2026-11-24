@@ -160,6 +160,10 @@ public enum ShortcutAction: String, CaseIterable, Sendable, Hashable, SettingCod
     case diffViewerNextFile
     /// Jumps to the previous file inside the focused diff viewer.
     case diffViewerPreviousFile
+    /// Jumps to the next hunk inside the focused diff viewer.
+    case diffViewerNextHunk
+    /// Jumps to the previous hunk inside the focused diff viewer.
+    case diffViewerPreviousHunk
 }
 
 extension ShortcutAction {
@@ -221,7 +225,8 @@ extension ShortcutAction {
              .diffViewerScrollHalfPageDown, .diffViewerScrollHalfPageUp,
              .diffViewerScrollDownEmacs, .diffViewerScrollUpEmacs, .diffViewerScrollToBottom,
              .diffViewerScrollToTop, .diffViewerOpenFileSearch,
-             .diffViewerNextFile, .diffViewerPreviousFile:
+             .diffViewerNextFile, .diffViewerPreviousFile,
+             .diffViewerNextHunk, .diffViewerPreviousHunk:
             return .browser
         }
     }
@@ -262,7 +267,9 @@ extension ShortcutAction {
              .diffViewerScrollToTop,
              .diffViewerOpenFileSearch,
              .diffViewerNextFile,
-             .diffViewerPreviousFile:
+             .diffViewerPreviousFile,
+             .diffViewerNextHunk,
+             .diffViewerPreviousHunk:
             return true
         default:
             return false
@@ -291,7 +298,8 @@ extension ShortcutAction {
             return .not(.atom(.browserFocus))
         case .browserBack, .browserForward, .browserReload, .browserHardReload,
              .toggleBrowserDeveloperTools, .showBrowserJavaScriptConsole, .toggleBrowserFocusMode,
-             .diffViewerOpenFileSearch, .diffViewerNextFile, .diffViewerPreviousFile:
+             .diffViewerOpenFileSearch, .diffViewerNextFile, .diffViewerPreviousFile,
+             .diffViewerNextHunk, .diffViewerPreviousHunk:
             return .atom(.browserFocus)
         case .diffViewerScrollDown, .diffViewerScrollUp,
              .diffViewerScrollHalfPageDown, .diffViewerScrollHalfPageUp,
@@ -473,6 +481,10 @@ extension ShortcutAction {
             return String(localized: "shortcut.diffViewerNextFile.label", defaultValue: "Diff Viewer: Next File")
         case .diffViewerPreviousFile:
             return String(localized: "shortcut.diffViewerPreviousFile.label", defaultValue: "Diff Viewer: Previous File")
+        case .diffViewerNextHunk:
+            return String(localized: "shortcut.diffViewerNextHunk.label", defaultValue: "Diff Viewer: Next Hunk")
+        case .diffViewerPreviousHunk:
+            return String(localized: "shortcut.diffViewerPreviousHunk.label", defaultValue: "Diff Viewer: Previous Hunk")
         }
     }
 }

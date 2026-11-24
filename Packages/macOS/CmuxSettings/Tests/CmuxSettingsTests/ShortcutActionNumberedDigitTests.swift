@@ -51,6 +51,8 @@ struct ShortcutActionNumberedDigitTests {
             .diffViewerOpenFileSearch,
             .diffViewerNextFile,
             .diffViewerPreviousFile,
+            .diffViewerNextHunk,
+            .diffViewerPreviousHunk,
         ]
 
         for action in ShortcutAction.allCases {

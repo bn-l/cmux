@@ -1875,6 +1875,12 @@
             "diffViewerOpenFileSearch": {
               "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
             },
+            "diffViewerNextHunk": {
+              "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
+            },
+            "diffViewerPreviousHunk": {
+              "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
+            },
             "selectSurfaceByNumber": {
               "$ref": "#/$defs/numberedShortcutBindingNullable"
             },
@@ -1916,6 +1922,12 @@
           "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
         },
         "diffViewerOpenFileSearch": {
+          "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
+        },
+        "diffViewerNextHunk": {
+          "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
+        },
+        "diffViewerPreviousHunk": {
           "$ref": "#/$defs/bareFirstStrokeShortcutBindingNullable"
         },
         "selectSurfaceByNumber": {
@@ -2230,7 +2242,9 @@
         "diffViewerScrollUp",
         "diffViewerScrollToBottom",
         "diffViewerScrollToTop",
-        "diffViewerOpenFileSearch"
+        "diffViewerOpenFileSearch",
+        "diffViewerNextHunk",
+        "diffViewerPreviousHunk"
       ],
       "description": "cmux shortcut action id (KeyboardShortcutSettings.Action raw value)."
     },

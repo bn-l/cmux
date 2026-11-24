@@ -164,3 +164,7 @@ The five diff-viewer scroll and search actions may be bound to a bare key with n
 - `shortcuts.bindings.diffViewerScrollToBottom`
 - `shortcuts.bindings.diffViewerScrollToTop`
 - `shortcuts.bindings.diffViewerOpenFileSearch`
+- `shortcuts.bindings.diffViewerNextFile`
+- `shortcuts.bindings.diffViewerPreviousFile`
+- `shortcuts.bindings.diffViewerNextHunk`
+- `shortcuts.bindings.diffViewerPreviousHunk`
