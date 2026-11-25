@@ -68,30 +68,22 @@ final class BrowserPaneNavigationKeybindUITests: XCTestCase {
     }
 
     func testCmdCtrlHMovesLeftWhenWebViewFocusedUsingGhosttyConfigKeybind() {
-        // Write a test Ghostty config in the preferred macOS location so GhosttyKit loads it at app startup.
+        // Write a test Ghostty config under a private XDG_CONFIG_HOME so GhosttyKit loads it at app
+        // startup ($XDG_CONFIG_HOME/ghostty/config.ghostty) without touching the user's real config.
         let fileManager = FileManager.default
-        guard let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
-            XCTFail("Missing Application Support directory")
-            return
-        }
-
-        let ghosttyDir = appSupport.appendingPathComponent("com.mitchellh.ghostty", isDirectory: true)
+        let xdgConfigHome = fileManager.temporaryDirectory
+            .appendingPathComponent("cmux-ui-test-xdg-\(UUID().uuidString)", isDirectory: true)
+        let ghosttyDir = xdgConfigHome.appendingPathComponent("ghostty", isDirectory: true)
         let configURL = ghosttyDir.appendingPathComponent("config.ghostty", isDirectory: false)
 
         do {
             try fileManager.createDirectory(at: ghosttyDir, withIntermediateDirectories: true)
         } catch {
-            XCTFail("Failed to create Ghostty app support dir: \(error)")
+            XCTFail("Failed to create Ghostty XDG config dir: \(error)")
             return
         }
-
-        let originalConfigData = try? Data(contentsOf: configURL)
         addTeardownBlock {
-            if let originalConfigData {
-                try? originalConfigData.write(to: configURL, options: .atomic)
-            } else {
-                try? fileManager.removeItem(at: configURL)
-            }
+            try? fileManager.removeItem(at: xdgConfigHome)
         }
 
         let home = fileManager.homeDirectoryForCurrentUser
@@ -113,6 +105,7 @@ final class BrowserPaneNavigationKeybindUITests: XCTestCase {
         app.launchEnvironment["CMUX_UI_TEST_FOCUS_SHORTCUTS"] = "1"
         configureSocketLaunch(app)
         app.launchEnvironment["CMUX_UI_TEST_GOTO_SPLIT_USE_GHOSTTY_CONFIG"] = "1"
+        app.launchEnvironment["XDG_CONFIG_HOME"] = xdgConfigHome.path
         launchAndEnsureForeground(app)
 
         XCTAssertTrue(

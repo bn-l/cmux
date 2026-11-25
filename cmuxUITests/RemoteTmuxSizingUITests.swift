@@ -40,11 +40,11 @@ final class RemoteTmuxSizingUITests: XCTestCase {
     override func setUp() {
         super.setUp()
         continueAfterFailure = false
-        // In the RUNNER's container: the sandboxed test runner can connect()
-        // to a socket in its own container but not to one in /tmp, while the
-        // unsandboxed app can bind anywhere it can write. Kept short for the
-        // ~104-byte unix socket path cap.
-        socketPath = "\(NSHomeDirectory())/s\(UUID().uuidString.prefix(4)).sock"
+        // In /tmp like every other UI test socket: the runner is not
+        // sandboxed (cmuxUITests.entitlements), so NSHomeDirectory() is the
+        // user's real home and must not receive test sockets. Kept short
+        // for the ~104-byte unix socket path cap.
+        socketPath = "/tmp/cmux-s\(UUID().uuidString.prefix(4)).sock"
         diagnosticsPath = "/tmp/cmux-ui-test-sizing-\(UUID().uuidString).json"
         launchTag = "ui-tests-sizing-\(UUID().uuidString.prefix(8))"
         // Short: tmux appends "/tmux-<uid>/default" and the unix socket path
@@ -222,7 +222,7 @@ final class RemoteTmuxSizingUITests: XCTestCase {
 
     // MARK: lab state
 
-    /// The cmux window UUID hosting the mirror (from `remote.tmux.window`).
+    /// The cmux window UUID hosting the mirror (from `remote.tmux.mirror`).
     var mirrorWindowId: String?
 
     /// The last tmux invocation failure (spawn error or nonzero exit +
