@@ -125,16 +125,16 @@ def main() -> int:
     cmux_wrapper_dir = root / "Resources" / "shell-integration"
     ghostty_resources_dir = root / "ghostty" / "src"
     if not (cmux_wrapper_dir / ".zshenv").exists():
-        print(f"SKIP: missing cmux zsh wrapper at {cmux_wrapper_dir}")
-        return 0
+        print(f"FAIL: missing cmux zsh wrapper at {cmux_wrapper_dir}")
+        return 1
     if not (ghostty_resources_dir / "shell-integration" / "zsh" / "ghostty-integration").exists():
-        print(f"SKIP: missing Ghostty zsh integration at {ghostty_resources_dir}")
-        return 0
+        print(f"FAIL: missing Ghostty zsh integration at {ghostty_resources_dir}")
+        return 1
 
     zsh_path = shutil.which("zsh")
     if zsh_path is None:
-        print("SKIP: zsh not installed")
-        return 0
+        print("FAIL: zsh not installed")
+        return 1
 
     base = Path(tempfile.mkdtemp(prefix="cmux_ghostty_zsh_jobs_"))
     try:

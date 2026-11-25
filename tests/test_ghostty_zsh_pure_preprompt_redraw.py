@@ -118,6 +118,10 @@ def _capture_session(
         env = dict(os.environ)
         env["HOME"] = str(home)
         env["TERM"] = "xterm-256color"
+        # zsh keeps an inherited $PWD when it names the same directory, so a
+        # symlinked parent (/tmp -> /private/tmp) would render %~ differently
+        # from workdir and the expected preprompt lines would never match.
+        env["PWD"] = str(workdir)
         env.pop("GHOSTTY_SHELL_FEATURES", None)
         env.pop("GHOSTTY_BIN_DIR", None)
         if use_ghostty:
@@ -211,12 +215,12 @@ def main() -> int:
     workdir = root
 
     if not (wrapper_dir / ".zshenv").exists():
-        print(f"SKIP: missing Ghostty zsh wrapper at {wrapper_dir}")
-        return 0
+        print(f"FAIL: missing Ghostty zsh wrapper at {wrapper_dir}")
+        return 1
     zsh_path = shutil.which("zsh")
     if zsh_path is None:
-        print("SKIP: zsh not installed")
-        return 0
+        print("FAIL: zsh not installed")
+        return 1
 
     path_line = f"{workdir}\n"
     async_line = f"{workdir} main* ⇣⇡"
