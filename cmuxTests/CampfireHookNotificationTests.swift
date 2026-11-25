@@ -289,7 +289,7 @@ struct CampfireHookNotificationTests {
         let stdinPipe = Pipe()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = arguments
-        process.environment = environment
+        process.environment = cliTestIsolatedEnvironment(environment)
         process.standardInput = stdinPipe
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe

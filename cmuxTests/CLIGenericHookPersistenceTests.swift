@@ -3094,10 +3094,17 @@ extension CLINotifyProcessIntegrationRegressionTests {
             commandBodies.contains { $0 == previousBundledHookCommand },
             "Codex setup should replace bundled-CLI hooks that did not pin CMUX_SOCKET_PATH, saw \(commandBodies)"
         )
+        // Installed Codex hooks are cmux-owned script files (codexPersistentHookScriptCommand),
+        // so the prompt-submit dispatch lives in the script body, read once per hooks.json entry.
         XCTAssertEqual(
-            allCommands.filter { $0.contains("hooks codex prompt-submit") }.count,
+            commandBodies.filter { $0.contains("hooks codex prompt-submit") }.count,
             1,
             "Codex setup should collapse duplicate cmux-owned prompt hooks to one entry, saw \(allCommands)"
+        )
+        let scriptsDirectory = root.appendingPathComponent(".cmux/hooks", isDirectory: true).path
+        XCTAssertTrue(
+            allCommands.allSatisfy { !$0.hasPrefix("/") || $0.hasPrefix(scriptsDirectory + "/") },
+            "Codex hook scripts must be written under the test HOME, saw \(allCommands)"
         )
     }
 

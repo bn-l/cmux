@@ -39,6 +39,48 @@ func cliTestRunBlocking(_ work: @escaping @Sendable () -> Void) {
     Thread(block: work).start()
 }
 
+/// The environment for a CLI process under test, with the real user's home kept out of
+/// reach. `FileManager.homeDirectoryForCurrentUser` (socket password file, `~/.cmux/hooks`,
+/// state directories) ignores `HOME` and honours only `CFFIXED_USER_HOME`, so a test that
+/// set `HOME` to a temp root, or inherited the real `HOME`, still had the CLI read and write
+/// the developer's real files. A caller-chosen temp `HOME` or `CFFIXED_USER_HOME` is kept;
+/// the real home is replaced by a fresh temp directory.
+func cliTestIsolatedEnvironment(_ environment: [String: String]) -> [String: String] {
+    let realHome = cliTestRealUserHome()
+    func isRealHome(_ path: String?) -> Bool {
+        guard let path, !path.isEmpty else { return true }
+        return URL(fileURLWithPath: path).standardizedFileURL.path == realHome
+    }
+    var isolated = environment
+    let home: String
+    if let fixedHome = environment["CFFIXED_USER_HOME"], !isRealHome(fixedHome) {
+        home = isRealHome(environment["HOME"]) ? fixedHome : environment["HOME"]!
+    } else if !isRealHome(environment["HOME"]) {
+        home = environment["HOME"]!
+    } else {
+        let temporaryHome = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-cli-test-home-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: temporaryHome, withIntermediateDirectories: true)
+        home = temporaryHome.path
+    }
+    isolated["HOME"] = home
+    if isRealHome(environment["CFFIXED_USER_HOME"]) {
+        isolated["CFFIXED_USER_HOME"] = home
+    }
+    if let configHome = environment["XDG_CONFIG_HOME"], configHome.hasPrefix(realHome + "/") {
+        isolated["XDG_CONFIG_HOME"] = (home as NSString).appendingPathComponent(".config")
+    }
+    return isolated
+}
+
+/// The account's home from the password database, which `HOME` cannot redirect.
+func cliTestRealUserHome() -> String {
+    guard let entry = getpwuid(getuid()), let directory = entry.pointee.pw_dir else {
+        return NSHomeDirectory()
+    }
+    return URL(fileURLWithPath: String(cString: directory)).standardizedFileURL.path
+}
+
 func cliMockServeLineFramedConnection(
     clientFD: Int32,
     respond: (String) -> String?

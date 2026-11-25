@@ -305,7 +305,7 @@ private func runProcess(
     let process = Process()
     process.executableURL = URL(fileURLWithPath: executablePath)
     process.arguments = arguments
-    process.environment = environment
+    process.environment = cliTestIsolatedEnvironment(environment)
 
     let stdout = Pipe()
     let stderr = Pipe()
