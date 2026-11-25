@@ -121,6 +121,14 @@ class FakeCmuxSocket:
                 threading.Thread(target=self._handle_conn, args=(conn,), daemon=True).start()
 
     def _handle_conn(self, conn: socket.socket) -> None:
+        # Feed telemetry is one-way since the Feed removal (ce047970fa8): the CLI
+        # may close before reading a reply, so a reply to a gone peer is expected.
+        try:
+            self._serve_conn(conn)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _serve_conn(self, conn: socket.socket) -> None:
         with conn:
             data = b""
             while not self._stop.is_set():
