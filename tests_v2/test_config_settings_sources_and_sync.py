@@ -24,19 +24,50 @@ def get_repo_root() -> Path:
     return Path(__file__).resolve().parents[1]
 
 
+PROBE_TARGET = "arm64-apple-macos14"
+
+
+def run_swiftc(repo_root: Path, arguments: list[str]) -> None:
+    result = subprocess.run(
+        ["xcrun", "swiftc", "-target", PROBE_TARGET, *arguments],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"swiftc failed ({result.returncode}):\n{result.stderr[-4000:]}")
+
+
 def compile_probe(repo_root: Path, output_path: Path) -> None:
+    # ConfigSource.swift imports the CmuxFoundation package (CmuxGhosttyConfigPathResolver,
+    # GhosttySettingsConfigFileCollector), so build that module first with the package's
+    # own Swift settings and link the probe against it.
+    module_dir = output_path.parent / "CmuxFoundationModule"
+    module_dir.mkdir(parents=True, exist_ok=True)
+    foundation_sources = sorted(
+        (repo_root / "Packages" / "macOS" / "CmuxFoundation" / "Sources" / "CmuxFoundation").rglob("*.swift")
+    )
+    if not foundation_sources:
+        raise RuntimeError("CmuxFoundation sources not found under Packages/macOS/CmuxFoundation")
+    run_swiftc(repo_root, [
+        "-emit-library", "-static", "-emit-module", "-parse-as-library",
+        "-module-name", "CmuxFoundation",
+        "-swift-version", "6",
+        "-enable-upcoming-feature", "ExistentialAny",
+        "-enable-upcoming-feature", "InternalImportsByDefault",
+        *map(str, foundation_sources),
+        "-emit-module-path", str(module_dir / "CmuxFoundation.swiftmodule"),
+        "-o", str(module_dir / "libCmuxFoundation.a"),
+    ])
     probe_sources = [
         repo_root / "Sources" / "Settings" / "ConfigSource.swift",
         repo_root / "tests_v2" / "config_source_probe.swift",
     ]
-    command = ["xcrun", "swiftc", *map(str, probe_sources), "-o", str(output_path)]
-    subprocess.run(
-        command,
-        cwd=repo_root,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
+    run_swiftc(repo_root, [
+        "-I", str(module_dir), "-L", str(module_dir), "-lCmuxFoundation",
+        *map(str, probe_sources),
+        "-o", str(output_path),
+    ])
 
 
 def write_text(path: Path, contents: str) -> None:
