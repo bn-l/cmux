@@ -9,7 +9,7 @@ import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TIMING_FILE = ROOT / "Sources" / "Update" / "UpdateTiming.swift"
+TIMING_FILE = ROOT / "Packages" / "macOS" / "CmuxUpdater" / "Sources" / "CmuxUpdater" / "UpdateTiming.swift"
 
 
 def read_constants(text: str) -> dict[str, float]:
