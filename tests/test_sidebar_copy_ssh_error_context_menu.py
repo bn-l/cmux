@@ -26,41 +26,51 @@ def require(content: str, needle: str, message: str, failures: list[str]) -> Non
 
 def main() -> int:
     repo_root = get_repo_root()
-    content_view_path = repo_root / "Sources" / "ContentView.swift"
-    if not content_view_path.exists():
-        print(f"FAIL: missing expected file: {content_view_path}")
-        return 1
-
-    content = content_view_path.read_text(encoding="utf-8")
+    # The sidebar row reads a precomputed snapshot: the factory resolves the
+    # copyable error text, the workspace context menu renders the entry.
+    factory_path = repo_root / "Sources" / "SidebarWorkspaceSnapshotFactory.swift"
+    menu_path = repo_root / "Sources" / "TabItemView+WorkspaceContextMenu.swift"
+    for path in (factory_path, menu_path):
+        if not path.exists():
+            print(f"FAIL: missing expected file: {path}")
+            return 1
+    factory = factory_path.read_text(encoding="utf-8")
+    menu = menu_path.read_text(encoding="utf-8")
     failures: list[str] = []
 
     require(
-        content,
+        factory,
         "private var copyableSidebarSSHError: String?",
         "Missing sidebar SSH error extraction helper",
         failures,
     )
     require(
-        content,
-        'tab.statusEntries["remote.error"]?.value',
+        factory,
+        'workspace.statusEntries["remote.error"]?.value',
         "Missing remote.error status fallback for copyable SSH error text",
         failures,
     )
     require(
-        content,
-        "if let copyableSidebarSSHError {",
+        factory,
+        "copyableSidebarSSHError: copyableSidebarSSHError,",
+        "Sidebar snapshot no longer carries the copyable SSH error text",
+        failures,
+    )
+    require(
+        menu,
+        "if let copyableSidebarSSHError = workspaceSnapshot.copyableSidebarSSHError {",
         "Copy SSH Error menu entry is no longer conditionally gated",
         failures,
     )
     require(
-        content,
-        'Button("Copy SSH Error")',
+        menu,
+        'defaultValue: "Copy SSH Error")',
         "Missing Copy SSH Error context menu button",
         failures,
     )
     require(
-        content,
-        "copyTextToPasteboard(copyableSidebarSSHError)",
+        menu,
+        "WorkspaceSurfaceIdentifierClipboardText.copy(copyableSidebarSSHError)",
         "Copy SSH Error button no longer writes the resolved error text",
         failures,
     )
