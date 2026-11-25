@@ -1063,7 +1063,9 @@ import Testing
         let cliPath = try bundledCLIPath()
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("cmux-cli-bare-open-\(UUID().uuidString)", isDirectory: true)
-        let workingDirectory = root.appendingPathComponent("project", isDirectory: true)
+        // Not "project": that is a real command (`cmux project open`), and a known command
+        // name always goes to the socket.
+        let workingDirectory = root.appendingPathComponent("my-checkout", isDirectory: true)
         try FileManager.default.createDirectory(at: workingDirectory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
@@ -1089,7 +1091,7 @@ import Testing
 
         let result = runProcess(
             executablePath: cliPath,
-            arguments: ["project"],
+            arguments: ["my-checkout"],
             environment: environment,
             currentDirectoryURL: root,
             timeout: 5
