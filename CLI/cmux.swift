@@ -21661,7 +21661,13 @@ struct CMUXCLI {
             // consumedSession, so isCurrent can treat consumedSession.sessionId
             // as current only when the consumed session was the active one.
             if let consumedSession {
-                let workspaceId = consumedSession.workspaceId
+                // Clean up where the pane lives now. The record's workspace goes stale
+                // when a pane moves; clearing there leaves the moved pane's status and
+                // PID behind and addresses a workspace whose active session is another
+                // pane's. The live resolution only counts when it names this same pane.
+                let workspaceId = fallbackSurfaceId == consumedSession.surfaceId
+                    ? fallbackWorkspaceId ?? consumedSession.workspaceId
+                    : consumedSession.workspaceId
                 clearAgentSurfaceResumeBinding(
                     client: client,
                     workspaceId: workspaceId,
