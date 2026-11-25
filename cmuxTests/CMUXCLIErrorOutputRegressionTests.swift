@@ -1491,6 +1491,7 @@ private final class UnixSocketResponder {
     private var stopped = false
     private var requests: [String] = []
     private var listenerFD: Int32 = -1
+    private let acceptLoopExited = DispatchSemaphore(value: 0)
 
     init(path: String, response: String, responseDelay: TimeInterval = 0) throws {
         self.path = path
@@ -1566,6 +1567,25 @@ private final class UnixSocketResponder {
         lock.unlock()
 
         if fd >= 0 {
+            // Darwin does not wake a thread blocked in accept() when the listener is
+            // closed. Left blocked, the loop would accept on whatever socket next reuses
+            // this descriptor number and answer another test's CLI. Wake it with one
+            // throwaway connection and let it exit before closing the listener.
+            let wake = socket(AF_UNIX, SOCK_STREAM, 0)
+            if wake >= 0 {
+                var address = sockaddr_un()
+                var length = socklen_t(MemoryLayout<sockaddr_un>.size)
+                let named = withUnsafeMutablePointer(to: &address) { pointer in
+                    pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+                } == 0
+                if named {
+                    _ = withUnsafePointer(to: &address) { pointer in
+                        pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(wake, $0, length) }
+                    }
+                }
+                close(wake)
+            }
+            _ = acceptLoopExited.wait(timeout: .now() + 2)
             close(fd)
         }
         unlink(path)
@@ -1578,12 +1598,16 @@ private final class UnixSocketResponder {
     }
 
     private func acceptLoop(listenerFD: Int32) {
+        defer { acceptLoopExited.signal() }
         while !isStopped {
             let clientFD = accept(listenerFD, nil, nil)
-            if clientFD < 0 {
-                if isStopped {
-                    return
+            if isStopped {
+                if clientFD >= 0 {
+                    close(clientFD)
                 }
+                return
+            }
+            if clientFD < 0 {
                 continue
             }
             handle(clientFD: clientFD)
