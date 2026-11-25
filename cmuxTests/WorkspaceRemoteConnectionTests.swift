@@ -4314,7 +4314,10 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         )
     }
 
-    func testCodexPromptSubmitRetiresPreviousMonitorLeaseForSameSession() throws {
+    /// A second UserPromptSubmit for the same session while turn-one has no terminal
+    /// evidence is a nested prompt (prompt depth 2, e.g. a child thread), so it must not
+    /// replace the parent turn's transcript monitor lease.
+    func testCodexNestedPromptSubmitPreservesPreviousMonitorLeaseForSameSession() throws {
         let cliPath = try bundledCLIPath()
         let socketPath = makeSocketPath("codex")
         let listenerFD = try bindUnixSocket(at: socketPath)
@@ -4386,8 +4389,8 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         XCTAssertEqual(secondResult.status, 0, secondResult.stderr)
         XCTAssertEqual(secondResult.stdout, "{}\n")
         XCTAssertTrue(
-            waitForCodexMonitorActiveLeaseTurns(in: root, expected: ["turn-two"], timeout: 3),
-            "Expected a new turn to retire the prior Codex monitor lease, saw \(codexMonitorActiveLeaseTurns(in: root))"
+            waitForCodexMonitorActiveLeaseTurns(in: root, expected: ["turn-one"], timeout: 3),
+            "Expected a nested prompt to preserve the parent Codex monitor lease, saw \(codexMonitorActiveLeaseTurns(in: root))"
         )
     }
 
