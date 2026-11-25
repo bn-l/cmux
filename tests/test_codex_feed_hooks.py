@@ -17,6 +17,13 @@ import time
 from pathlib import Path
 
 from claude_teams_test_utils import resolve_cmux_cli
+from fake_socket_env import cli_environment
+
+# The CLI resolves ~ through Foundation, which ignores $HOME and follows
+# CFFIXED_USER_HOME. Every CLI run below gets this test-owned, initially empty
+# home, so hook scripts land here (never in the developer's ~/.cmux/hooks) and a
+# socket password saved in the real ~/.local/state/cmux is never sent as `auth`.
+FOUNDATION_HOME = Path(cli_environment()["CFFIXED_USER_HOME"])
 
 
 CODEX_HOOK_EVENT_LABELS = {
@@ -223,7 +230,7 @@ def test_codex_stop_reaps_transcript_monitor(cli_path: str, root: Path) -> None:
 
     session_id = f"codex-monitor-reap-session-{os.getpid()}"
     turn_id = f"codex-monitor-reap-turn-{os.getpid()}"
-    env = os.environ.copy()
+    env = cli_environment()
     env["CMUX_SOCKET_PATH"] = str(socket_path)
     env["CMUX_SURFACE_ID"] = FAKE_SURFACE_ID
     env["CMUX_WORKSPACE_ID"] = FAKE_WORKSPACE_ID
@@ -287,7 +294,7 @@ def test_codex_stop_without_turn_keeps_session_wide_monitor(cli_path: str, root:
     transcript_path.write_text("", encoding="utf-8")
 
     session_id = f"codex-monitor-session-wide-session-{os.getpid()}"
-    env = os.environ.copy()
+    env = cli_environment()
     env["CMUX_SOCKET_PATH"] = str(socket_path)
     env["CMUX_SURFACE_ID"] = FAKE_SURFACE_ID
     env["CMUX_WORKSPACE_ID"] = FAKE_WORKSPACE_ID
@@ -367,7 +374,7 @@ def test_codex_prompt_submit_starts_monitor_when_lease_write_fails(cli_path: str
 
     session_id = f"codex-monitor-lease-failure-session-{os.getpid()}"
     turn_id = f"codex-monitor-lease-failure-turn-{os.getpid()}"
-    env = os.environ.copy()
+    env = cli_environment()
     env["CMUX_SOCKET_PATH"] = str(socket_path)
     env["CMUX_SURFACE_ID"] = FAKE_SURFACE_ID
     env["CMUX_WORKSPACE_ID"] = FAKE_WORKSPACE_ID
@@ -409,7 +416,7 @@ def test_codex_monitor_exits_when_workspace_has_no_surfaces(cli_path: str, root:
     transcript_path.write_text("", encoding="utf-8")
 
     session_id = f"codex-monitor-empty-surfaces-session-{os.getpid()}"
-    env = os.environ.copy()
+    env = cli_environment()
     env["CMUX_SOCKET_PATH"] = str(socket_path)
     env["CMUX_WORKSPACE_ID"] = FAKE_WORKSPACE_ID
     env["CMUX_AGENT_HOOK_STATE_DIR"] = str(state_dir)
@@ -463,7 +470,7 @@ def test_codex_monitor_survives_transient_owner_rpc_timeout(cli_path: str, root:
     )
 
     session_id = f"codex-monitor-timeout-session-{os.getpid()}"
-    env = os.environ.copy()
+    env = cli_environment()
     env["CMUX_SOCKET_PATH"] = str(socket_path)
     env["CMUX_WORKSPACE_ID"] = FAKE_WORKSPACE_ID
 
@@ -510,7 +517,7 @@ def run_feed_hook_optional_frame(
     decision: dict | None,
     source: str = "codex",
 ) -> tuple[dict, dict | None]:
-    env = os.environ.copy()
+    env = cli_environment()
     env["CMUX_SURFACE_ID"] = FAKE_SURFACE_ID
     env["CMUX_WORKSPACE_ID"] = FAKE_WORKSPACE_ID
     with FakeCmuxSocket(socket_path, decision) as fake:
@@ -612,9 +619,9 @@ def cmux_codex_hook_command(subcommand: str) -> str:
 
 
 def cmux_codex_hook_script_path(tag: str) -> str:
-    # `writeCodexHookScript` names scripts after the real home directory
-    # (FileManager.homeDirectoryForCurrentUser ignores $HOME).
-    return str(Path(os.path.expanduser("~" + os.environ.get("USER", ""))) / ".cmux" / "hooks" / f"cmux-codex-hook-{tag}.sh")
+    # `writeCodexHookScript` names scripts after Foundation's home directory
+    # (FileManager.homeDirectoryForCurrentUser ignores $HOME, follows CFFIXED_USER_HOME).
+    return str(FOUNDATION_HOME / ".cmux" / "hooks" / f"cmux-codex-hook-{tag}.sh")
 
 
 def legacy_cmux_codex_feed_command(agent_event: str) -> str:
@@ -759,7 +766,7 @@ def test_install_writes_only_codex_lifecycle_hooks(cli_path: str, root: Path) ->
         ]
     legacy_hooks["PreToolUse"].append({"hooks": [{"type": "command", "command": "my-own-guard", "timeout": 3}]})
     (codex_home / "hooks.json").write_text(json.dumps({"hooks": legacy_hooks}), encoding="utf-8")
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     # Act
@@ -815,7 +822,7 @@ def test_install_writes_only_codex_lifecycle_hooks(cli_path: str, root: Path) ->
 def test_install_escapes_codex_hook_trust_state_keys(cli_path: str, root: Path) -> None:
     codex_home = root / "codex-home\twith\ncontrols"
     codex_home.mkdir()
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     result = subprocess.run(
@@ -866,7 +873,7 @@ def test_install_preserves_codex_hook_position_with_third_party_hooks(cli_path: 
         ),
         encoding="utf-8",
     )
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     result = subprocess.run(
@@ -918,7 +925,7 @@ def test_install_deduplicates_interleaved_codex_hook_positions(
         ),
         encoding="utf-8",
     )
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     result = subprocess.run(
@@ -969,7 +976,7 @@ def test_install_collapses_consecutive_codex_hook_positions(cli_path: str, root:
         ),
         encoding="utf-8",
     )
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     result = subprocess.run(
@@ -1023,7 +1030,7 @@ def test_install_replaces_legacy_codex_hook_commands(cli_path: str, root: Path) 
         ),
         encoding="utf-8",
     )
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     result = subprocess.run(
@@ -1058,7 +1065,7 @@ def test_install_migrates_legacy_codex_hooks_feature(cli_path: str, root: Path) 
         "[features]\napps = true\ncodex_hooks = false\nhooks = false\n",
         encoding="utf-8",
     )
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     result = subprocess.run(
@@ -1090,7 +1097,7 @@ def test_install_migrates_dotted_codex_hooks_feature(cli_path: str, root: Path) 
         "features.apps = true\nfeatures.codex_hooks = false\nfeatures.hooks = false\n",
         encoding="utf-8",
     )
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     result = subprocess.run(
@@ -1122,7 +1129,7 @@ def test_uninstall_preserves_existing_codex_hooks_feature(cli_path: str, root: P
         "[features]\napps = true\nhooks = true\n",
         encoding="utf-8",
     )
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     for action in ["install", "uninstall"]:
@@ -1163,7 +1170,7 @@ def test_install_codex_hooks_only_edits_real_features_table(cli_path: str, root:
         ),
         encoding="utf-8",
     )
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     result = subprocess.run(
@@ -1203,7 +1210,7 @@ def test_uninstall_codex_hooks_removes_empty_features_table_from_install(cli_pat
     config_path = codex_home / "config.toml"
     original_config = 'model = "gpt-5.1-codex"\n'
     config_path.write_text(original_config, encoding="utf-8")
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     result = subprocess.run(
@@ -1249,7 +1256,7 @@ def test_uninstall_restores_disabled_codex_hooks_feature(cli_path: str, root: Pa
         "[features]\napps = true\nhooks = false\n",
         encoding="utf-8",
     )
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     for action in ["install", "uninstall"]:
@@ -1282,7 +1289,7 @@ def test_uninstall_restores_disabled_dotted_codex_hooks_feature(cli_path: str, r
         "features.apps = true\nfeatures.hooks = false\n",
         encoding="utf-8",
     )
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     for action in ["install", "uninstall"]:
@@ -1315,7 +1322,7 @@ def test_install_scans_features_past_bracketed_array(cli_path: str, root: Path) 
         "[features]\napps = [\n  [1, 2],\n]\nhooks = false\n",
         encoding="utf-8",
     )
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     for action in ["install", "uninstall"]:
@@ -1345,7 +1352,7 @@ def test_install_scans_features_past_bracketed_array(cli_path: str, root: Path) 
 def test_uninstall_removes_cmux_owned_codex_hooks_feature(cli_path: str, root: Path) -> None:
     codex_home = root / "codex-home-uninstall-owned"
     codex_home.mkdir()
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     for action in ["install", "uninstall"]:
@@ -1387,7 +1394,7 @@ def test_uninstall_preserves_unowned_hook_trust_when_cmux_marker_is_unclosed(
         'trusted_hash = "sha256:third-party"\n',
         encoding="utf-8",
     )
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     result = subprocess.run(
@@ -1425,7 +1432,7 @@ def test_install_recovers_hook_trust_when_cmux_marker_is_unclosed(
         'trusted_hash = "sha256:stale"\n',
         encoding="utf-8",
     )
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     result = subprocess.run(
@@ -1519,7 +1526,7 @@ def test_install_preserves_plugin_tables_inside_stale_cmux_hook_trust_marker(
         "# cmux-codex-hook-trust-f5cc24da-7a09-4b20-a756-89e7786f6738 end\n",
         encoding="utf-8",
     )
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     result = subprocess.run(
@@ -1597,7 +1604,7 @@ def test_install_enables_hooks_when_stale_trust_marker_captures_dotted_feature(
         "# cmux-codex-hook-trust-f5cc24da-7a09-4b20-a756-89e7786f6738 end\n",
         encoding="utf-8",
     )
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     result = subprocess.run(
@@ -1625,7 +1632,7 @@ def test_uninstall_preserves_third_party_hook_trust_inside_cmux_marker(
 ) -> None:
     codex_home = root / "codex-home-uninstall-stale-third-party-trust"
     codex_home.mkdir()
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     result = subprocess.run(
@@ -1689,7 +1696,7 @@ def test_uninstall_retry_removes_stale_cmux_hook_trust_after_hooks_are_cleaned(
 ) -> None:
     codex_home = root / "codex-home-uninstall-retry-stale-trust"
     codex_home.mkdir()
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     result = subprocess.run(
@@ -1792,7 +1799,7 @@ def test_uninstall_retry_preserves_user_hook_trust_at_default_cmux_key(
         'trusted_hash = "sha256:user-default-index"\n',
         encoding="utf-8",
     )
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     result = subprocess.run(
@@ -1879,7 +1886,7 @@ def test_uninstall_removes_legacy_codex_hook_trust(cli_path: str, root: Path) ->
         f'trusted_hash = "{legacy_hash}"\n',
         encoding="utf-8",
     )
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     result = subprocess.run(
@@ -1926,7 +1933,7 @@ def test_uninstall_codex_hooks_removes_legacy_managed_block(cli_path: str, root:
         ),
         encoding="utf-8",
     )
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     result = subprocess.run(
@@ -1963,7 +1970,7 @@ def test_install_surfaces_invalid_codex_config_encoding(cli_path: str, root: Pat
     config_path = codex_home / "config.toml"
     invalid_bytes = b"\xff"
     config_path.write_bytes(invalid_bytes)
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     result = subprocess.run(
@@ -1983,7 +1990,7 @@ def test_install_surfaces_invalid_codex_config_encoding(cli_path: str, root: Pat
 def test_uninstall_surfaces_invalid_codex_config_encoding(cli_path: str, root: Path) -> None:
     codex_home = root / "codex-home-invalid-uninstall-config"
     codex_home.mkdir()
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     install_result = subprocess.run(
@@ -2025,7 +2032,7 @@ def test_install_codex_hooks_preserves_config_when_toml_read_fails(cli_path: str
     original_bytes = b'model = "safe"\ninvalid_utf8 = "\xff"\n'
     config_path.write_bytes(original_bytes)
 
-    env = os.environ.copy()
+    env = cli_environment()
     env["CODEX_HOME"] = str(codex_home)
 
     result = subprocess.run(

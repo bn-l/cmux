@@ -15,6 +15,7 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from fake_socket_env import cli_environment
 
 
 @dataclass(frozen=True)
@@ -149,9 +150,7 @@ def capabilities_response_handler(conn: socket.socket, stop_event: threading.Eve
 
 
 def run_cli(cli_path: str, socket_path: str, timeout: float = 3.0, args: tuple[str, ...] = ("ping",)) -> RunResult:
-    env = dict(os.environ)
-    env["CMUX_SOCKET_PATH"] = socket_path
-    env["CMUX_SOCKET"] = socket_path
+    env = cli_environment(socket_path)
     env["CMUXTERM_CLI_RESPONSE_TIMEOUT_SEC"] = "0.2"
     started = time.monotonic()
     try:
