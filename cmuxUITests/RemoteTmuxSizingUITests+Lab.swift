@@ -11,7 +11,7 @@ extension RemoteTmuxSizingUITests {
     static let shapeNames = ["even3", "nested", "rows3", "grid4", "deep", "sixcol", "mainh"]
 
     func requireTmux() throws {
-        try XCTSkipIf(tmuxBin == nil, "tmux binary not found; e2e workflow installs it via brew")
+        _ = try XCTUnwrap(tmuxBin, "tmux binary not found; install it with `brew install tmux`")
     }
 
     func buildLabSession() throws {
