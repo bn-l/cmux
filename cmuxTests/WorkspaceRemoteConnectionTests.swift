@@ -73,7 +73,7 @@ final class WorkspaceRemoteConnectionTests: XCTestCase {
         }
 
         let exitSignal = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             process.waitUntilExit()
             exitSignal.signal()
         }
@@ -4011,7 +4011,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         }
 
         let exitSignal = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             process.waitUntilExit()
             exitSignal.signal()
         }
@@ -5300,7 +5300,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         try process.run()
 
         let exitSignal = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             process.waitUntilExit()
             exitSignal.signal()
         }
@@ -5399,7 +5399,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         try process.run()
 
         let exitSignal = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             process.waitUntilExit()
             exitSignal.signal()
         }
@@ -5584,7 +5584,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         }
 
         let exitSignal = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             process.waitUntilExit()
             exitSignal.signal()
         }

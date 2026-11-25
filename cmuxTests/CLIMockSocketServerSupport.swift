@@ -30,6 +30,15 @@ final class CLIMockOnceFlag: @unchecked Sendable {
 /// Returning nil from `respond` consumes the request without answering it.
 ///
 /// The caller owns `clientFD` and is responsible for closing it.
+/// Runs blocking test work (accept/read loops, `Process.waitUntilExit`) on its own thread.
+/// GCD's global queues get only 64 constrained worker threads per process
+/// (`kern.wq_max_constrained_threads`). Mock servers that parked a blocking accept() or
+/// read() there exhausted that pool while Swift Testing ran suites in parallel, so other
+/// suites' process waiters never ran and helpers that had already exited looked hung.
+func cliTestRunBlocking(_ work: @escaping @Sendable () -> Void) {
+    Thread(block: work).start()
+}
+
 func cliMockServeLineFramedConnection(
     clientFD: Int32,
     respond: (String) -> String?
