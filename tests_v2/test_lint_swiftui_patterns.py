@@ -96,7 +96,13 @@ def check_autoupdating_text_styles(files: List[Path]) -> List[Tuple[Path, int, s
 
 
 def check_command_palette_caret_tint(repo_root: Path) -> List[str]:
-    """Ensure command palette text inputs keep a white caret tint."""
+    """Ensure command palette text inputs keep a caret that is visible in light and dark mode.
+
+    A hard-coded `.tint(.white)` caret disappeared on the light palette background
+    (upstream 7b59954a881), so the rename field tints its caret with the theme-aware
+    sidebar foreground, and the search field (native AppKit NSTextField since upstream
+    48ec60946fc) keeps AppKit's appearance-aware default caret.
+    """
     content_view = repo_root / "Sources" / "ContentView.swift"
     if not content_view.exists():
         return [f"Missing expected file: {content_view}"]
@@ -106,33 +112,52 @@ def check_command_palette_caret_tint(repo_root: Path) -> List[str]:
     except Exception as e:
         return [f"Could not read {content_view}: {e}"]
 
-    checks = [
-        (
-            "search input",
-            r"TextField\(commandPaletteSearchPlaceholder, text: \$commandPaletteQuery\)(?P<body>.*?)"
-            r"\.focused\(\$isCommandPaletteSearchFocused\)",
-        ),
-        (
-            "rename input",
-            r"TextField\(target\.placeholder, text: \$commandPaletteRenameDraft\)(?P<body>.*?)"
-            r"\.focused\(\$isCommandPaletteRenameFocused\)",
-        ),
-    ]
-
+    adaptive_tint = ".tint(Color(nsColor: sidebarActiveForegroundNSColor(opacity: 1.0)))"
     violations: List[str] = []
-    for label, pattern in checks:
+
+    if not re.search(
+        r"CommandPaletteSearchFieldRepresentable\(\s*placeholder: commandPaletteSearchPlaceholder,\s*text: \$commandPaletteQuery,",
+        content,
+    ):
+        violations.append(
+            "Could not locate the command palette search input (CommandPaletteSearchFieldRepresentable bound to $commandPaletteQuery)"
+        )
+
+    search_field_blocks = [
+        ("CommandPaletteNativeTextField", r"private final class CommandPaletteNativeTextField: NSTextField \{(?P<body>.*?)\n    \}\n"),
+        ("CommandPaletteSearchFieldRepresentable", r"private struct CommandPaletteSearchFieldRepresentable: NSViewRepresentable \{(?P<body>.*?)\n    \}\n"),
+    ]
+    for label, pattern in search_field_blocks:
         match = re.search(pattern, content, flags=re.DOTALL)
         if not match:
-            violations.append(
-                f"Could not locate command palette {label} TextField block in Sources/ContentView.swift"
-            )
+            violations.append(f"Could not locate {label} in Sources/ContentView.swift")
             continue
-
         body = match.group("body")
-        if ".tint(.white)" not in body:
+        fixed_caret = re.search(r"insertionPointColor\s*=\s*(\.white|\.black|NSColor\.(white|black))|\.tint\(\.(white|black)\)", body)
+        if fixed_caret:
             violations.append(
-                f"Command palette {label} TextField must use `.tint(.white)` in Sources/ContentView.swift"
+                f"{label} hard-codes a fixed caret color ({fixed_caret.group(0)}); it must stay appearance-aware"
             )
+
+    if not re.search(
+        r"style: \.singleLine\(\s*accessibilityIdentifier: \"CommandPaletteRenameField\",.*?text: \$commandPaletteRenameDraft,",
+        content,
+        flags=re.DOTALL,
+    ):
+        violations.append(
+            "Could not locate the command palette rename input (.singleLine commandPaletteEditorField bound to $commandPaletteRenameDraft)"
+        )
+
+    single_line = re.search(
+        r"case \.singleLine\(let accessibilityIdentifier, let focus, let onDeleteBackward\):\s*"
+        r"TextField\(placeholder, text: text\)(?P<body>.*?)\.focused\(focus\)",
+        content,
+        flags=re.DOTALL,
+    )
+    if not single_line:
+        violations.append("Could not locate the single-line commandPaletteEditorField TextField block in Sources/ContentView.swift")
+    elif adaptive_tint not in single_line.group("body"):
+        violations.append(f"Command palette single-line (rename) TextField must use `{adaptive_tint}`")
 
     return violations
 
@@ -171,12 +196,12 @@ def main():
         has_failures = True
         print("\n❌ LINT FAILURES: Command palette caret tint drifted")
         print("=" * 60)
-        print("The command palette search and rename text fields must keep a white caret:")
+        print("The command palette search and rename text fields must keep an appearance-aware caret:")
         print()
         for message in tint_violations:
             print(f"  {message}")
         print()
-        print("FIX: Set command palette TextField tint modifiers to `.white`.")
+        print("FIX: Tint the rename TextField with sidebarActiveForegroundNSColor and keep the search field's default AppKit caret.")
         print()
 
     if has_failures:
