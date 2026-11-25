@@ -27077,9 +27077,6 @@ export default CMUXSessionRestore;
                 ($0["id"] as? String) == candidate || ($0["ref"] as? String) == candidate
             }) ? candidate : nil
         }
-        func resolveDefaultSurfaceId(workspaceId: String) -> String? {
-            try? resolveSurfaceId(nil, workspaceId: workspaceId, client: client)
-        }
         let resolvedDirectWorkspaceArg = resolveAccessibleWorkspaceId(directWorkspaceArg)
         // Only an EXPLICIT --workspace flag that fails to resolve is a hard, hook-dropping error. A
         // stale/invalid AMBIENT CMUX_WORKSPACE_ID must not abort routing — treated as absent, it falls
@@ -27303,10 +27300,12 @@ export default CMUXSessionRestore;
                     return (workspaceId, surfaceId)
                 }
 
-                guard let surfaceId = resolveDefaultSurfaceId(workspaceId: workspaceId) else {
-                    return nil
-                }
-                return (workspaceId, surfaceId)
+                // A workspace's focused surface is mutable UI state, not evidence about
+                // which agent emitted this hook. Falling back to it painted another pane's
+                // status and notifications whenever the caller's own surface was stale
+                // or unknown (ported from upstream 3f863101032).
+                telemetry.breadcrumb("\(def.name)-hook.target.no-authoritative-surface")
+                return nil
             }
 
             // G3 (codex jumble defense-in-depth): the surface id can arrive from the ambient env
@@ -27367,6 +27366,21 @@ export default CMUXSessionRestore;
                 )
 #endif
                 return target
+            }
+            // The ambient workspace claim existed but failed validation (foreign cmux
+            // instance, deleted workspace) and no live TTY or process evidence repaired
+            // it above. The persisted session record is not ground truth for a caller
+            // whose own claim contradicts it, so it must not repaint that record's pane
+            // (ported from upstream c7b1bef3e9f).
+            if hookWsFlag == nil, directWorkspaceArg != nil, resolvedDirectWorkspaceArg == nil {
+#if DEBUG
+                agentHookDebugLog(
+                    "agentHook.target.nil agent=\(def.name) subcommand=\(subcommand) session=\(agentHookDebugShort(sessionId)) reason=uncorroboratedForeignEnv mapped=\(mapped == nil ? 0 : 1)",
+                    socketPath: client.socketPath,
+                    env: env
+                )
+#endif
+                return nil
             }
             guard let workspaceId = resolveAccessibleWorkspaceId(mapped?.workspaceId) else {
 #if DEBUG
