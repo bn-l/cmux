@@ -5,12 +5,12 @@ Regression test: `cmux claude-teams --help` passes through to Claude.
 
 from __future__ import annotations
 
-import os
 import subprocess
 import tempfile
 from pathlib import Path
 
 from claude_teams_test_utils import resolve_cmux_cli
+from fake_socket_env import cli_environment
 
 
 def make_executable(path: Path, content: str) -> None:
@@ -42,8 +42,9 @@ printf '%s\\n' "$@" > "$FAKE_ARGV_LOG"
 """,
         )
 
-        env = os.environ.copy()
-        env["HOME"] = str(home)
+        # A socket path nothing listens on: the launcher's focused-pane probe must
+        # not reach a running cmux (the developer's own app included).
+        env = cli_environment(tmp / "no-cmux.sock", home=home)
         env["PATH"] = f"{real_bin}:/usr/bin:/bin"
         env["FAKE_ARGV_LOG"] = str(argv_log)
 
