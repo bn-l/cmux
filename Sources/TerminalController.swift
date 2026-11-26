@@ -8605,7 +8605,8 @@ class TerminalController {
     /// is answered from a second connection.
     private nonisolated func v2BrowserDialogRespond(params: [String: Any], accept: Bool) -> V2CallResult {
         return v2BrowserWithPanelContext(params: params) { ctx in
-            let text = v2String(params, "text") ?? v2String(params, "prompt_text")
+            // Raw, not trimmed: an empty or whitespace answer to a prompt is an answer.
+            let text = v2RawString(params, "text") ?? v2RawString(params, "prompt_text")
             let answered = v2MainSync {
                 ctx.browserPanel.answerOldestJavaScriptDialog(accept: accept, text: text)
             }
