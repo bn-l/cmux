@@ -3802,7 +3802,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
         XCTAssertTrue(state.isHidden)
     }
 
-    func testPreferredScrollerStyleChangeRestoresOverlayScrollbarWidth() {
+    func testPreferredScrollerStyleChangeKeepsFixedScrollbarGutter() {
         let surface = makeTrackedTerminalSurface()
         let hostedView = surface.hostedView
 
@@ -3874,22 +3874,20 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
         NotificationCenter.default.post(name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
 
-        let restoredContentWidth = scrollView.contentSize.width
-        XCTAssertEqual(scrollView.scrollerStyle, .overlay)
-        XCTAssertGreaterThanOrEqual(
-            restoredContentWidth,
-            legacyContentWidth,
-            "Preferred scroller style changes should not shrink terminal content when overlay scrollbars return"
-        )
+        // The terminal reserves a fixed legacy gutter for its own scroller (the fork's
+        // scroll-fix design): a system scroller-style change must keep that geometry,
+        // not switch to overlay scrollers or resize the terminal grid.
+        let afterChangeContentWidth = scrollView.contentSize.width
+        XCTAssertEqual(scrollView.scrollerStyle, .legacy)
         XCTAssertEqual(
-            restoredContentWidth,
-            initialContentWidth,
+            afterChangeContentWidth,
+            legacyContentWidth,
             accuracy: 0.5,
-            "Preferred scroller style changes should restore Ghostty's overlay scrollbar behavior so terminal content is not occluded by a persistent gutter"
+            "Preferred scroller style changes must not reclaim or widen the terminal's fixed scrollbar gutter"
         )
         assertPendingSurfaceWidth(
-            restoredContentWidth,
-            "Preferred scroller style changes should restore the wider terminal grid when overlay scrollbars return"
+            afterChangeContentWidth,
+            "Preferred scroller style changes must leave the terminal grid matching the gutter-narrowed content"
         )
     }
 

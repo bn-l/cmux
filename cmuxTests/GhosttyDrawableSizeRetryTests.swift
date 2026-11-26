@@ -49,7 +49,10 @@ struct GhosttyDrawableSizeRetryTests {
         _ = hostedView.reconcileGeometryNow()
 
         let surfaceView = try #require(findGhosttyNSView(in: hostedView))
-        let initialDrawableSize = surfaceView.convertToBacking(initialFrame).size
+        // The fork reserves a fixed scrollbar gutter beside the terminal (legacy
+        // scroller geometry), so the surface view is narrower than the hosted view;
+        // its drawable must match its own bounds.
+        let initialDrawableSize = surfaceView.convertToBacking(surfaceView.bounds).size
         _ = surfaceView.forceRefreshSurface()
         #expect(surfaceView.layer is CAMetalLayer)
         #expect(surfaceView.debugLastDrawableSizeForTesting() == initialDrawableSize)
