@@ -32,6 +32,16 @@ final class SocketHandlerLimiter: @unchecked Sendable {
         self.inflight = DispatchSemaphore(value: cap)
     }
 
+    deinit {
+        // libdispatch traps ("Semaphore object deallocated while in use") when a
+        // semaphore is disposed holding fewer permits than it was created with.
+        // A leaked permit (see release()) must shrink the cap, not crash the app.
+        metricsLock.lock()
+        let outstanding = _currentInflight
+        metricsLock.unlock()
+        for _ in 0..<max(outstanding, 0) { inflight.signal() }
+    }
+
     /// Non-blocking permit acquire. Returns false if all permits are in use
     /// (and increments the rejected counter as a side effect).
     func tryAcquire() -> Bool {
