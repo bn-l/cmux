@@ -175,7 +175,7 @@ class BrowserFixtureSocketTestCase: XCTestCase {
     }
 
     /// Opens a browser split, navigates it to the named fixture, and waits
-    /// for `document.readyState === "complete"`.
+    /// until the fixture's own document is loaded (`readyState === "complete"`).
     func openFixture(
         _ fixtureName: String,
         file: StaticString = #filePath,
@@ -196,9 +196,16 @@ class BrowserFixtureSocketTestCase: XCTestCase {
             file: file,
             line: line
         )
+        // Right after browser.navigate the panel still shows its previous document
+        // (about:blank), which is already "complete"; wait for the fixture itself.
+        let fixtureFile = url.lastPathComponent
         try socketResult(
             method: "browser.wait",
-            params: ["surface_id": surfaceID, "load_state": "complete", "timeout_ms": 10_000],
+            params: [
+                "surface_id": surfaceID,
+                "function": "String(location.href).endsWith('/\(fixtureFile)') && document.readyState === 'complete'",
+                "timeout_ms": 10_000,
+            ],
             responseTimeout: 16.0,
             file: file,
             line: line
