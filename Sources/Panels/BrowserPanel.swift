@@ -1996,8 +1996,8 @@ final class BrowserPanel: Panel, ObservableObject {
     @Published private(set) var historyStore: BrowserHistoryStore
 
     /// The underlying web view
-    private(set) var webView: WKWebView
-    private var websiteDataStore: WKWebsiteDataStore
+    var webView: WKWebView
+    var websiteDataStore: WKWebsiteDataStore
     var webViewDidRequestClose: (() -> Void)?
 
     /// Monotonic identity for the current WKWebView instance.
@@ -4111,7 +4111,7 @@ final class BrowserPanel: Panel, ObservableObject {
     /// replaced, so a discarded/closed pane never shows a stale
     /// speaker/mic/camera glyph; the next `setupObservers` re-seeds the flags
     /// from the fresh web view.
-    private func detachWebViewObservers() {
+    func detachWebViewObservers() {
         webViewObservers.removeAll()
         resetMediaPlaybackTracking()
         setMediaActivity(isUsingMicrophone: false, isUsingCamera: false, reason: "media_capture_changed")
