@@ -7324,7 +7324,9 @@ private extension BrowserPanel {
 }
 
 extension BrowserPanel {
-    func hideBrowserPortalView(source: String) {
+    /// - Parameter restorableOnReselect: The tab was deselected; selecting it again
+    ///   shows the browser through `restoreBrowserPortalViewAfterTabReselect`.
+    func hideBrowserPortalView(source: String, restorableOnReselect: Bool = false) {
         noteWebViewVisibility(
             false,
             reason: "portal.\(source)",
@@ -7332,8 +7334,16 @@ extension BrowserPanel {
         )
         BrowserWindowPortalRegistry.hide(
             webView: webView,
-            source: source
+            source: source,
+            restorableOnReselect: restorableOnReselect
         )
+    }
+
+    /// Shows this browser again if its tab was deselected and is now selected before
+    /// SwiftUI rendered either change.
+    func restoreBrowserPortalViewAfterTabReselect(source: String) {
+        guard BrowserWindowPortalRegistry.restoreHiddenByTabDeselect(webView: webView, source: source) else { return }
+        noteWebViewVisibility(true, reason: "portal.\(source)")
     }
 }
 

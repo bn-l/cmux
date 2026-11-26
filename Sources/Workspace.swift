@@ -11292,13 +11292,18 @@ extension Workspace: BonsplitDelegate {
         }
     }
 
-    /// Hide browser portals for tabs that are no longer selected in the given pane.
+    /// Hide browser portals for tabs that are no longer selected in the given pane, and
+    /// show the selected tab's browser again if an earlier deselect in this same
+    /// main-loop turn hid it (SwiftUI would not re-render it to undo that hide).
     private func hideBrowserPortalsForDeselectedTabs(inPane pane: PaneID, selectedTabId: TabID) {
         for tab in bonsplitController.tabs(inPane: pane) {
-            guard tab.id != selectedTabId else { continue }
             guard let panelId = panelIdFromSurfaceId(tab.id),
                   let browserPanel = panels[panelId] as? BrowserPanel else { continue }
-            browserPanel.hideBrowserPortalView(source: "tabDeselected")
+            if tab.id == selectedTabId {
+                browserPanel.restoreBrowserPortalViewAfterTabReselect(source: "tabReselected")
+            } else {
+                browserPanel.hideBrowserPortalView(source: "tabDeselected", restorableOnReselect: true)
+            }
         }
     }
 
