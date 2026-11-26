@@ -31,25 +31,34 @@ def _must(cond: bool, msg: str) -> None:
         raise cmuxError(msg)
 
 
-def _wait_for_pane_count(c: cmux, workspace_id: str, expected: int, timeout_s: float = 10.0) -> dict:
+def _wait_for_pane_count(
+    c: cmux,
+    workspace_id: str,
+    expected: int,
+    timeout_s: float = 10.0,
+    require_grid: bool = False,
+) -> dict:
     """Poll pane.list until the workspace reports exactly `expected` panes.
 
     Returns the pane.list payload the instant the count matches, so callers
     assert on the real layout state instead of waiting a fixed duration on
     async split/workspace readiness. Fails only at a generous deadline.
+    With require_grid, also waits until every pane reports its terminal grid
+    (columns/rows only exist once the pane's Ghostty surface has been created).
     """
     deadline = time.monotonic() + timeout_s
     payload: dict = {}
     count = -1
     while time.monotonic() < deadline:
         payload = c._call("pane.list", {"workspace_id": workspace_id})
-        count = len(payload.get("panes", []))
-        if count == expected:
+        panes = payload.get("panes", [])
+        count = len(panes)
+        if count == expected and (not require_grid or all("columns" in pane for pane in panes)):
             return payload
         time.sleep(0.02)
     raise cmuxError(
-        f"Timed out waiting for {expected} pane(s) in workspace {workspace_id}; "
-        f"last count={count}"
+        f"Timed out waiting for {expected} pane(s){' with terminal grids' if require_grid else ''} "
+        f"in workspace {workspace_id}; last count={count} last payload={payload}"
     )
 
 
@@ -188,7 +197,7 @@ def test_multi_pane_geometry(cli: str, c: cmux) -> None:
 
     # Get single-pane geometry first. Wait on the real layout signal (the new
     # workspace settling to its single pane) rather than a fixed delay.
-    payload_before = _wait_for_pane_count(c, ws, 1)
+    payload_before = _wait_for_pane_count(c, ws, 1, require_grid=True)
     panes_before = payload_before.get("panes", [])
     _must(len(panes_before) == 1, f"Expected 1 pane before split, got {len(panes_before)}")
     single_cols = panes_before[0].get("columns", 0)
@@ -196,7 +205,7 @@ def test_multi_pane_geometry(cli: str, c: cmux) -> None:
     # Split horizontally, then wait until the split has actually produced the
     # second pane instead of guessing at how long the split takes.
     c.new_split("right")
-    payload_after = _wait_for_pane_count(c, ws, 2)
+    payload_after = _wait_for_pane_count(c, ws, 2, require_grid=True)
     panes_after = payload_after.get("panes", [])
     _must(len(panes_after) == 2, f"Expected 2 panes after split, got {len(panes_after)}")
 
