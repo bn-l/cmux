@@ -140,7 +140,7 @@ def test_goto_split_from_loaded_browser(client: cmux) -> tuple[bool, str]:
             if len(panes) < 2:
                 return False, f"Expected 2 panes, got {len(panes)}"
 
-            browser_pane_id = focused_pane_id(client)
+            browser_pane_id = client.pane_of_surface(browser_id)
             terminal_pane_id = None
             for _idx, pid, _count, is_focused in panes:
                 if pid != browser_pane_id:
@@ -206,7 +206,7 @@ def test_goto_split_roundtrip_loaded_browser(client: cmux) -> tuple[bool, str]:
             if len(panes) < 2:
                 return False, f"Expected 2 panes, got {len(panes)}"
 
-            browser_pane_id = focused_pane_id(client)
+            browser_pane_id = client.pane_of_surface(browser_id)
             terminal_pane_id = None
             for _idx, pid, _count, is_focused in panes:
                 if pid != browser_pane_id:

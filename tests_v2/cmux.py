@@ -768,6 +768,14 @@ class cmux:
             ))
         return out
 
+    def pane_of_surface(self, surface: str) -> str:
+        """The id of the pane whose tabs include `surface` (pane.create keeps the current
+        focus, so the focused pane is not the one it created)."""
+        for _idx, pane_id, _count, _focused in self.list_panes():
+            if any(sid == surface for _i, sid, _title, _sel in self.list_pane_surfaces(pane_id)):
+                return pane_id
+        raise cmuxError(f"No pane holds surface {surface}: {self.list_panes()}")
+
     def swap_pane(self, pane: Union[str, int], target_pane: Union[str, int], focus: bool = True) -> None:
         source = self._resolve_pane_id(pane)
         target = self._resolve_pane_id(target_pane)

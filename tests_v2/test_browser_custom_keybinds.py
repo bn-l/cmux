@@ -76,7 +76,7 @@ def test_cmd_ctrl_h_goto_split_left_from_webview(client: cmux) -> tuple[bool, st
         if len(panes) != 2:
             return False, f"Expected 2 panes, got {len(panes)}: {panes}"
 
-        browser_pane_id = focused_pane_id(client)
+        browser_pane_id = client.pane_of_surface(browser_id)
         terminal_pane_id = next((pid for _i, pid, _n, _f in panes if pid != browser_pane_id), None)
         if not browser_pane_id or not terminal_pane_id:
             return False, f"Could not identify terminal/browser pane IDs: {panes}"
@@ -123,7 +123,7 @@ def test_cmd_opt_left_arrow_goto_split_left_from_webview(client: cmux) -> tuple[
     if len(panes) != 2:
         return False, f"Expected 2 panes, got {len(panes)}: {panes}"
 
-    browser_pane_id = focused_pane_id(client)
+    browser_pane_id = client.pane_of_surface(browser_id)
     terminal_pane_id = next((pid for _i, pid, _n, _f in panes if pid != browser_pane_id), None)
     if not browser_pane_id or not terminal_pane_id:
         return False, f"Could not identify terminal/browser pane IDs: {panes}"
