@@ -215,7 +215,11 @@ def main() -> int:
 
         # Repeat: create new surface -> it must focus and accept input immediately.
         for i in range(6):
-            new_id = c.new_surface(panel_type="terminal")
+            # surface.create leaves focus alone unless asked (socket focus policy); a new tab
+            # opened by the user is focused, so request that here.
+            new_id = str((c._call("surface.create", {"type": "terminal", "focus": True}) or {}).get("surface_id") or "")
+            if not new_id:
+                raise cmuxError("surface.create returned no surface_id")
             time.sleep(0.35)
 
             _wait_for_terminal_focus(c, new_id, timeout_s=8.0)
