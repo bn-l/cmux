@@ -125,6 +125,21 @@ def _warm_start_split(c: cmux) -> dict:
     raise cmuxError(f"Timed out waiting for first split to appear: {last}")
 
 
+def _wait_for_exited_pane_to_close(c: cmux, pane_count_before: int, timeout_s: float = 3.0) -> None:
+    """The focused shell already exited, so its pane must close and hand focus on."""
+    deadline = time.time() + timeout_s
+    last = None
+    while time.time() < deadline:
+        last = c.layout_debug()
+        if _pane_count(last) < pane_count_before:
+            return
+        time.sleep(0.02)
+    raise cmuxError(
+        f"Pane of an exited shell stayed open with focus for {timeout_s}s "
+        f"(panes={pane_count_before}): {last}"
+    )
+
+
 def main() -> int:
     rng = random.Random(FUZZ_SEED)
     recent_actions: deque[str] = deque(maxlen=max(8, TRACE_TAIL))
@@ -162,8 +177,17 @@ def main() -> int:
                 if action == "cmd+d":
                     c.simulate_shortcut("cmd+d")
                 else:
-                    # Ctrl+D equivalent sent directly to the focused terminal surface.
-                    c.send_ctrl_d()
+                    # Ctrl+D equivalent sent directly to the focused terminal surface. A burst
+                    # can reach a surface whose shell the previous Ctrl+D already ended while
+                    # its pane is still closing; the app refuses input to it (process_exited),
+                    # as a real keypress to it does nothing. Any other error still fails.
+                    try:
+                        c.send_ctrl_d()
+                    except cmuxError as exc:
+                        if "process_exited" not in str(exc):
+                            raise
+                        action = "ctrl+d (focused shell already exited)"
+                        _wait_for_exited_pane_to_close(c, pane_count)
 
                 total_actions += 1
                 recent_actions.append(
