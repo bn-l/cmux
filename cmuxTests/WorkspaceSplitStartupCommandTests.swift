@@ -326,7 +326,11 @@ final class WorkspaceSplitStartupCommandTests: XCTestCase {
             "Restored HUD panes must launch through a fresh script, not a deleted tmux temp script"
         )
         XCTAssertTrue(restoredStartupScript.contains("cmux-session-terminal-command"))
-        XCTAssertEqual(restoredHudPanel.requestedWorkingDirectory, requestedDirectory)
+        // The restored launcher cds into the directory itself; Ghostty gets no
+        // spawn cwd so a directory that no longer exists cannot fail the spawn
+        // before the launcher runs (d46a95edc4c). The pane still records it.
+        XCTAssertNil(restoredHudPanel.requestedWorkingDirectory)
+        XCTAssertEqual(restored.panelDirectories[restoredHudPanel.id], requestedDirectory)
     }
 
     func testSessionSnapshotDoesNotPersistGenericTmuxStartCommand() throws {
