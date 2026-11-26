@@ -204,7 +204,7 @@ def main() -> int:
                 and "trap '\"'\"'cmux_cleanup'\"'\"' EXIT HUP INT TERM" in ssh_startup_command,
                 f"cmux ssh should launch a generated startup script that preserves shell integration and cleanup: {ssh_startup_command!r}",
             )
-            startup_b64_match = re.search(r"printf %s '([A-Za-z0-9+/=]+)' \| base64 -d", ssh_startup_command)
+            startup_b64_match = re.search(r"printf %s '?([A-Za-z0-9+/=]+)'? \| base64 -d", ssh_startup_command)
             _must(
                 startup_b64_match is not None,
                 f"cmux ssh startup command should embed the startup script as base64: {ssh_startup_command!r}",
