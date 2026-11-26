@@ -77,9 +77,11 @@ enum UnitTestHostActivation {
 /// state, Ghostty config, Application Support, preferences, Ghostty's crash
 /// dumps). Foundation's home directory follows `CFFIXED_USER_HOME` (it ignores
 /// `HOME`); Ghostty and cmux look for config under `XDG_CONFIG_HOME` and Ghostty
-/// writes state (crash dumps) under `XDG_STATE_HOME`. `HOME` itself stays, for the shells
-/// and git processes tests spawn. Tests that exercise these paths still point
-/// them at their own temp directories.
+/// writes state (crash dumps) under `XDG_STATE_HOME`. `HOME` moves too, so the
+/// shells tests spawn load no personal zsh/bash startup files and append no
+/// history to the developer's real home; git gets a fixed test identity in
+/// place of ~/.gitconfig. Tests that exercise these paths still point them at
+/// their own temp directories.
 enum UnitTestHostHome {
     static func install() {
         // As short as a real home (/Users/<name>): cmux derives Unix socket paths
@@ -98,6 +100,13 @@ enum UnitTestHostHome {
         setenv("CFFIXED_USER_HOME", home.path, 1)
         setenv("XDG_CONFIG_HOME", config.path, 1)
         setenv("XDG_STATE_HOME", home.appendingPathComponent(".local/state", isDirectory: true).path, 1)
+        setenv("HOME", home.path, 1)
+        for (key, value) in [
+            ("GIT_AUTHOR_NAME", "cmux tests"), ("GIT_AUTHOR_EMAIL", "cmux-tests@example.invalid"),
+            ("GIT_COMMITTER_NAME", "cmux tests"), ("GIT_COMMITTER_EMAIL", "cmux-tests@example.invalid"),
+        ] where getenv(key) == nil {
+            setenv(key, value, 1)
+        }
     }
 }
 
