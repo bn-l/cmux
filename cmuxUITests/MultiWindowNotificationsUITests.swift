@@ -661,11 +661,7 @@ final class MultiWindowNotificationsUITests: XCTestCase {
     }
 
     func launchAllowingHeadlessBackgroundActivation(_ app: XCUIApplication) {
-        let options = XCTExpectedFailure.Options()
-        options.isStrict = false
-        XCTExpectFailure("App activation may fail on headless CI runners", options: options) {
-            app.launch()
-        }
+        app.launch()
     }
 
     func ensureAppRunningAfterLaunch(_ app: XCUIApplication, timeout: TimeInterval) -> Bool {
@@ -678,11 +674,7 @@ final class MultiWindowNotificationsUITests: XCTestCase {
         if app.state == .runningForeground {
             return true
         }
-        let options = XCTExpectedFailure.Options()
-        options.isStrict = false
-        XCTExpectFailure("App foreground activation may fail on headless CI runners", options: options) {
-            app.activate()
-        }
+        app.activate()
         return waitForCondition(timeout: timeout) {
             app.state == .runningForeground
         }

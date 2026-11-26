@@ -144,11 +144,7 @@ class SettingsUITestCase: XCTestCase {
     // MARK: - Launch implementation
 
     func launchAndActivate(_ app: XCUIApplication, activateTimeout: TimeInterval = 2.0) {
-        let options = XCTExpectedFailure.Options()
-        options.isStrict = false
-        XCTExpectFailure("Headless CI may launch the app without foreground activation", options: options) {
-            app.launch()
-        }
+        app.launch()
         XCTAssertTrue(
             poll(timeout: 10.0) { app.state == .runningForeground || app.state == .runningBackground },
             "App failed to launch. state=\(app.state.rawValue)"

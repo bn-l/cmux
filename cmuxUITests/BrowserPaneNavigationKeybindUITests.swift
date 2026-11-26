@@ -1388,11 +1388,7 @@ final class BrowserPaneNavigationKeybindUITests: XCTestCase {
         // (current state: Running Background)". Mark this as an expected
         // failure so the test can continue — keyboard and element APIs work
         // via accessibility even when the app is in .runningBackground.
-        let options = XCTExpectedFailure.Options()
-        options.isStrict = false
-        XCTExpectFailure("App activation may fail on headless CI runners", options: options) {
-            app.launch()
-        }
+        app.launch()
 
         if app.state == .runningForeground { return }
 

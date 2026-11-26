@@ -309,11 +309,7 @@ final class MenuKeyEquivalentRoutingUITests: XCTestCase {
     }
 
     private func launchAndEnsureForeground(_ app: XCUIApplication) {
-        let options = XCTExpectedFailure.Options()
-        options.isStrict = false
-        XCTExpectFailure("App activation may fail on headless CI runners", options: options) {
-            app.launch()
-        }
+        app.launch()
 
         if app.state == .runningForeground { return }
 
@@ -323,9 +319,7 @@ final class MenuKeyEquivalentRoutingUITests: XCTestCase {
         if app.state == .runningBackground {
             app.activate()
             if app.state == .runningForeground { return }
-            XCTExpectFailure("App could not be foregrounded on this runner", options: options) {
-                XCTFail("cmux stayed backgrounded after activate(); key input may not reach it. state=\(app.state.rawValue)")
-            }
+            XCTFail("cmux stayed backgrounded after activate(); key input may not reach it. state=\(app.state.rawValue)")
             return
         }
 

@@ -651,11 +651,7 @@ final class BonsplitTabDragUITests: XCTestCase {
             app.launchEnvironment["CMUX_UI_TEST_SHORTCUT_HINTS_ALWAYS_SHOW"] = "1"
         }
         app.launchArguments += ["-workspacePresentationMode", presentationMode.rawValue]
-        let options = XCTExpectedFailure.Options()
-        options.isStrict = false
-        XCTExpectFailure("App activation may fail on headless CI runners", options: options) {
-            app.launch()
-        }
+        app.launch()
         return (app, dataPath)
     }
 
@@ -673,11 +669,7 @@ final class BonsplitTabDragUITests: XCTestCase {
         if app.state == .runningForeground {
             return true
         }
-        let options = XCTExpectedFailure.Options()
-        options.isStrict = false
-        XCTExpectFailure("App foreground activation may fail on headless CI runners", options: options) {
-            app.activate()
-        }
+        app.activate()
         let reachedForeground = waitForCondition(timeout: timeout) {
             app.state == .runningForeground
         }
@@ -693,11 +685,7 @@ final class BonsplitTabDragUITests: XCTestCase {
         if app.state == .runningForeground {
             return true
         }
-        let options = XCTExpectedFailure.Options()
-        options.isStrict = false
-        XCTExpectFailure("App foreground activation may fail on headless CI runners", options: options) {
-            app.activate()
-        }
+        app.activate()
         return waitForCondition(timeout: timeout) {
             app.state == .runningForeground
         }

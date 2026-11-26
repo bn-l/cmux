@@ -42,11 +42,7 @@ final class NewBrowserWorkspaceShortcutUITests: XCTestCase {
     /// element APIs still work through the accessibility framework there.
     /// Mirrors `BrowserPaneNavigationKeybindUITests.launchAndEnsureForeground`.
     private func launchAndEnsureForeground(_ app: XCUIApplication) {
-        let options = XCTExpectedFailure.Options()
-        options.isStrict = false
-        XCTExpectFailure("App activation may fail on headless CI runners", options: options) {
-            app.launch()
-        }
+        app.launch()
 
         if app.state == .runningForeground || app.state == .runningBackground {
             return
