@@ -389,10 +389,18 @@ extension AppDelegate {
         if let manager = contextContainingTabId(tabId)?.tabManager {
             return manager
         }
-        return recoverableMainWindowRoutes()
+        if let manager = recoverableMainWindowRoutes()
             .compactMap(\.tabManager)
-            .first { manager in
+            .first(where: { manager in
                 manager.tabs.contains(where: { $0.id == tabId })
-            }
+            }) {
+            return manager
+        }
+        // The active manager can own the workspace before any window context
+        // registers it (port of upstream 333c79a7231).
+        guard let tabManager, tabManager.tabs.contains(where: { $0.id == tabId }) else {
+            return nil
+        }
+        return tabManager
     }
 }
