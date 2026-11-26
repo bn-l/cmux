@@ -1,121 +1,159 @@
 #!/usr/bin/env python3
 """
-Interactive test for Ctrl+C and Ctrl+D in cmux terminal.
+Regression test: Ctrl+C and Ctrl+D typed on the keyboard into a cmux terminal reach
+the foreground program as SIGINT and EOF.
 
-This script tests that control signals are properly handled.
-Run this script inside the cmux terminal.
+This used to be a manual script a person ran inside cmux while pressing the keys.
+It now sends real keystrokes through System Events, so the keys take the same path a
+keypress does (NSEvent -> cmux key routing -> Ghostty key encoding -> PTY line
+discipline), unlike test_ctrl_socket.py, which writes the control bytes straight into
+the PTY over the socket.
 
-Tests:
-1. Ctrl+C (SIGINT) - Should interrupt a running process
-2. Ctrl+D (EOF) - Should signal end-of-file on stdin
-
-Usage:
-    python3 test_ctrl_interactive.py
+Requirements (the test fails, never skips, when one is missing):
+  - CMUX_SOCKET_PATH names the socket of a running cmux DEV app.
+  - The process running the test may send keystrokes (Accessibility). Run it from
+    Terminal.app, e.g. through a .command file opened with `open -a Terminal`.
+  - A key is only sent while the app that owns the socket is frontmost; that check
+    happens in the same AppleScript call that sends the key.
 """
 
-import signal
-import sys
+from __future__ import annotations
+
 import os
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
 
-def test_ctrl_c():
-    """Test Ctrl+C signal handling"""
-    print("\n=== Test 1: Ctrl+C (SIGINT) ===")
-    print("This test will wait for you to press Ctrl+C.")
-    print("Press Ctrl+C now...")
+sys.path.insert(0, str(Path(__file__).parent))
+from cmux import cmux, cmuxError
 
-    received = [False]
 
-    def handler(signum, frame):
-        received[0] = True
-        print("\n✅ SUCCESS: SIGINT (Ctrl+C) received!")
+SOCKET_PATH = os.environ.get("CMUX_SOCKET_PATH", "/tmp/cmux-debug.sock")
+SOL_LOCAL = 0
+LOCAL_PEERPID = 0x002
 
-    old_handler = signal.signal(signal.SIGINT, handler)
+PROBE = r'''
+import signal, sys, time
+from pathlib import Path
 
-    try:
-        # Wait for up to 10 seconds for Ctrl+C
-        import time
-        for i in range(10):
-            if received[0]:
-                break
-            time.sleep(1)
-            if not received[0]:
-                print(f"   Waiting... ({10-i-1}s remaining)")
+out = Path(sys.argv[1])
+interrupted = []
+signal.signal(signal.SIGINT, lambda *_: interrupted.append(True))
+(out / "ready").write_text("ready")
+deadline = time.time() + 20
+while not interrupted and time.time() < deadline:
+    time.sleep(0.05)
+(out / "sigint").write_text("SIGINT" if interrupted else "TIMEOUT")
+lines = []
+try:
+    while True:
+        lines.append(input())
+except EOFError:
+    (out / "eof").write_text("EOF " + "|".join(lines))
+except KeyboardInterrupt:
+    (out / "eof").write_text("KeyboardInterrupt " + "|".join(lines))
+'''
 
-        if not received[0]:
-            print("\n❌ FAILED: No SIGINT received within 10 seconds")
-            print("   Ctrl+C may not be working correctly.")
-            return False
-        return True
-    finally:
-        signal.signal(signal.SIGINT, old_handler)
 
-def test_ctrl_d():
-    """Test Ctrl+D (EOF) handling"""
-    print("\n=== Test 2: Ctrl+D (EOF) ===")
-    print("This test will read from stdin.")
-    print("Press Ctrl+D (on empty line) to send EOF...")
-    print("Type something and press Enter, then Ctrl+D on empty line:")
+def _must(condition: bool, message: str) -> None:
+    if not condition:
+        raise cmuxError(message)
 
-    try:
-        lines = []
-        while True:
-            try:
-                line = input("> ")
-                lines.append(line)
-            except EOFError:
-                print("\n✅ SUCCESS: EOF (Ctrl+D) received!")
-                print(f"   Lines entered before EOF: {len(lines)}")
-                return True
-    except KeyboardInterrupt:
-        print("\n⚠️  Got Ctrl+C instead of Ctrl+D")
-        return False
 
-def main():
-    print("=" * 50)
-    print("cmux Control Signal Test")
-    print("=" * 50)
-    print("\nThis script tests if Ctrl+C and Ctrl+D work correctly.")
-    print("Run this inside the cmux terminal to verify the fix.\n")
+def _socket_server_pid(path: str) -> int:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.connect(path)
+        raw = sock.getsockopt(SOL_LOCAL, LOCAL_PEERPID, struct.calcsize("i"))
+    return struct.unpack("i", raw)[0]
 
-    # Check if running in a terminal
-    if not os.isatty(sys.stdin.fileno()):
-        print("Warning: Not running in a terminal")
 
-    results = []
+def _wait_for(predicate, timeout_s: float, message: str) -> None:
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        if predicate():
+            return
+        time.sleep(0.05)
+    raise cmuxError(message)
 
-    # Test Ctrl+C
-    try:
-        results.append(("Ctrl+C (SIGINT)", test_ctrl_c()))
-    except Exception as e:
-        print(f"Error in Ctrl+C test: {e}")
-        results.append(("Ctrl+C (SIGINT)", False))
 
-    # Test Ctrl+D
-    try:
-        results.append(("Ctrl+D (EOF)", test_ctrl_d()))
-    except Exception as e:
-        print(f"Error in Ctrl+D test: {e}")
-        results.append(("Ctrl+D (EOF)", False))
+def _send_key(app_pid: int, action: str) -> None:
+    script = f'''
+tell application "System Events"
+  set frontProcess to first application process whose frontmost is true
+  if (unix id of frontProcess) is not {app_pid} then error "frontmost app is " & (bundle identifier of frontProcess) & " (pid " & (unix id of frontProcess) & "), not the cmux app under test (pid {app_pid})"
+  {action}
+end tell
+'''
+    proc = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout).strip()
+        if "not allowed to send keystrokes" in err or "not allowed assistive access" in err:
+            raise cmuxError(
+                "System Events may not send keystrokes from this process (Accessibility). "
+                f"Run this test from Terminal.app. ({err})"
+            )
+        raise cmuxError(f"keystroke {action!r} not sent: {err}")
 
-    # Summary
-    print("\n" + "=" * 50)
-    print("Test Results Summary")
-    print("=" * 50)
 
-    all_passed = True
-    for name, passed in results:
-        status = "✅ PASS" if passed else "❌ FAIL"
-        print(f"  {name}: {status}")
-        if not passed:
-            all_passed = False
+def _activate(c: cmux, app_pid: int) -> None:
+    c.activate_app()
+    subprocess.run(
+        [
+            "osascript",
+            "-e",
+            f'tell application "System Events" to set frontmost of (first application process whose unix id is {app_pid}) to true',
+        ],
+        capture_output=True,
+        text=True,
+    )
 
-    print()
-    if all_passed:
-        print("All tests passed! Control signals are working correctly.")
-    else:
-        print("Some tests failed. Check the key input handling code.")
 
-    return 0 if all_passed else 1
+def _read(path: Path) -> str:
+    return path.read_text() if path.exists() else ""
+
+
+def main() -> int:
+    app_pid = _socket_server_pid(SOCKET_PATH)
+    _must(app_pid > 0, f"could not resolve the pid serving {SOCKET_PATH}")
+
+    with tempfile.TemporaryDirectory(prefix="cmux-ctrl-keys-") as tmp, cmux(SOCKET_PATH) as c:
+        out = Path(tmp)
+        probe = out / "probe.py"
+        probe.write_text(PROBE)
+
+        workspace_id = c.new_workspace()
+        try:
+            c.select_workspace(workspace_id)
+            _activate(c, app_pid)
+            surface_id = next((sid for _idx, sid, focused in c.list_surfaces() if focused), None)
+            _must(surface_id is not None, f"no focused surface in workspace {workspace_id}")
+            _wait_for(lambda: c.is_terminal_focused(surface_id), 5.0, f"terminal {surface_id} never took focus")
+
+            c.send_surface(surface_id, f"python3 {probe} {out}\n")
+            _wait_for(lambda: (out / "ready").exists(), 10.0, "probe did not start in the cmux terminal")
+
+            # Ctrl+C typed on the keyboard must deliver SIGINT to the foreground process.
+            _activate(c, app_pid)
+            _send_key(app_pid, 'keystroke "c" using control down')
+            _wait_for(lambda: (out / "sigint").exists(), 25.0, "probe never finished waiting for SIGINT")
+            _must(_read(out / "sigint") == "SIGINT", f"Ctrl+C keystroke did not deliver SIGINT: {_read(out / 'sigint')!r}")
+
+            # Typed text then Ctrl+D on an empty line must end stdin with EOF.
+            _send_key(app_pid, 'keystroke "hello"')
+            _send_key(app_pid, "key code 36")  # Return
+            _send_key(app_pid, 'keystroke "d" using control down')
+            _wait_for(lambda: (out / "eof").exists(), 10.0, "Ctrl+D keystroke did not end the probe's stdin")
+            _must(_read(out / "eof") == "EOF hello", f"unexpected stdin result after Ctrl+D: {_read(out / 'eof')!r}")
+        finally:
+            c.close_workspace(workspace_id)
+
+    print("PASS: Ctrl+C and Ctrl+D keystrokes reach the cmux terminal's foreground process as SIGINT and EOF")
+    return 0
+
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())
