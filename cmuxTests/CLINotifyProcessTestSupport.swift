@@ -183,7 +183,14 @@ extension CLINotifyProcessIntegrationRegressionTests {
         return handled
     }
 
-    func startBridgeReadyThenCloseServer(listenerFD: Int32) -> XCTestExpectation {
+    /// Sends the bridge `ready` frame, then closes the bridge. `waitBeforeClose`
+    /// holds the close (bounded) until each semaphore is signalled, so a test can
+    /// observe RPCs the CLI issues on side connections after `ready` (for example
+    /// the initial `workspace.remote.pty_resize`) before the EOF path runs.
+    func startBridgeReadyThenCloseServer(
+        listenerFD: Int32,
+        waitBeforeClose: [DispatchSemaphore] = []
+    ) -> XCTestExpectation {
         let handled = expectation(description: "pty bridge ready close server handled")
         DispatchQueue.global(qos: .userInitiated).async {
             defer { handled.fulfill() }
@@ -229,11 +236,19 @@ extension CLINotifyProcessIntegrationRegressionTests {
                     }
                 }
             }
+            for semaphore in waitBeforeClose {
+                _ = semaphore.wait(timeout: .now() + 3)
+            }
         }
         return handled
     }
 
-    func startBridgeReadyThenResetAfterClientEOFServer(listenerFD: Int32) -> XCTestExpectation {
+    /// Like ``startBridgeReadyThenCloseServer(listenerFD:waitBeforeClose:)``, but
+    /// waits for the client's EOF and then resets the connection.
+    func startBridgeReadyThenResetAfterClientEOFServer(
+        listenerFD: Int32,
+        waitBeforeClientEOF: [DispatchSemaphore] = []
+    ) -> XCTestExpectation {
         let handled = expectation(description: "pty bridge ready reset server handled")
         DispatchQueue.global(qos: .userInitiated).async {
             defer { handled.fulfill() }
@@ -278,6 +293,10 @@ extension CLINotifyProcessIntegrationRegressionTests {
                         return
                     }
                 }
+            }
+
+            for semaphore in waitBeforeClientEOF {
+                _ = semaphore.wait(timeout: .now() + 3)
             }
 
             while true {

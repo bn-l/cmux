@@ -3810,6 +3810,8 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         let listenerFD = try bindUnixSocket(at: socketPath)
         let bridge = try bindLoopbackTCP()
         let state = MockSocketServerState()
+        // The initial resize travels on its own socket connection (SSHPTYResizeMonitor).
+        let resizeObserved = DispatchSemaphore(value: 0)
         let workspaceId = "22222222-2222-2222-2222-222222222222"
         let surfaceId = "33333333-3333-3333-3333-333333333333"
         let sessionId = "ssh-\(workspaceId)-\(surfaceId)"
@@ -3845,6 +3847,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             case "workspace.remote.pty_resize":
                 XCTAssertEqual(params["attachment_token"] as? String, "attach-token")
                 XCTAssertEqual(params["surface_id"] as? String, surfaceId)
+                resizeObserved.signal()
                 return self.v2Response(id: id, ok: true, result: ["resized": true])
             case "workspace.remote.pty_sessions":
                 return self.v2Response(
@@ -3883,7 +3886,10 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
                 )
             }
         }
-        let bridgeHandled = startBridgeReadyThenCloseServer(listenerFD: bridge.fd)
+        let bridgeHandled = startBridgeReadyThenCloseServer(
+            listenerFD: bridge.fd,
+            waitBeforeClose: [resizeObserved]
+        )
 
         var environment = ProcessInfo.processInfo.environment
         environment["CMUX_SOCKET_PATH"] = socketPath
@@ -3919,6 +3925,8 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         let listenerFD = try bindUnixSocket(at: socketPath)
         let bridge = try bindLoopbackTCP()
         let state = MockSocketServerState()
+        // The initial resize travels on its own socket connection (SSHPTYResizeMonitor).
+        let resizeObserved = DispatchSemaphore(value: 0)
         let workspaceId = "22222222-2222-2222-2222-222222222222"
         let surfaceId = "33333333-3333-3333-3333-333333333333"
         let sessionId = "ssh-\(workspaceId)-\(surfaceId)"
@@ -3953,6 +3961,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
                 let params = payload["params"] as? [String: Any] ?? [:]
                 XCTAssertEqual(params["attachment_token"] as? String, "attach-token")
                 XCTAssertEqual(params["surface_id"] as? String, surfaceId)
+                resizeObserved.signal()
                 return self.v2Response(id: id, ok: true, result: ["resized": true])
             case "workspace.remote.pty_sessions":
                 return self.v2Response(
@@ -3985,7 +3994,10 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
                 )
             }
         }
-        let bridgeHandled = startBridgeReadyThenCloseServer(listenerFD: bridge.fd)
+        let bridgeHandled = startBridgeReadyThenCloseServer(
+            listenerFD: bridge.fd,
+            waitBeforeClose: [resizeObserved]
+        )
 
         var environment = ProcessInfo.processInfo.environment
         environment["CMUX_SOCKET_PATH"] = socketPath
@@ -4017,6 +4029,8 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         let listenerFD = try bindUnixSocket(at: socketPath)
         let bridge = try bindLoopbackTCP()
         let state = MockSocketServerState()
+        // The initial resize travels on its own socket connection (SSHPTYResizeMonitor).
+        let resizeObserved = DispatchSemaphore(value: 0)
         let workspaceId = "22222222-2222-2222-2222-222222222222"
         let sessionId = "ssh-manual-session"
         let token = "bridge-token"
@@ -4055,6 +4069,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             case "workspace.remote.pty_resize":
                 XCTAssertEqual(params["attachment_token"] as? String, "attach-token")
                 XCTAssertNil(params["surface_id"])
+                resizeObserved.signal()
                 return self.v2Response(id: id, ok: true, result: ["resized": true])
             case "workspace.remote.pty_sessions":
                 XCTAssertNil(params["surface_id"])
@@ -4073,7 +4088,10 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
                 )
             }
         }
-        let bridgeHandled = startBridgeReadyThenCloseServer(listenerFD: bridge.fd)
+        let bridgeHandled = startBridgeReadyThenCloseServer(
+            listenerFD: bridge.fd,
+            waitBeforeClose: [resizeObserved]
+        )
 
         var environment = ProcessInfo.processInfo.environment
         environment["CMUX_SOCKET_PATH"] = socketPath
@@ -4105,6 +4123,8 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         let listenerFD = try bindUnixSocket(at: socketPath)
         let bridge = try bindLoopbackTCP()
         let state = MockSocketServerState()
+        // The initial resize travels on its own socket connection (SSHPTYResizeMonitor).
+        let resizeObserved = DispatchSemaphore(value: 0)
         let workspaceId = "22222222-2222-2222-2222-222222222222"
         let surfaceId = "33333333-3333-3333-3333-333333333333"
         let sessionId = "ssh-\(workspaceId)-\(surfaceId)"
@@ -4139,6 +4159,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
                 let params = payload["params"] as? [String: Any] ?? [:]
                 XCTAssertEqual(params["attachment_token"] as? String, "attach-token")
                 XCTAssertEqual(params["surface_id"] as? String, surfaceId)
+                resizeObserved.signal()
                 return self.v2Response(id: id, ok: true, result: ["resized": true])
             case "workspace.remote.pty_sessions":
                 return self.v2Response(
@@ -4171,7 +4192,10 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
                 )
             }
         }
-        let bridgeHandled = startBridgeReadyThenResetAfterClientEOFServer(listenerFD: bridge.fd)
+        let bridgeHandled = startBridgeReadyThenResetAfterClientEOFServer(
+            listenerFD: bridge.fd,
+            waitBeforeClientEOF: [resizeObserved]
+        )
 
         var environment = ProcessInfo.processInfo.environment
         environment["CMUX_SOCKET_PATH"] = socketPath
