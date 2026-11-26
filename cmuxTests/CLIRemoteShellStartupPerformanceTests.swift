@@ -111,8 +111,8 @@ struct CLIRemoteShellStartupPerformanceTests {
         )
         _ = serverDone.wait(timeout: .now() + 5)
 
-        #expect(!result.timedOut)
-        #expect(result.status == 0)
+        #expect(!result.timedOut, "cmux ssh timed out; stderr:\n\(result.stderr)")
+        #expect(result.status == 0, "cmux ssh failed; stderr:\n\(result.stderr)")
         let requests = try state.snapshot().map(jsonObject)
         let configure = try #require(requests.first { ($0["method"] as? String) == "workspace.remote.configure" })
         let params = try #require(configure["params"] as? [String: Any])
@@ -121,7 +121,7 @@ struct CLIRemoteShellStartupPerformanceTests {
 
     private func startMockServer(listenerFD: Int32, state: MockSocketServerState) -> DispatchSemaphore {
         let done = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             defer { done.signal() }
             var clientAddr = sockaddr_un()
             var clientAddrLen = socklen_t(MemoryLayout<sockaddr_un>.size)
@@ -310,7 +310,7 @@ struct CLIRemoteShellStartupPerformanceTests {
         let stderrPipe = Pipe()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = arguments
-        process.environment = environment
+        process.environment = cliTestIsolatedEnvironment(environment)
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = stderrPipe
@@ -330,7 +330,7 @@ struct CLIRemoteShellStartupPerformanceTests {
 
     private func waitForProcess(_ running: RunningProcess, timeout: TimeInterval) -> ProcessRunResult {
         let done = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             running.process.waitUntilExit()
             done.signal()
         }
