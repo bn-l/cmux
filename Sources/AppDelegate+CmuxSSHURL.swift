@@ -194,6 +194,12 @@ struct TerminalDefaultFileOpenRequest: Equatable {
         let directoryCheckURL = standardizedURL.resolvingSymlinksInPath()
         guard !SessionPersistencePolicy.isCmuxCrashStorageURL(standardizedURL) else { return nil }
         guard !SessionPersistencePolicy.isCmuxCrashStorageURL(directoryCheckURL) else { return nil }
+        // resolvingSymlinksInPath leaves a link to a file that does not exist (yet)
+        // unresolved, so follow the link text too: a link into the crash directory
+        // must never be run, whether or not its target exists.
+        guard !Self.symlinkTargets(of: standardizedURL).contains(where: {
+            SessionPersistencePolicy.isCmuxCrashStorageURL($0)
+        }) else { return nil }
         let resourceValues = try? directoryCheckURL.resourceValues(forKeys: [.isDirectoryKey])
         guard resourceValues?.isDirectory != true else { return nil }
         let resolvedContentType = contentType ?? Self.contentType(for: standardizedURL)
@@ -226,6 +232,25 @@ struct TerminalDefaultFileOpenRequest: Equatable {
             requests.append(request)
         }
         return requests
+    }
+
+    /// Every hop of the symlink chain starting at `url`, read from the link text,
+    /// so it also works when the final target does not exist. Stops after
+    /// `maxHops` to survive link cycles.
+    private static func symlinkTargets(of url: URL, maxHops: Int = 16) -> [URL] {
+        var targets: [URL] = []
+        var current = url
+        for _ in 0..<maxHops {
+            guard let destination = try? FileManager.default.destinationOfSymbolicLink(
+                atPath: current.path(percentEncoded: false)
+            ) else { break }
+            current = URL(
+                fileURLWithPath: destination,
+                relativeTo: current.deletingLastPathComponent()
+            ).standardizedFileURL
+            targets.append(current)
+        }
+        return targets
     }
 
     private static func contentType(for fileURL: URL) -> UTType? {
