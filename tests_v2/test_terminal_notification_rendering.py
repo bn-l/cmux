@@ -46,8 +46,10 @@ def _focused_surface_id(c: cmux) -> str:
 
 
 def _surface_health_row(c: cmux, surface_id: str) -> Optional[dict]:
+    # The mapped/tree_visible/hosted_view_* mount diagnostics are served per terminal by
+    # debug.terminals; surface.health only lists id/type/in_window.
     surface_id = surface_id.lower()
-    for row in c.surface_health():
+    for row in (c._call("debug.terminals") or {}).get("terminals") or []:
         if str(row.get("surface_id") or "").lower() == surface_id:
             return row
     return None
