@@ -95,8 +95,9 @@ def main() -> int:
         c.focus_pane(mid)
         time.sleep(0.2)
 
-        # Create a new nested tab in the focused pane.
-        new_id = c.new_surface(panel_type="terminal")
+        # Create a new nested tab in the focused pane and focus it, as Cmd+T does
+        # (socket-created surfaces keep the current focus unless asked).
+        new_id = c.new_surface(panel_type="terminal", focus=True)
         time.sleep(0.35)
 
         c.activate_app()

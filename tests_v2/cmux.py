@@ -567,8 +567,17 @@ class cmux:
             raise cmuxError(f"pane.create returned no surface_id: {res}")
         return str(sid)
 
-    def new_surface(self, pane: Union[str, int, None] = None, panel_type: str = "terminal", url: str = None) -> str:
+    def new_surface(
+        self,
+        pane: Union[str, int, None] = None,
+        panel_type: str = "terminal",
+        url: str = None,
+        focus: Optional[bool] = None,
+    ) -> str:
+        """surface.create; the app keeps the current focus unless `focus=True`."""
         params: Dict[str, Any] = {"type": panel_type}
+        if focus is not None:
+            params["focus"] = bool(focus)
         if pane is not None:
             pid = self._resolve_pane_id(pane)
             if not pid:
