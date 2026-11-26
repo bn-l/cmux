@@ -49,6 +49,7 @@ extension ControlDebugContext {
     ) -> ControlDebugRenameInputSelectionResolution { .windowNotFound }
     func controlDebugCommandPaletteRenameSelectAll(updating enabled: Bool?) -> Bool { false }
     func controlDebugCommandPaletteSwitcherSearchAllSurfaces(updating enabled: Bool?) -> Bool { false }
+    func controlDebugNotificationDeliveryCounts() -> (delivered: Int, suppressed: Int) { (0, 0) }
     func controlDebugFocusedBrowserAddressBarSurfaceID() -> UUID? { nil }
     func controlDebugBrowserFavicon(params: [String: JSONValue]) -> ControlCallResult {
         .err(code: "unavailable", message: "not implemented", data: nil)

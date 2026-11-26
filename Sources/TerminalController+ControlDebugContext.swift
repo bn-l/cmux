@@ -317,6 +317,11 @@ extension TerminalController: ControlDebugContext {
         return CommandPaletteSettingsStore(defaults: .standard).switcherSearchesAllSurfaces
     }
 
+    func controlDebugNotificationDeliveryCounts() -> (delivered: Int, suppressed: Int) {
+        let store = TerminalNotificationStore.shared
+        return (store.debugExternalDeliveryCount, store.debugSuppressedDeliveryCount)
+    }
+
     // MARK: - debug.browser.*
 
     func controlDebugFocusedBrowserAddressBarSurfaceID() -> UUID? {

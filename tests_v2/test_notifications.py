@@ -105,16 +105,27 @@ def test_clear_prior_notifications(client: cmux) -> TestResult:
 
 
 def test_suppress_when_focused(client: cmux) -> TestResult:
+    # Since #1126 a notification for the focused panel of the focused app is still
+    # recorded (unread, so the pane keeps its ring until clicked); what is suppressed
+    # is its external delivery (banner, sound, command).
     result = TestResult("Suppress When App+Panel Focused")
     try:
         client.clear_notifications()
         client.set_app_focus(True)
+        before = client.notification_delivery_counts()
         client.notify("focused")
-        items = wait_for_notifications(client, 0)
-        if len(items) == 0:
-            result.success("Suppressed notification when focused")
+        items = wait_for_notifications(client, 1)
+        after = client.notification_delivery_counts()
+        if len(items) != 1:
+            result.failure(f"Expected the focused notification to be recorded once, got {len(items)}")
+        elif items[0]["is_read"]:
+            result.failure("Expected the focused notification to stay unread until clicked")
+        elif after["delivered"] != before["delivered"]:
+            result.failure(f"Focused notification was delivered externally: {before} -> {after}")
+        elif after["suppressed"] != before["suppressed"] + 1:
+            result.failure(f"Expected exactly one suppressed delivery: {before} -> {after}")
         else:
-            result.failure(f"Expected 0 notifications, got {len(items)}")
+            result.success("Recorded unread; external delivery suppressed")
     except Exception as e:
         result.failure(f"Exception: {e}")
     return result
@@ -125,14 +136,18 @@ def test_not_suppressed_when_inactive(client: cmux) -> TestResult:
     try:
         client.clear_notifications()
         client.set_app_focus(False)
+        before = client.notification_delivery_counts()
         client.notify("inactive")
         items = wait_for_notifications(client, 1)
+        after = client.notification_delivery_counts()
         if len(items) != 1:
             result.failure(f"Expected 1 notification, got {len(items)}")
         elif items[0]["is_read"]:
             result.failure("Expected notification to be unread")
+        elif after["delivered"] != before["delivered"] + 1 or after["suppressed"] != before["suppressed"]:
+            result.failure(f"Expected exactly one external delivery: {before} -> {after}")
         else:
-            result.success("Notification stored when app inactive")
+            result.success("Notification stored and delivered when app inactive")
     except Exception as e:
         result.failure(f"Exception: {e}")
     return result

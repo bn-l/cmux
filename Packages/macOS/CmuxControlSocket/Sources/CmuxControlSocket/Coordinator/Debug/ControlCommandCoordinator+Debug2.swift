@@ -381,6 +381,20 @@ extension ControlCommandCoordinator {
         ]))
     }
 
+    // MARK: - debug.notification.delivery_counts
+
+    /// `debug.notification.delivery_counts` — notifications sent to external
+    /// delivery vs. kept to in-app feedback (app and panel focused) since launch.
+    func debugNotificationDeliveryCounts() -> ControlCallResult {
+        guard let counts = debugContext?.controlDebugNotificationDeliveryCounts() else {
+            return .err(code: "unavailable", message: Self.debugContextUnavailableResponse, data: nil)
+        }
+        return .ok(.object([
+            "delivered": .int(Int64(counts.delivered)),
+            "suppressed": .int(Int64(counts.suppressed)),
+        ]))
+    }
+
     // MARK: - debug.window.screenshot
 
     /// `debug.window.screenshot` — capture a window screenshot (shared v1

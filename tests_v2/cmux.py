@@ -860,6 +860,11 @@ class cmux:
     def clear_notifications(self) -> None:
         self._call("notification.clear")
 
+    def notification_delivery_counts(self) -> dict:
+        """DEBUG: notifications sent to external delivery vs. suppressed (app+panel focused) since launch."""
+        res = self._call("debug.notification.delivery_counts") or {}
+        return {"delivered": int(res["delivered"]), "suppressed": int(res["suppressed"])}
+
     def set_app_focus(self, active: Union[bool, None]) -> None:
         if active is None:
             state = "clear"

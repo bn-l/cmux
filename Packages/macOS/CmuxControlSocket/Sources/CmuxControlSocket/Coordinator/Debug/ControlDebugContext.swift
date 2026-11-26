@@ -252,6 +252,13 @@ public protocol ControlDebugContext: AnyObject {
     /// - Returns: The setting's effective value after any write.
     func controlDebugCommandPaletteSwitcherSearchAllSurfaces(updating enabled: Bool?) -> Bool
 
+    /// Counts notifications sent to external delivery (banner, sound, command) and
+    /// ones kept to in-app feedback because their app and panel were focused, since
+    /// launch, for `debug.notification.delivery_counts`.
+    ///
+    /// - Returns: The two counts.
+    func controlDebugNotificationDeliveryCounts() -> (delivered: Int, suppressed: Int)
+
     /// The surface id whose browser address bar currently has focus, for
     /// `debug.browser.address_bar_focused`.
     ///
