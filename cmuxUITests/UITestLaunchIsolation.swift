@@ -56,8 +56,10 @@ final class UITestLaunchIsolation: NSObject, XCTestObservation {
     }
 
     private func makeHome() -> URL {
-        let home = FileManager.default.temporaryDirectory
-            .appendingPathComponent("cmux-ui-test-home-\(UUID().uuidString)", isDirectory: true)
+        // As short as a real home (/Users/<name>): the app derives Unix socket paths
+        // (104-byte limit) from it, so a long $TMPDIR-based home would overflow them.
+        let home = URL(fileURLWithPath: "/tmp", isDirectory: true)
+            .appendingPathComponent("cmux-uit-\(UUID().uuidString.prefix(8))", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         } catch {

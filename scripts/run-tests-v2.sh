@@ -143,7 +143,8 @@ launch_and_wait() {
   # ~/.config/cmux, ~/.config/ghostty, ~/.local/state/cmux or preferences.
   # CFFIXED_USER_HOME moves Foundation's home (it ignores HOME). Socket mode comes
   # from the argument domain instead of a `defaults write` into the real home.
-  TEST_HOME="$(mktemp -d "${TMPDIR:-/tmp}/cmux-tests-v2-home.XXXXXX")"
+  # Short like a real home: the app derives Unix socket paths (104-byte limit) from it.
+  TEST_HOME="$(mktemp -d /tmp/cmux-tests-v2-home.XXXXXX)"
   HOME="$TEST_HOME" CFFIXED_USER_HOME="$TEST_HOME" XDG_CONFIG_HOME="$TEST_HOME/.config" \
     ZDOTDIR="$TEST_ZDOTDIR" scrubbed CMUX_TAG="$TAG_SLUG" CMUX_UI_TEST_MODE=1 \
     "$EXE" -socketControlMode full >"$APP_LOG" 2>&1 &
