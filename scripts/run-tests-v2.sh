@@ -128,7 +128,10 @@ launch_and_wait() {
   defaults write "$BUNDLE_ID" socketControlMode -string full >/dev/null 2>&1 || true
 
   # Launch directly with UI test mode enabled so startup follows deterministic test codepaths.
-  scrubbed CMUX_TAG="$TAG_SLUG" CMUX_UI_TEST_MODE=1 "$EXE" >"$APP_LOG" 2>&1 &
+  # Terminals get an empty ZDOTDIR: a developer's zsh startup files (plugins, prompts) made
+  # shells swallow early Ctrl+D in the split/ctrl+d stress tests.
+  TEST_ZDOTDIR="$(mktemp -d "${TMPDIR:-/tmp}/cmux-tests-v2-zdotdir.XXXXXX")"
+  ZDOTDIR="$TEST_ZDOTDIR" scrubbed CMUX_TAG="$TAG_SLUG" CMUX_UI_TEST_MODE=1 "$EXE" >"$APP_LOG" 2>&1 &
   APP_PID=$!
 
   for _ in {1..120}; do
