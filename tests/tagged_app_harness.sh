@@ -128,11 +128,14 @@ harness_activate() {
 }
 
 # Sends one System Events key action (e.g. 'keystroke "c" using control down') to the
-# app under test, failing instead of typing when anything else is frontmost.
+# app under test: brings it to the front, then types only if it is still the
+# frontmost process, failing instead of typing into anything else.
 harness_key() {
   local action="$1" out
   if ! out="$(osascript 2>&1 <<APPLESCRIPT
 tell application "System Events"
+  set frontmost of (first application process whose unix id is $HARNESS_APP_PID) to true
+  delay 0.3
   set frontProcess to first application process whose frontmost is true
   if (unix id of frontProcess) is not $HARNESS_APP_PID then error "frontmost app is " & (bundle identifier of frontProcess) & " (pid " & (unix id of frontProcess) & "), not the app under test"
   $action

@@ -161,10 +161,12 @@ class TaggedApp:
         )
 
     def key(self, action: str) -> None:
-        """Send one System Events key action, refusing unless the app under test is frontmost."""
+        """Bring the app under test to the front, then send one System Events key action only if it is still frontmost."""
         assert self.process is not None
         script = (
             'tell application "System Events"\n'
+            f"  set frontmost of (first application process whose unix id is {self.process.pid}) to true\n"
+            "  delay 0.3\n"
             "  set frontProcess to first application process whose frontmost is true\n"
             f"  if (unix id of frontProcess) is not {self.process.pid} then "
             'error "frontmost app is " & (bundle identifier of frontProcess) & ", not the app under test"\n'
