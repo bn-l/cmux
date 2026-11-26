@@ -120,7 +120,16 @@ def main() -> int:
                 layout_marker_path.unlink()
             except FileNotFoundError:
                 pass
+            # A terminal whose command is the one-shot python writer exits when the writer
+            # does, which closes its single-surface workspace on its own (surface.close.childExited);
+            # only close the workspaces that are still open.
+            open_workspaces = {
+                str(row.get("id"))
+                for row in ((c._call("workspace.list") or {}).get("workspaces") or [])
+            }
             for workspace_id in reversed(created_workspaces):
+                if workspace_id not in open_workspaces:
+                    continue
                 try:
                     c.close_workspace(workspace_id)
                 except Exception as exc:
