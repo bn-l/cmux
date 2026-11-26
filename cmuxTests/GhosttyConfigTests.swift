@@ -1948,6 +1948,30 @@ final class BrowserPanelPopupContextTests: XCTestCase {
 
 @MainActor
 final class BrowserPanelWebViewLifecycleTests: XCTestCase {
+    private func waitForInitialLoadToSettle(
+        _ panel: BrowserPanel,
+        timeout: TimeInterval = 10,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while panel.webView.isLoading || panel.isLoading, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertFalse(
+            panel.webView.isLoading,
+            "Timed out waiting for about:blank to finish loading",
+            file: file,
+            line: line
+        )
+        XCTAssertFalse(
+            panel.isLoading,
+            "Timed out waiting for the panel loading indicator to settle",
+            file: file,
+            line: line
+        )
+    }
+
     func testHiddenDiscardPolicyReadsUserDefaults() throws {
         let suiteName = "cmux.browserHiddenDiscardPolicyTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -1982,9 +2006,18 @@ final class BrowserPanelWebViewLifecycleTests: XCTestCase {
         if !hasDelayEnvironmentOverride {
             XCTAssertEqual(BrowserHiddenWebViewDiscardPolicy.hiddenDelay(defaults: defaults), 42.5)
 
+            // Stored values outside [minimum, maximum] are rejected, not clamped:
+            // `resolvedHiddenDelay` returns nil so the cmux.json loader can report
+            // an invalid `browser.hiddenWebViewDiscardDelaySeconds`, and the runtime
+            // falls back to the default delay. Clamping is only the in-range helper.
             defaults.set(7200, forKey: BrowserHiddenWebViewDiscardPolicy.hiddenDelayKey)
+            XCTAssertNil(BrowserHiddenWebViewDiscardPolicy.resolvedHiddenDelay(7200))
             XCTAssertEqual(
                 BrowserHiddenWebViewDiscardPolicy.hiddenDelay(defaults: defaults),
+                BrowserHiddenWebViewDiscardPolicy.defaultHiddenDelay
+            )
+            XCTAssertEqual(
+                BrowserHiddenWebViewDiscardPolicy.clampedHiddenDelay(7200),
                 BrowserHiddenWebViewDiscardPolicy.maximumHiddenDelay
             )
 
@@ -2145,15 +2178,16 @@ final class BrowserPanelWebViewLifecycleTests: XCTestCase {
         )
         defer { panel.close() }
 
-        let deadline = Date().addingTimeInterval(1.0)
-        while panel.webView.isLoading,
-              RunLoop.main.run(mode: .default, before: deadline),
-              Date() < deadline {}
-        XCTAssertFalse(panel.webView.isLoading, "Timed out waiting for about:blank to finish loading")
+        waitForInitialLoadToSettle(panel)
 
         panel.noteWebViewVisibility(false, reason: "test.hidden", now: discardedAt)
         let originalWebView = panel.webView
 
+        XCTAssertEqual(
+            panel.webViewLifecycleTopPayload(now: discardedAt)["discard_blockers"] as? [String],
+            [],
+            "A hidden, idle about:blank webview must be discard-eligible"
+        )
         XCTAssertTrue(panel.discardHiddenWebViewForMemory(reason: "test.discard", now: discardedAt))
         XCTAssertFalse(panel.webView === originalWebView)
         XCTAssertFalse(panel.shouldRenderWebView)
@@ -2241,11 +2275,7 @@ final class BrowserPanelWebViewLifecycleTests: XCTestCase {
         )
         defer { panel.close() }
 
-        let deadline = Date().addingTimeInterval(1.0)
-        while panel.webView.isLoading,
-              RunLoop.main.run(mode: .default, before: deadline),
-              Date() < deadline {}
-        XCTAssertFalse(panel.webView.isLoading, "Timed out waiting for about:blank to finish loading")
+        waitForInitialLoadToSettle(panel)
 
         panel.restoreSessionNavigationHistory(
             backHistoryURLStrings: ["https://example.test/back"],
@@ -2255,6 +2285,11 @@ final class BrowserPanelWebViewLifecycleTests: XCTestCase {
         XCTAssertTrue(panel.canGoBack)
 
         panel.noteWebViewVisibility(false, reason: "test.hidden", now: discardedAt)
+        XCTAssertEqual(
+            panel.webViewLifecycleTopPayload(now: discardedAt)["discard_blockers"] as? [String],
+            [],
+            "A hidden, idle about:blank webview must be discard-eligible"
+        )
         XCTAssertTrue(panel.discardHiddenWebViewForMemory(reason: "test.discard", now: discardedAt))
         XCTAssertEqual(panel.webViewLifecycleState, .discarded)
 
