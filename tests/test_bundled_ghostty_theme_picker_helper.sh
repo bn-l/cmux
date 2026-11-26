@@ -9,8 +9,8 @@ TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cmux-theme-picker-helper.XXXXXX")"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
 if [ "${CMUX_SKIP_ZIG_BUILD:-0}" = "1" ]; then
-  echo "SKIP: bundled Ghostty helper regression requires the real Zig-built helper"
-  exit 0
+  echo "FAIL: bundled Ghostty helper regression requires the real Zig-built helper; unset CMUX_SKIP_ZIG_BUILD" >&2
+  exit 1
 fi
 
 if [ -n "$APP_PATH" ]; then
