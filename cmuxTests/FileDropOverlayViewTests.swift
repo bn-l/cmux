@@ -16,9 +16,14 @@ final class FileDropOverlayViewTests: XCTestCase {
     private func makeContentViewWindow(windowId: UUID = UUID()) -> NSWindow {
         _ = NSApplication.shared
 
+        let notificationStore = TerminalNotificationStore.shared
+        // Mirror AppDelegate.createMainWindow's injections: the sidebar reads
+        // SidebarUnreadModel as an @EnvironmentObject, and a missing one traps
+        // inside SwiftUI and kills the whole test host.
         let root = ContentView(updateViewModel: UpdateStateModel(), windowId: windowId)
             .environmentObject(TabManager())
-            .environmentObject(TerminalNotificationStore.shared)
+            .environmentObject(notificationStore)
+            .environmentObject(notificationStore.sidebarUnread)
             .environmentObject(SidebarState())
             .environmentObject(SidebarSelectionState())
             .environmentObject(CmuxConfigStore())
