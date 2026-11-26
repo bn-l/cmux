@@ -4397,6 +4397,16 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
         XCTWaiter().wait(for: [expectation], timeout: 1.0)
     }
 
+    /// Spins the main run loop (this synchronous test runs on it) until `condition`.
+    private func waitUntilCondition(timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        return condition()
+    }
+
     func testPortalHostInstallsAboveContentViewForVisibility() {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 320, height: 240),
@@ -4548,7 +4558,11 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
         portal.bind(hostedView: hosted2, to: anchor2, visibleInUI: true)
 
         XCTAssertEqual(portal.debugEntryCount(), 1, "Only the live anchored hosted view should remain tracked")
-        XCTAssertEqual(portal.debugHostedSubviewCount(), 1, "Stale anchorless hosted views should be detached from hostView")
+        // Count terminal views only: the host also carries the split-divider overlay.
+        XCTAssertEqual(
+            portal.debugStats().terminalSubviewCount, 1,
+            "Stale anchorless hosted views should be detached from hostView"
+        )
         XCTAssertNil(hosted1.superview, "The pruned hosted view must leave the portal host view")
     }
 
@@ -4930,21 +4944,28 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             "Initial hit-testing should resolve the portal-hosted terminal at its original window position"
         )
 
-        TerminalWindowPortalRegistry.scheduleExternalGeometrySynchronize(for: window)
+        // Contract (upstream's rewrite): the non-immediate schedule is the "wait" under
+        // test. Its coalesced pass takes an extra main-queue hop, so a layout mutation
+        // queued on the same turn (below) lands before the pass reads geometry. The
+        // default (forceImmediate: true) flushes now for drag responsiveness and is
+        // covered by testScheduledExternalGeometrySyncKeepsDragDrivenResizeResponsive.
+        TerminalWindowPortalRegistry.scheduleExternalGeometrySynchronize(for: window, forceImmediate: false)
         DispatchQueue.main.async {
             shiftedContainer.frame.origin.x += 72
             contentView.layoutSubtreeIfNeeded()
             window.displayIfNeeded()
         }
 
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-
-        let shiftedAnchorFrameInWindow = anchor.convert(anchor.bounds, to: nil)
-        XCTAssertGreaterThan(
-            shiftedAnchorFrameInWindow.minX,
-            originalAnchorFrameInWindow.minX + 1,
+        // The shared app host can queue unrelated main-queue work ahead of the shift
+        // block, so wait for the shift to land instead of spinning a fixed interval.
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 5.0) {
+                anchor.convert(anchor.bounds, to: nil).minX > originalAnchorFrameInWindow.minX + 1
+            },
             "The queued layout shift should move the anchor to the right"
         )
+
+        let shiftedAnchorFrameInWindow = anchor.convert(anchor.bounds, to: nil)
         XCTAssertGreaterThan(
             shiftedAnchorFrameInWindow.maxX,
             originalAnchorFrameInWindow.maxX + 1,
@@ -4958,8 +4979,10 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             x: (originalAnchorFrameInWindow.maxX + shiftedAnchorFrameInWindow.maxX) / 2,
             y: shiftedAnchorFrameInWindow.midY
         )
-        XCTAssertNil(
-            TerminalWindowPortalRegistry.terminalViewAtWindowPoint(retiredStaleWindowPoint, in: window),
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 5.0) {
+                TerminalWindowPortalRegistry.terminalViewAtWindowPoint(retiredStaleWindowPoint, in: window) == nil
+            },
             "The queued external sync should wait until the later layout shift settles, clearing the stale portal location"
         )
         XCTAssertNotNil(
