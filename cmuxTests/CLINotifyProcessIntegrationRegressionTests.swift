@@ -4729,7 +4729,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         XCTAssertEqual(methods, ["workspace.remote.pty_bridge", "workspace.remote.pty_sessions", "workspace.remote.pty_attach_end"])
     }
 
-    func testSSHPTYAttachRequireExistingSessionNotFoundFailsWithoutWaitRetry() throws {
+    func testSSHPTYAttachSessionNotFoundFailsAfterOneRespawnAttempt() throws {
         let cliPath = try bundledCLIPath()
         let socketPath = makeSocketPath("sshreqmissing")
         let listenerFD = try bindUnixSocket(at: socketPath)
@@ -4806,10 +4806,20 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
 
         wait(for: [socketHandled], timeout: 3)
         XCTAssertFalse(result.timedOut, result.stderr)
-        XCTAssertEqual(result.status, 1, result.stderr)
+        // A missing session is respawned once without --require-existing (#7366);
+        // when that attempt also finds no session, the attach fails with 253.
+        XCTAssertEqual(result.status, SSHPTYAttachExitCode.sessionNotFound.rawValue, result.stderr)
+        XCTAssertTrue(result.stderr.contains("remote session was lost; starting a new shell"), result.stderr)
         XCTAssertTrue(result.stderr.contains("persistent SSH PTY session is no longer running"), result.stderr)
         let methods = state.snapshot().compactMap { self.jsonObject($0)?["method"] as? String }
-        XCTAssertEqual(methods, ["workspace.remote.pty_bridge", "workspace.remote.pty_sessions", "workspace.remote.pty_attach_end"])
+        XCTAssertEqual(methods, ["workspace.remote.pty_bridge", "workspace.remote.pty_bridge", "workspace.remote.pty_sessions", "workspace.remote.pty_attach_end"])
+        let bridgeParameters = state.snapshot().compactMap { self.jsonObject($0) }
+            .filter { $0["method"] as? String == "workspace.remote.pty_bridge" }
+            .compactMap { $0["params"] as? [String: Any] }
+        XCTAssertEqual(bridgeParameters.compactMap { $0["require_existing"] as? Bool }, [true, false])
+        let lifecycleIDs = bridgeParameters.compactMap { $0["lifecycle_id"] as? String }
+        XCTAssertEqual(lifecycleIDs.count, 2)
+        XCTAssertEqual(Set(lifecycleIDs).count, 1, "Respawning a missing session must keep its logical generation")
     }
 
     func testSSHSessionListAllWorkspacesReportsQueryErrors() throws {
