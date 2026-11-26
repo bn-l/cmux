@@ -52,7 +52,10 @@ launch_and_wait() {
   defaults write com.cmuxterm.app.debug socketControlMode -string full >/dev/null 2>&1 || true
 
   # Launch directly with UI test mode enabled so startup follows deterministic test codepaths.
-  CMUX_TAG="$RUN_TAG" CMUX_UI_TEST_MODE=1 "$APP/Contents/MacOS/cmux DEV" >/dev/null 2>&1 &
+  # Terminals get an empty ZDOTDIR: a developer's zsh startup files (plugins, prompts) made
+  # shells swallow early Ctrl+D in the split/ctrl+d stress tests.
+  TEST_ZDOTDIR="$(mktemp -d "${TMPDIR:-/tmp}/cmux-tests-v2-zdotdir.XXXXXX")"
+  ZDOTDIR="$TEST_ZDOTDIR" CMUX_TAG="$RUN_TAG" CMUX_UI_TEST_MODE=1 "$APP/Contents/MacOS/cmux DEV" >/dev/null 2>&1 &
 
   SOCK=""
   for _ in {1..120}; do
