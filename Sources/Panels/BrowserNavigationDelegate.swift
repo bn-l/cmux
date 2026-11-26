@@ -31,7 +31,6 @@ import WebKit
     var lastAttemptedURL: URL?
     private(set) var activeErrorPageDisplayURL: URL?
     private let basicAuthPromptCoordinator = BrowserHTTPBasicAuthPromptCoordinator()
-    private let clientCertificateAuthenticationController = BrowserClientCertificateAuthenticationController()
     private let sslBypassState = BrowserSSLTrustBypassState()
     private var lastAttemptedRequest: URLRequest?
     private var lastAttemptedRequestWasDiscardedForReplay = false
@@ -43,7 +42,6 @@ import WebKit
 
     func cancelPendingAuthenticationPrompts(allowFuturePrompts: Bool = false) {
         basicAuthPromptCoordinator.cancelAll(allowFuturePrompts: allowFuturePrompts)
-        clientCertificateAuthenticationController.cancelAll(allowFuturePrompts: allowFuturePrompts)
     }
 
     func recordAttemptedRequest(_ request: URLRequest, displayURL: URL? = nil) {
@@ -180,10 +178,8 @@ import WebKit
             return
         }
 
-        if clientCertificateAuthenticationController.handle(
-            challenge: challenge,
-            in: webView,
-            presentAlert: presentAlert,
+        if BrowserClientCertificatePolicy.declineIfClientCertificateRequest(
+            challenge,
             completionHandler: completionHandler
         ) {
             return
