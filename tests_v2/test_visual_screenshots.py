@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from typing import Optional, List, Union
 
 sys.path.insert(0, str(Path(__file__).parent))
-from cmux import cmux
+from cmux import cmux, cmuxError
 
 SOCKET_PATH = os.environ.get("CMUX_SOCKET_PATH", "/tmp/cmux-debug.sock")
 HTML_REPORT = Path(__file__).parent / "visual_report.html"
@@ -148,10 +148,8 @@ def capture(client: cmux, label: str):
 
 def reset_workspace(client: cmux) -> cmux:
     """Create a fresh workspace and return a reconnected client."""
-    try:
-        client.new_workspace()
-    except Exception:
-        pass
+    # workspace.create no longer selects the workspace it creates, so select it.
+    client.select_workspace(client.new_workspace())
     time.sleep(SHORT_WAIT)
     client.close()
     time.sleep(0.2)
@@ -808,8 +806,8 @@ def test_h20_workspace_switch_back(client: cmux) -> StateChange:
                 original_ws = wid
                 break
 
-        # Create and switch to new workspace
-        client.new_workspace()
+        # Create and switch to new workspace (workspace.create alone keeps the selection)
+        client.select_workspace(client.new_workspace())
         time.sleep(SHORT_WAIT)
 
         # Switch back to original
@@ -1103,7 +1101,15 @@ def test_i28_browser_drag_split_right_double_drag(client: cmux) -> StateChange:
 
         client.drag_surface_to_split(browser_id, "right")
         time.sleep(SPLIT_WAIT)
-        client.drag_surface_to_split(browser_id, "right")
+        # The browser is now alone in its pane; splitting it off again would leave that
+        # pane empty, which surface.drag_to_split rejects (split-off guard, upstream #3484).
+        try:
+            client.drag_surface_to_split(browser_id, "right")
+        except cmuxError as e:
+            if "invalid_state" not in str(e):
+                raise
+        else:
+            raise RuntimeError("second drag-to-split of a pane's only surface should be rejected with invalid_state")
         time.sleep(SPLIT_WAIT)
 
         if pane_count(client) < 2:

@@ -306,8 +306,6 @@ trap stop_app EXIT
 
 if [ "${#FILES[@]}" -eq 0 ]; then
   for f in "$SUITE"/test_*.py; do
-    # Needs a person at the keyboard.
-    [ "$(basename "$f")" = "test_ctrl_interactive.py" ] && continue
     FILES+=("$f")
   done
 fi

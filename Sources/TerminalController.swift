@@ -10480,11 +10480,13 @@ class TerminalController {
         case "surface_digits", "surface_number", "select_surface_by_number":
             action = .selectSurfaceByNumber
         default:
-            action = nil
+            // Any other action by its snake_case name (new_window -> newWindow).
+            let compactName = name.replacingOccurrences(of: "_", with: "")
+            action = KeyboardShortcutSettings.Action.allCases.first { $0.rawValue.lowercased() == compactName }
         }
 
         guard let action else {
-            return "ERROR: Unknown shortcut name. Supported: focus_left, focus_right, focus_up, focus_down, split_right, split_down, workspace_digits, surface_digits"
+            return "ERROR: Unknown shortcut name. Supported: focus_left, focus_right, focus_up, focus_down, split_right, split_down, workspace_digits, surface_digits, or any shortcut action in snake_case (e.g. new_window)"
         }
 
         if combo.lowercased() == "clear" || combo.lowercased() == "unbound" || combo.lowercased() == "none" {

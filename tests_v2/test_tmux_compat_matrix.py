@@ -195,8 +195,17 @@ def main() -> int:
         c.select_workspace(ws2)
         _run_cli(cli, ["last-window"])
         _must(c.current_workspace() == ws, f"last-window should navigate history back to ws={ws}")
+        # next-window follows sidebar order, and where ws2/ws3 land depends on the
+        # newWorkspacePlacement setting (default afterCurrent puts ws3 between ws and ws2).
+        order = [wid for _idx, wid, _title, _sel in sorted(c.list_workspaces())]
+        _must(ws in order and ws2 in order and ws3 in order, f"workspace.list is missing test workspaces: {order}")
+        expected_next = order[(order.index(ws) + 1) % len(order)]
+        _must(expected_next in (ws2, ws3), f"new workspaces should sit right after ws={ws}: {order}")
         _run_cli(cli, ["next-window"])
-        _must(c.current_workspace() == ws2, f"next-window should move to ws2={ws2}")
+        _must(
+            c.current_workspace() == expected_next,
+            f"next-window should move to the workspace after ws in sidebar order ({expected_next}); order={order}",
+        )
         _run_cli(cli, ["previous-window"])
         _must(c.current_workspace() == ws, f"previous-window should move back to ws={ws}")
         c.select_workspace(ws)
@@ -266,7 +275,9 @@ def main() -> int:
         _wait_for(lambda: _surface_has(c, ws, s1, buffer_token))
 
         respawn_token = f"TMUX_RESPAWN_{stamp}"
-        _run_cli(cli, ["respawn-pane", "--workspace", ws, "--surface", s1, "--command", f"echo {respawn_token}"])
+        # The respawned process is the surface's command, so a bare `echo` exits at once and
+        # closes the surface (wait-after-command is off) before its output can be read.
+        _run_cli(cli, ["respawn-pane", "--workspace", ws, "--surface", s1, "--command", f"sh -c 'echo {respawn_token}; sleep 30'"])
         _wait_for(lambda: _surface_has(c, ws, s1, respawn_token))
 
         msg = f"tmux-message-{stamp}"
