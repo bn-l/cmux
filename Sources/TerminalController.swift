@@ -5822,6 +5822,42 @@ class TerminalController {
         conditionScript: String,
         timeoutMs: Int
     ) -> V2BrowserWaitOutcome {
+        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
+        while true {
+            let remainingMs = max(1, Int(deadline.timeIntervalSinceNow * 1000))
+            switch v2RunBrowserWaitScript(
+                webView,
+                surfaceId: surfaceId,
+                conditionScript: conditionScript,
+                timeoutMs: remainingMs
+            ) {
+            case .success(let value):
+                return (value as? Bool) == true ? .met : .timedOut
+            case .failure(let message):
+                // A navigation that commits while the wait's promise is pending replaces
+                // the document it ran in, and WebKit drops the call ("Completion handler
+                // for function call is no longer reachable"); `navigate` then `wait` hits
+                // this whenever the old page is still showing. The condition is about the
+                // page, so evaluate it again in the new document until the deadline.
+                if message.contains("no longer reachable"), deadline.timeIntervalSinceNow > 0.05 {
+#if DEBUG
+                    cmuxDebugLog("browser.wait.retry reason=documentReplaced remainingMs=\(remainingMs)")
+#endif
+                    continue
+                }
+                return .evaluationFailed(message)
+            }
+        }
+    }
+
+    /// One evaluation of `conditionScript` that resolves when it turns true (DOM,
+    /// load, and history events) or after `timeoutMs`.
+    private nonisolated func v2RunBrowserWaitScript(
+        _ webView: WKWebView,
+        surfaceId: UUID,
+        conditionScript: String,
+        timeoutMs: Int
+    ) -> V2JavaScriptResult {
         let timeout = Double(timeoutMs) / 1000.0
         let waitScript = """
         (() => {
@@ -5887,18 +5923,13 @@ class TerminalController {
         })()
         """
 
-        switch v2RunBrowserJavaScript(
+        return v2RunBrowserJavaScript(
             webView,
             surfaceId: surfaceId,
             script: waitScript,
             timeout: timeout + 1.0,
             useEval: false
-        ) {
-        case .success(let value):
-            return (value as? Bool) == true ? .met : .timedOut
-        case .failure(let message):
-            return .evaluationFailed(message)
-        }
+        )
     }
 
     private enum V2BrowserWaitOutcome {
