@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from cmux import cmux, cmuxError
+from switcher_surface_search import set_switcher_surface_search
 
 
 SOCKET_PATH = os.environ.get("CMUX_SOCKET_PATH", "/tmp/cmux-debug.sock")
@@ -77,6 +78,8 @@ def _current_surface_id(client: cmux, workspace_id: str) -> str:
 
 
 def main() -> int:
+    # Surface rows only appear with "Command Palette Searches All Surfaces" on (default off).
+    set_switcher_surface_search(SOCKET_PATH, True)
     with cmux(SOCKET_PATH) as client:
         client.activate_app()
         time.sleep(0.2)
