@@ -5365,7 +5365,7 @@ final class ZshShellIntegrationHandoffTests: XCTestCase {
 
     func testBashNoGitWatchSkipsHeadTrackingAndPRClear() throws {
         let fileManager = FileManager.default
-        let root = fileManager.temporaryDirectory
+        let root = URL(fileURLWithPath: "/tmp", isDirectory: true)
             .appendingPathComponent("cmux-bash-no-git-watch-\(UUID().uuidString)")
         let repoA = root.appendingPathComponent("repo-a", isDirectory: true)
         let repoB = root.appendingPathComponent("repo-b", isDirectory: true)
@@ -5426,7 +5426,7 @@ final class ZshShellIntegrationHandoffTests: XCTestCase {
 
     func testZshNoGitWatchSkipsHeadTrackingAndPRClear() throws {
         let fileManager = FileManager.default
-        let root = fileManager.temporaryDirectory
+        let root = URL(fileURLWithPath: "/tmp", isDirectory: true)
             .appendingPathComponent("cmux-zsh-no-git-watch-\(UUID().uuidString)")
         let repoA = root.appendingPathComponent("repo-a", isDirectory: true)
         let repoB = root.appendingPathComponent("repo-b", isDirectory: true)
@@ -5488,7 +5488,7 @@ final class ZshShellIntegrationHandoffTests: XCTestCase {
 
     func testZshNoPullRequestWatchSkipsLegacyGhPRProbe() throws {
         let fileManager = FileManager.default
-        let root = fileManager.temporaryDirectory
+        let root = URL(fileURLWithPath: "/tmp", isDirectory: true)
             .appendingPathComponent("cmux-zsh-no-pr-watch-\(UUID().uuidString)")
         let repoURL = root.appendingPathComponent("repo", isDirectory: true)
         let fakeBinURL = root.appendingPathComponent("fake-bin", isDirectory: true)
@@ -5539,7 +5539,7 @@ final class ZshShellIntegrationHandoffTests: XCTestCase {
 
     func testBashNoPullRequestWatchSkipsLegacyGhPRProbe() throws {
         let fileManager = FileManager.default
-        let root = fileManager.temporaryDirectory
+        let root = URL(fileURLWithPath: "/tmp", isDirectory: true)
             .appendingPathComponent("cmux-bash-no-pr-watch-\(UUID().uuidString)")
         let repoURL = root.appendingPathComponent("repo", isDirectory: true)
         let fakeBinURL = root.appendingPathComponent("fake-bin", isDirectory: true)
@@ -5983,6 +5983,15 @@ final class ZshShellIntegrationHandoffTests: XCTestCase {
     }
 
     private func bindUnixSocket(at path: String) throws -> Int32 {
+        var addr = sockaddr_un()
+        let maxPathLength = MemoryLayout.size(ofValue: addr.sun_path)
+        guard path.utf8.count < maxPathLength else {
+            throw NSError(
+                domain: NSPOSIXErrorDomain,
+                code: Int(ENAMETOOLONG),
+                userInfo: [NSLocalizedDescriptionKey: "Unix socket path exceeds sun_path capacity: \(path)"]
+            )
+        }
         unlink(path)
 
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -5994,9 +6003,7 @@ final class ZshShellIntegrationHandoffTests: XCTestCase {
             )
         }
 
-        var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
-        let maxPathLength = MemoryLayout.size(ofValue: addr.sun_path)
         path.withCString { ptr in
             withUnsafeMutablePointer(to: &addr.sun_path) { pathPtr in
                 let pathBuf = UnsafeMutableRawPointer(pathPtr).assumingMemoryBound(to: CChar.self)
