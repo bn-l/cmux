@@ -3131,6 +3131,27 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
         installCmuxUnitTestInspectorOverride()
     }
 
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        AppDelegate.installWindowResponderSwizzlesForTesting()
+#if DEBUG
+        // Capture the last window sent `makeKeyAndOrderFront` as the routing
+        // "focused" window. A headless `xcodebuild test` host never gives a
+        // programmatic window real key/main focus, so `NSApp.keyWindow` is
+        // unreliable here; the capture override lets close-shortcut and
+        // `sendAction` routing resolve deterministically to the window the test
+        // brought forward instead of depending on window-server focus.
+        AppDelegate.shared?.debugBeginShortcutRoutingFocusedWindowCaptureForTesting()
+#endif
+    }
+
+    override func tearDown() {
+#if DEBUG
+        AppDelegate.shared?.debugEndShortcutRoutingFocusedWindowCaptureForTesting()
+#endif
+        super.tearDown()
+    }
+
     func makePanelWithInspector(
         hideBehavior: FakeInspector.HideBehavior = .unsupported
     ) -> (BrowserPanel, FakeInspector) {
@@ -3170,7 +3191,41 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
 
     func window(withId windowId: UUID) -> NSWindow? {
         let identifier = "cmux.main.\(windowId.uuidString)"
-        return NSApp.windows.first(where: { $0.identifier?.rawValue == identifier })
+        // The SwiftUI-hosted main window is registered in `NSApp.windows` on a
+        // later run-loop turn, not synchronously inside `createMainWindow()`. The
+        // first tests of the suite run before the app has finished launching, so
+        // poll briefly instead of racing a cold start (later tests find it on the
+        // first pass because the app is already warm).
+        let deadline = Date().addingTimeInterval(3.0)
+        repeat {
+            if let window = NSApp.windows.first(where: { $0.identifier?.rawValue == identifier }) {
+                return window
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        } while Date() < deadline
+        return nil
+    }
+
+    /// Assert the window the test brought forward is what close/shortcut routing
+    /// will treat as focused. A headless `xcodebuild test` host never grants a
+    /// programmatic window real key focus, so `NSWindow.isKeyWindow` is unreliable;
+    /// with the focused-window capture active (see `setUpWithError`), routing reads
+    /// the captured window instead of `NSApp.keyWindow`.
+    func assertRoutingFocusedWindow(
+        _ window: NSWindow,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+#if DEBUG
+        XCTAssertTrue(
+            AppDelegate.shared?.shortcutRoutingKeyWindow === window,
+            "Expected shortcut routing to resolve the brought-forward window as focused",
+            file: file,
+            line: line
+        )
+#else
+        XCTAssertTrue(window.isKeyWindow, file: file, line: line)
+#endif
     }
 
     private func findHostContainerView(in root: NSView) -> WebViewRepresentable.HostContainerView? {
@@ -3234,6 +3289,12 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
     }
 
     func closeWindow(_ window: NSWindow) {
+        // Programmatically created NSWindows default to `isReleasedWhenClosed = true`.
+        // Under ARC the local strong reference still releases the window, so `close()`
+        // over-releases it; the freed window then shows up as a zombie when XCTest's
+        // per-test memory checker drains its autorelease pool, crashing the host with
+        // EXC_BAD_ACCESS in objc_release. Opt out of the self-release before closing.
+        window.isReleasedWhenClosed = false
         window.contentView = nil
         window.orderOut(nil)
         window.close()
@@ -3439,7 +3500,7 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
         inspectorWindow.makeKey()
         XCTAssertTrue(browserPanel.showDeveloperTools())
         XCTAssertEqual(inspector.closeCount, 0)
-        XCTAssertTrue(inspectorWindow.isKeyWindow)
+        assertRoutingFocusedWindow(inspectorWindow)
 
         let prefixEvent = try XCTUnwrap(NSEvent.keyEvent(
             with: .keyDown,
@@ -3810,6 +3871,12 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
         XCTAssertTrue(panel.showDeveloperTools())
         XCTAssertEqual(inspector.showCount, 1)
 
+        // Let the open transition settle before simulating churn; restore is a
+        // no-op while the show transition is still in flight.
+        waitForDeveloperToolsTransitions(panel: panel) {
+            panel.isDeveloperToolsVisible() && inspector.showCount == 1
+        }
+
         // Simulate a transient close caused by view detach, not user intent.
         inspector.close()
         panel.syncDeveloperToolsPreferenceFromInspector(preserveVisibleIntent: true)
@@ -3882,6 +3949,15 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
         XCTAssertTrue(panel.isDeveloperToolsVisible())
         XCTAssertEqual(inspector.showCount, 1)
 
+        // Let the open transition settle. `showDeveloperTools()` schedules a
+        // settle work item, so a transition stays "in flight" until the run loop
+        // drains it. `restoreDeveloperToolsAfterAttachIfNeeded()` bails out while a
+        // transition is in flight, so without this the forced-refresh reopen below
+        // never runs and the inspector is never re-shown.
+        waitForDeveloperToolsTransitions(panel: panel) {
+            panel.isDeveloperToolsVisible() && inspector.showCount == 1
+        }
+
         inspector.close()
         XCTAssertFalse(panel.isDeveloperToolsVisible())
         XCTAssertTrue(panel.preferredDeveloperToolsVisible)
@@ -3901,6 +3977,12 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
 
         XCTAssertTrue(panel.showDeveloperTools())
         XCTAssertFalse(panel.hasPendingDeveloperToolsRefreshAfterAttach())
+
+        // Let the open transition settle; restore only consumes the pending
+        // refresh once no transition is in flight.
+        waitForDeveloperToolsTransitions(panel: panel) {
+            panel.isDeveloperToolsVisible()
+        }
 
         panel.requestDeveloperToolsRefreshAfterNextAttach(reason: "unit-test")
         XCTAssertTrue(panel.hasPendingDeveloperToolsRefreshAfterAttach())
@@ -3956,6 +4038,12 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
 
         XCTAssertTrue(panel.showDeveloperTools())
         XCTAssertTrue(panel.isDeveloperToolsVisible())
+
+        // Let the open transition settle so the toggle runs synchronously instead
+        // of being coalesced/queued behind the in-flight show transition.
+        waitForDeveloperToolsTransitions(panel: panel) {
+            panel.isDeveloperToolsVisible() && inspector.showCount == 1
+        }
 
         XCTAssertTrue(panel.toggleDeveloperTools())
 
