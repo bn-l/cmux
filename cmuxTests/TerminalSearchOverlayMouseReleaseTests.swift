@@ -20,8 +20,8 @@ struct TerminalSearchOverlayMouseReleaseTests {
         defer { window.orderOut(nil) }
 
         hostedView.setSearchOverlay(searchState: TerminalSurface.SearchState(needle: "needle"))
-        #expect(await waitUntil(description: "search overlay to mount") {
-            hostedView.debugHasSearchOverlay()
+        #expect(await waitUntil(description: "search overlay to mount on a live surface") {
+            hostedView.debugHasSearchOverlay() && surface.hasLiveSurface
         })
 
         let terminalView = try #require(surfaceView(in: hostedView) as? GhosttyNSView)
@@ -57,8 +57,8 @@ struct TerminalSearchOverlayMouseReleaseTests {
         defer { window.orderOut(nil) }
 
         hostedView.setSearchOverlay(searchState: TerminalSurface.SearchState(needle: "needle"))
-        #expect(await waitUntil(description: "search overlay to mount") {
-            hostedView.debugHasSearchOverlay()
+        #expect(await waitUntil(description: "search overlay to mount on a live surface") {
+            hostedView.debugHasSearchOverlay() && surface.hasLiveSurface
         })
 
         let terminalView = try #require(surfaceView(in: hostedView) as? GhosttyNSView)
@@ -106,6 +106,10 @@ struct TerminalSearchOverlayMouseReleaseTests {
         window.displayIfNeeded()
         contentView.layoutSubtreeIfNeeded()
         hostedView.layoutSubtreeIfNeeded()
+        // A visible, active hosted view creates the live Ghostty surface; without it
+        // mouseDown has no surface to start a selection on.
+        hostedView.setVisibleInUI(true)
+        hostedView.setActive(true)
 
         return (hostedView, window)
     }
