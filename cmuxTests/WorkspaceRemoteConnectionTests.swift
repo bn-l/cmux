@@ -73,7 +73,7 @@ final class WorkspaceRemoteConnectionTests: XCTestCase {
         }
 
         let exitSignal = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             process.waitUntilExit()
             exitSignal.signal()
         }
@@ -3627,6 +3627,14 @@ final class WorkspaceRemoteConnectionTests: XCTestCase {
 }
 
 final class CLINotifyProcessIntegrationTests: XCTestCase {
+    override func tearDown() {
+        // The mock servers park an accept loop on the test's listener FD, and
+        // closing that FD does not wake a thread already blocked in poll/accept.
+        // Reap the loops here so none of them outlives the test that started it.
+        CLIMockAcceptLoopRegistry.shared.stopAll()
+        super.tearDown()
+    }
+
     private struct ProcessRunResult {
         let status: Int32
         let stdout: String
@@ -3982,7 +3990,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         let stdinPipe = standardInput == nil ? nil : Pipe()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = arguments
-        process.environment = environment
+        process.environment = cliTestIsolatedEnvironment(environment)
         process.standardInput = stdinPipe ?? FileHandle.nullDevice
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
@@ -4003,7 +4011,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         }
 
         let exitSignal = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             process.waitUntilExit()
             exitSignal.signal()
         }
@@ -4042,11 +4050,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         }
 
         let serverHandled = startMockServer(listenerFD: listenerFD, state: state) { line in
-            return self.v2Response(
-                id: line,
-                ok: false,
-                error: ["code": "unexpected", "message": "Unexpected command \(line)"]
-            )
+            self.agentHookMockResponse(line, workspaceId: workspaceId, surfaceId: surfaceId)
         }
 
         var environment = ProcessInfo.processInfo.environment
@@ -4127,12 +4131,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         """.write(to: transcriptURL, atomically: true, encoding: .utf8)
 
         let serverHandled = startMockServer(listenerFD: listenerFD, state: state) { line in
-            if let data = line.data(using: .utf8),
-               let payload = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
-               let id = payload["id"] as? String {
-                return self.v2Response(id: id, ok: true, result: [:])
-            }
-            return "OK"
+            self.agentHookMockResponse(line, workspaceId: workspaceId, surfaceId: surfaceId)
         }
 
         var environment = ProcessInfo.processInfo.environment
@@ -4159,7 +4158,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         XCTAssertEqual(result.stdout, "{}\n")
         XCTAssertTrue(
             state.commands.contains { command in
-                command.contains("notify_target \(workspaceId) \(surfaceId) Codex|Rate limit|")
+                command.contains("notify_target_async \(workspaceId) \(surfaceId) Codex|Rate limit|")
             },
             "Expected Codex failure notification, saw \(state.commands)"
         )
@@ -4201,12 +4200,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         """.write(to: transcriptURL, atomically: true, encoding: .utf8)
 
         let serverHandled = startMockServer(listenerFD: listenerFD, state: state) { line in
-            if let data = line.data(using: .utf8),
-               let payload = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
-               let id = payload["id"] as? String {
-                return self.v2Response(id: id, ok: true, result: [:])
-            }
-            return "OK"
+            self.agentHookMockResponse(line, workspaceId: workspaceId, surfaceId: surfaceId)
         }
 
         var environment = ProcessInfo.processInfo.environment
@@ -4232,7 +4226,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         XCTAssertEqual(result.stdout, "{}\n")
         XCTAssertTrue(
             state.commands.contains { command in
-                command.contains("notify_target \(workspaceId) \(surfaceId) Codex|Error|Try again later.")
+                command.contains("notify_target_async \(workspaceId) \(surfaceId) Codex|Error|Try again later.")
             },
             "Expected typed Codex error notification, saw \(state.commands)"
         )
@@ -4276,12 +4270,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         """.write(to: discoveredTranscriptURL, atomically: true, encoding: .utf8)
 
         let serverHandled = startMockServer(listenerFD: listenerFD, state: state) { line in
-            if let data = line.data(using: .utf8),
-               let payload = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
-               let id = payload["id"] as? String {
-                return self.v2Response(id: id, ok: true, result: [:])
-            }
-            return "OK"
+            self.agentHookMockResponse(line, workspaceId: workspaceId, surfaceId: surfaceId)
         }
 
         var environment = ProcessInfo.processInfo.environment
@@ -4309,7 +4298,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         XCTAssertEqual(result.stdout, "{}\n")
         XCTAssertTrue(
             state.commands.contains { command in
-                command.contains("notify_target \(workspaceId) \(surfaceId) Codex|Network error|Stream disconnected before completion.")
+                command.contains("notify_target_async \(workspaceId) \(surfaceId) Codex|Network error|Stream disconnected before completion.")
             },
             "Expected discovered transcript failure notification, saw \(state.commands)"
         )
@@ -4325,7 +4314,10 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         )
     }
 
-    func testCodexPromptSubmitRetiresPreviousMonitorLeaseForSameSession() throws {
+    /// A second UserPromptSubmit for the same session while turn-one has no terminal
+    /// evidence is a nested prompt (prompt depth 2, e.g. a child thread), so it must not
+    /// replace the parent turn's transcript monitor lease.
+    func testCodexNestedPromptSubmitPreservesPreviousMonitorLeaseForSameSession() throws {
         let cliPath = try bundledCLIPath()
         let socketPath = makeSocketPath("codex")
         let listenerFD = try bindUnixSocket(at: socketPath)
@@ -4343,7 +4335,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
             unlink(socketPath)
         }
 
-        startMockServerAccepting(listenerFD: listenerFD, state: state, connectionLimit: 6) { line in
+        startMockServerAccepting(listenerFD: listenerFD, state: state) { line in
             guard let data = line.data(using: .utf8),
                   let payload = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
                   let id = payload["id"] as? String else {
@@ -4397,8 +4389,8 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         XCTAssertEqual(secondResult.status, 0, secondResult.stderr)
         XCTAssertEqual(secondResult.stdout, "{}\n")
         XCTAssertTrue(
-            waitForCodexMonitorActiveLeaseTurns(in: root, expected: ["turn-two"], timeout: 3),
-            "Expected a new turn to retire the prior Codex monitor lease, saw \(codexMonitorActiveLeaseTurns(in: root))"
+            waitForCodexMonitorActiveLeaseTurns(in: root, expected: ["turn-one"], timeout: 3),
+            "Expected a nested prompt to preserve the parent Codex monitor lease, saw \(codexMonitorActiveLeaseTurns(in: root))"
         )
     }
 
@@ -4421,12 +4413,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         }
 
         let serverHandled = startMockServer(listenerFD: listenerFD, state: state) { line in
-            if let data = line.data(using: .utf8),
-               let payload = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
-               let id = payload["id"] as? String {
-                return self.v2Response(id: id, ok: true, result: [:])
-            }
-            return "OK"
+            self.agentHookMockResponse(line, workspaceId: workspaceId, surfaceId: surfaceId)
         }
 
         var environment = ProcessInfo.processInfo.environment
@@ -4481,12 +4468,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         }
 
         let serverHandled = startMockServer(listenerFD: listenerFD, state: state) { line in
-            if let data = line.data(using: .utf8),
-               let payload = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
-               let id = payload["id"] as? String {
-                return self.v2Response(id: id, ok: true, result: [:])
-            }
-            return "OK"
+            self.agentHookMockResponse(line, workspaceId: workspaceId, surfaceId: surfaceId)
         }
 
         var environment = ProcessInfo.processInfo.environment
@@ -4541,12 +4523,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         }
 
         let serverHandled = startMockServer(listenerFD: listenerFD, state: state) { line in
-            if let data = line.data(using: .utf8),
-               let payload = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
-               let id = payload["id"] as? String {
-                return self.v2Response(id: id, ok: true, result: [:])
-            }
-            return "OK"
+            self.agentHookMockResponse(line, workspaceId: workspaceId, surfaceId: surfaceId)
         }
 
         var environment = ProcessInfo.processInfo.environment
@@ -4601,12 +4578,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         }
 
         let serverHandled = startMockServer(listenerFD: listenerFD, state: state) { line in
-            if let data = line.data(using: .utf8),
-               let payload = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
-               let id = payload["id"] as? String {
-                return self.v2Response(id: id, ok: true, result: [:])
-            }
-            return "OK"
+            self.agentHookMockResponse(line, workspaceId: workspaceId, surfaceId: surfaceId)
         }
 
         var environment = ProcessInfo.processInfo.environment
@@ -4661,12 +4633,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         }
 
         let serverHandled = startMockServer(listenerFD: listenerFD, state: state) { line in
-            if let data = line.data(using: .utf8),
-               let payload = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
-               let id = payload["id"] as? String {
-                return self.v2Response(id: id, ok: true, result: [:])
-            }
-            return "OK"
+            self.agentHookMockResponse(line, workspaceId: workspaceId, surfaceId: surfaceId)
         }
 
         var environment = ProcessInfo.processInfo.environment
@@ -4692,7 +4659,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         XCTAssertEqual(result.stdout, "{}\n")
         XCTAssertTrue(
             state.commands.contains { command in
-                command.contains("notify_target \(workspaceId) \(surfaceId) Codex|Error|quota exceeded")
+                command.contains("notify_target_async \(workspaceId) \(surfaceId) Codex|Error|quota exceeded")
             },
             "Expected explicit error field notification, saw \(state.commands)"
         )
@@ -4735,12 +4702,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         """.write(to: transcriptURL, atomically: true, encoding: .utf8)
 
         let serverHandled = startMockServer(listenerFD: listenerFD, state: state) { line in
-            if let data = line.data(using: .utf8),
-               let payload = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
-               let id = payload["id"] as? String {
-                return self.v2Response(id: id, ok: true, result: [:])
-            }
-            return "OK"
+            self.agentHookMockResponse(line, workspaceId: workspaceId, surfaceId: surfaceId)
         }
 
         var environment = ProcessInfo.processInfo.environment
@@ -4811,12 +4773,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         """.write(to: transcriptURL, atomically: true, encoding: .utf8)
 
         let serverHandled = startMockServer(listenerFD: listenerFD, state: state) { line in
-            if let data = line.data(using: .utf8),
-               let payload = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
-               let id = payload["id"] as? String {
-                return self.v2Response(id: id, ok: true, result: [:])
-            }
-            return "OK"
+            self.agentHookMockResponse(line, workspaceId: workspaceId, surfaceId: surfaceId)
         }
 
         var environment = ProcessInfo.processInfo.environment
@@ -4842,7 +4799,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         XCTAssertEqual(result.stdout, "{}\n")
         XCTAssertTrue(
             state.commands.contains { command in
-                command.contains("notify_target \(workspaceId) \(surfaceId) Codex|Error|Try again later.")
+                command.contains("notify_target_async \(workspaceId) \(surfaceId) Codex|Error|Try again later.")
             },
             "Expected payload error notification to beat healthy transcript, saw \(state.commands)"
         )
@@ -4884,12 +4841,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         """.write(to: transcriptURL, atomically: true, encoding: .utf8)
 
         let serverHandled = startMockServer(listenerFD: listenerFD, state: state) { line in
-            if let data = line.data(using: .utf8),
-               let payload = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
-               let id = payload["id"] as? String {
-                return self.v2Response(id: id, ok: true, result: [:])
-            }
-            return "OK"
+            self.agentHookMockResponse(line, workspaceId: workspaceId, surfaceId: surfaceId)
         }
 
         var environment = ProcessInfo.processInfo.environment
@@ -4915,7 +4867,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         XCTAssertEqual(result.stdout, "{}\n")
         XCTAssertTrue(
             state.commands.contains { command in
-                command.contains("notify_target \(workspaceId) \(surfaceId) Codex|Error|Codex ended before sending a final response")
+                command.contains("notify_target_async \(workspaceId) \(surfaceId) Codex|Error|Codex ended before sending a final response")
             },
             "Expected no-final-response notification, saw \(state.commands)"
         )
@@ -4958,12 +4910,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         """.write(to: transcriptURL, atomically: true, encoding: .utf8)
 
         let serverHandled = startMockServer(listenerFD: listenerFD, state: state) { line in
-            if let data = line.data(using: .utf8),
-               let payload = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
-               let id = payload["id"] as? String {
-                return self.v2Response(id: id, ok: true, result: [:])
-            }
-            return "OK"
+            self.agentHookMockResponse(line, workspaceId: workspaceId, surfaceId: surfaceId)
         }
 
         var environment = ProcessInfo.processInfo.environment
@@ -5027,12 +4974,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         """.write(to: transcriptURL, atomically: true, encoding: .utf8)
 
         let serverHandled = startMockServer(listenerFD: listenerFD, state: state) { line in
-            if let data = line.data(using: .utf8),
-               let payload = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
-               let id = payload["id"] as? String {
-                return self.v2Response(id: id, ok: true, result: [:])
-            }
-            return "OK"
+            self.agentHookMockResponse(line, workspaceId: workspaceId, surfaceId: surfaceId)
         }
 
         var environment = ProcessInfo.processInfo.environment
@@ -5292,7 +5234,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         try process.run()
 
         let exitSignal = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             process.waitUntilExit()
             exitSignal.signal()
         }
@@ -5391,7 +5333,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         try process.run()
 
         let exitSignal = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             process.waitUntilExit()
             exitSignal.signal()
         }
@@ -5576,7 +5518,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         }
 
         let exitSignal = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             process.waitUntilExit()
             exitSignal.signal()
         }
@@ -6175,121 +6117,53 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         return handled
     }
 
+    /// Serves the mock socket for the rest of the test with no expectation to wait
+    /// on. The registry's single accept loop answers every connection and is reaped
+    /// at teardown.
     private func startMockServerAccepting(
         listenerFD: Int32,
         state: MockSocketServerState,
-        connectionLimit: Int,
         handler: @escaping @Sendable (String) -> String
     ) {
-        DispatchQueue.global(qos: .userInitiated).async {
-            var accepted = 0
-            while accepted < connectionLimit {
-                var clientAddr = sockaddr_un()
-                var clientAddrLen = socklen_t(MemoryLayout<sockaddr_un>.size)
-                let clientFD = withUnsafeMutablePointer(to: &clientAddr) { ptr in
-                    ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockaddrPtr in
-                        Darwin.accept(listenerFD, sockaddrPtr, &clientAddrLen)
-                    }
-                }
-                if clientFD < 0 {
-                    if errno == EINTR { continue }
-                    return
-                }
-                accepted += 1
-
-                DispatchQueue.global(qos: .userInitiated).async {
-                    defer { Darwin.close(clientFD) }
-                    var pending = Data()
-                    var buffer = [UInt8](repeating: 0, count: 4096)
-
-                    while true {
-                        let count = Darwin.read(clientFD, &buffer, buffer.count)
-                        if count < 0 {
-                            if errno == EINTR { continue }
-                            return
-                        }
-                        if count == 0 { return }
-                        pending.append(buffer, count: count)
-
-                        while let newlineRange = pending.firstRange(of: Data([0x0A])) {
-                            let lineData = pending.subdata(in: 0..<newlineRange.lowerBound)
-                            pending.removeSubrange(0...newlineRange.lowerBound)
-                            guard let line = String(data: lineData, encoding: .utf8) else { continue }
-                            state.append(line)
-                            guard self.writeAll(handler(line) + "\n", to: clientFD) else { return }
-                        }
-                    }
-                }
+        CLIMockAcceptLoopRegistry.shared.start(listenerFD: listenerFD, onConnection: { clientFD in
+            defer { Darwin.close(clientFD) }
+            cliMockServeLineFramedConnection(clientFD: clientFD) { line in
+                state.append(line)
+                return handler(line)
             }
-        }
+        }, onListenerClosed: {})
     }
 
+    /// Serves the mock control socket, calling `onHandled` once — after the first
+    /// connection finishes, or if the listener goes away before anything connected.
+    ///
+    /// The registry's accept loop answers every connection the CLI opens. Headless
+    /// that is required, not just generous: with piped stdio and no controlling TTY
+    /// the CLI always falls back to a `system.top` lookup on a second, short-lived
+    /// connection, and a mock that answers only one starves it.
     private func runMockServer(
         listenerFD: Int32,
         state: MockSocketServerState,
         onHandled: @escaping @Sendable () -> Void,
         handler: @escaping @Sendable (String) -> String
     ) {
-        DispatchQueue.global(qos: .userInitiated).async {
-            var clientAddr = sockaddr_un()
-            var clientAddrLen = socklen_t(MemoryLayout<sockaddr_un>.size)
-            let clientFD = withUnsafeMutablePointer(to: &clientAddr) { ptr in
-                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockaddrPtr in
-                    Darwin.accept(listenerFD, sockaddrPtr, &clientAddrLen)
-                }
-            }
-            guard clientFD >= 0 else {
-                onHandled()
-                return
-            }
+        let handledOnce = CLIMockOnceFlag()
+        CLIMockAcceptLoopRegistry.shared.start(listenerFD: listenerFD, onConnection: { clientFD in
             defer {
                 Darwin.close(clientFD)
-                onHandled()
+                if handledOnce.claim() { onHandled() }
             }
-
-            var pending = Data()
-            var buffer = [UInt8](repeating: 0, count: 4096)
-
-            while true {
-                let count = Darwin.read(clientFD, &buffer, buffer.count)
-                if count < 0 {
-                    if errno == EINTR { continue }
-                    return
-                }
-                if count == 0 { return }
-                pending.append(buffer, count: count)
-
-                while let newlineRange = pending.firstRange(of: Data([0x0A])) {
-                    let lineData = pending.subdata(in: 0..<newlineRange.lowerBound)
-                    pending.removeSubrange(0...newlineRange.lowerBound)
-                    guard let line = String(data: lineData, encoding: .utf8) else { continue }
-                    state.append(line)
-                    guard self.writeAll(handler(line) + "\n", to: clientFD) else { return }
-                }
+            cliMockServeLineFramedConnection(clientFD: clientFD) { line in
+                state.append(line)
+                return handler(line)
             }
-        }
+        }, onListenerClosed: {
+            if handledOnce.claim() { onHandled() }
+        })
     }
 
     private func writeAll(_ string: String, to fd: Int32) -> Bool {
-        let bytes = Array(string.utf8)
-        var offset = 0
-        while offset < bytes.count {
-            let written = bytes.withUnsafeBytes { buffer in
-                Darwin.write(fd, buffer.baseAddress!.advanced(by: offset), bytes.count - offset)
-            }
-            if written > 0 {
-                offset += written
-                continue
-            }
-            if written == 0 {
-                return false
-            }
-            if errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK {
-                continue
-            }
-            return false
-        }
-        return true
+        cliMockWriteAll(string, to: fd)
     }
 
     private func v2Response(
@@ -6307,6 +6181,34 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         }
         let data = try? JSONSerialization.data(withJSONObject: payload, options: [])
         return String(data: data ?? Data("{}".utf8), encoding: .utf8) ?? "{}"
+    }
+
+    /// Answers like a live app for one workspace/surface: surface.list names the hook's
+    /// own surface (the CLI drops an ambient CMUX_SURFACE_ID the app does not list), and
+    /// the fire-and-forget v2 calls succeed.
+    private func agentHookMockResponse(_ line: String, workspaceId: String, surfaceId: String) -> String {
+        guard let data = line.data(using: .utf8),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let id = payload["id"] as? String,
+              let method = payload["method"] as? String else {
+            return "OK"
+        }
+        switch method {
+        case "surface.list":
+            let params = payload["params"] as? [String: Any]
+            guard params?["workspace_id"] as? String == workspaceId else {
+                return v2Response(id: id, ok: false, error: ["code": "not_found", "message": "Unknown workspace"])
+            }
+            return v2Response(id: id, ok: true, result: [
+                "surfaces": [["id": surfaceId, "ref": "surface:1", "index": 1, "focused": true]],
+            ])
+        case "feed.push", "surface.resume.set", "surface.resume.clear":
+            return v2Response(id: id, ok: true, result: [:])
+        default:
+            return v2Response(id: id, ok: false, error: [
+                "code": "unrecognized_method", "message": "Unexpected method: \(method)",
+            ])
+        }
     }
 
     private func codexMonitorActiveLeaseTurns(in root: URL) -> [String] {
@@ -6483,7 +6385,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
     }
 
     @MainActor
-    func testTriggerFlashFallsBackFromStaleCallerWorkspaceAndSurfaceIDs() throws {
+    func testTriggerFlashDoesNotRetargetStaleCallerIDsToFocusedWorkspace() throws {
         let cliPath = try bundledCLIPath()
         let socketPath = makeSocketPath("flash")
         let listenerFD = try bindUnixSocket(at: socketPath)
@@ -6574,22 +6476,19 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
 
         wait(for: [serverHandled], timeout: 5)
         XCTAssertFalse(result.timedOut, result.stderr)
-        XCTAssertEqual(result.status, 0, result.stderr)
-        XCTAssertEqual(result.stdout, "OK\n")
-        XCTAssertTrue(result.stderr.isEmpty, result.stderr)
-        XCTAssertTrue(
+        XCTAssertNotEqual(result.status, 0, result.stderr)
+        XCTAssertTrue(result.stdout.isEmpty, result.stdout)
+        XCTAssertTrue(result.stderr.contains("Workspace not found"), result.stderr)
+        XCTAssertFalse(
             state.commands.contains { command in
                 guard let data = command.data(using: .utf8),
                       let payload = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
-                      let method = payload["method"] as? String,
-                      method == "surface.trigger_flash" else {
+                      let method = payload["method"] as? String else {
                     return false
                 }
-                let params = payload["params"] as? [String: Any] ?? [:]
-                return (params["workspace_id"] as? String) == currentWorkspace
-                    && (params["surface_id"] as? String) == currentSurface
+                return method == "workspace.current" || method == "surface.trigger_flash"
             },
-            "Expected surface.trigger_flash to use current workspace and surface, saw \(state.commands)"
+            "A stale caller must not flash the user's foreground workspace, saw \(state.commands)"
         )
     }
 

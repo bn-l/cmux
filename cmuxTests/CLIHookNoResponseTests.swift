@@ -328,7 +328,7 @@ struct CLIHookNoResponseTests {
         handler: @escaping @Sendable (String) -> String?
     ) -> MockSocketServer {
         let handled = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             var didFulfill = false
             func fulfillOnce() {
                 if !didFulfill {
@@ -370,7 +370,7 @@ struct CLIHookNoResponseTests {
         handler: @escaping @Sendable (String) -> String?
     ) -> MockSocketServer {
         let handled = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             let fulfillmentLock = NSLock()
             var didFulfill = false
             func fulfillOnce() {
@@ -401,7 +401,7 @@ struct CLIHookNoResponseTests {
                 }
                 accepted += 1
 
-                DispatchQueue.global(qos: .userInitiated).async {
+                cliTestRunBlocking {
                     defer { Darwin.close(clientFD) }
                     readLines(from: clientFD) { line in
                         state.append(line)
@@ -419,7 +419,7 @@ struct CLIHookNoResponseTests {
 
     private static func startAcceptedSocketThatDoesNotRead(listenerFD: Int32, holdFor: TimeInterval) -> MockSocketServer {
         let handled = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             var clientAddr = sockaddr_un()
             var clientAddrLen = socklen_t(MemoryLayout<sockaddr_un>.size)
             let clientFD = withUnsafeMutablePointer(to: &clientAddr) { ptr in
@@ -514,7 +514,7 @@ struct CLIHookNoResponseTests {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = arguments
-        process.environment = environment
+        process.environment = cliTestIsolatedEnvironment(environment)
 
         let stdout = Pipe()
         let stderr = Pipe()

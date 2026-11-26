@@ -18,14 +18,31 @@ import Testing
 
     @Test func testCLIErrorPathDoesNotCrashWhenStderrIsClosed() throws {
         let cliPath = try bundledCLIPath()
+        // Pin the socket and the home directory (ported from upstream 539a1b2ad51). With the
+        // inherited environment the CLI's socket resolution could reach whatever cmux happens
+        // to run on the machine, so the exit code and output depended on the machine.
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-stderr-closed-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let socketPath = home.appendingPathComponent("cmux.sock").path
+
+        // `exec` so the process waited on is the CLI itself: a shell would report a
+        // signalled child as an ordinary exit status and hide the crash this test catches.
         let result = runShell(
-            "\(shellSingleQuote(cliPath)) definitely-not-a-command 2>&-",
+            "CMUX_SOCKET_PATH=\(shellSingleQuote(socketPath)) "
+                + "CFFIXED_USER_HOME=\(shellSingleQuote(home.path)) "
+                + "HOME=\(shellSingleQuote(home.path)) "
+                + "exec \(shellSingleQuote(cliPath)) definitely-not-a-command 2>&-",
+            environment: ["PATH": "/usr/bin:/bin"],
             timeout: 5
         )
 
+        // The pinned socket has no listener, so the CLI fails at connect and exits 1 before
+        // the unknown-command arm (exit 2); that connect error goes to the closed stderr.
+        // Exit 1 (not a signal) is the proof the closed-stderr write did not abort.
         XCTAssertFalse(result.timedOut, result.stdout)
         XCTAssertEqual(result.status, 1, result.stdout)
-        XCTAssertTrue(result.stdout.contains("Usage:"), result.stdout)
     }
 
     @Test func testAgentTeamsHelpDoesNotLaunchExternalAgentCLI() throws {
@@ -650,15 +667,13 @@ import Testing
         let staleBundleIdentifier = "com.cmuxterm.app.debug.stale.theme"
         let targetBundleIdentifier = "com.cmuxterm.app.debug.active.theme"
         let reloadExpectation = expectation(description: "cmux themes set targets the resolved socket bundle")
-        let notificationQueue = OperationQueue()
-        notificationQueue.maxConcurrentOperationCount = 1
         let notificationLock = NSLock()
         var observedReloads: [(bundleIdentifier: String?, phase: String?, socketPath: String?)] = []
-        let observer = DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name("com.cmuxterm.themes.reload-config"),
-            object: nil,
-            queue: notificationQueue
-        ) { notification in
+        // Observe the way the app does (.deliverImmediately). The block-based observer
+        // uses the default .coalesce behavior, and NSApplication suspends distributed
+        // notifications while the test host is not the active app, so the reload sat
+        // undelivered until the 5 s wait expired.
+        let observer = ThemesReloadNotificationObserver { notification in
             let observedBundleIdentifier = notification.userInfo?["bundleIdentifier"] as? String
             guard observedBundleIdentifier == targetBundleIdentifier else { return }
             let observedPhase = notification.userInfo?["phase"] as? String
@@ -672,6 +687,13 @@ import Testing
             notificationLock.unlock()
             reloadExpectation.fulfill()
         }
+        DistributedNotificationCenter.default().addObserver(
+            observer,
+            selector: #selector(ThemesReloadNotificationObserver.received(_:)),
+            name: Notification.Name("com.cmuxterm.themes.reload-config"),
+            object: nil,
+            suspensionBehavior: .deliverImmediately
+        )
         defer {
             DistributedNotificationCenter.default().removeObserver(observer)
         }
@@ -1063,7 +1085,9 @@ import Testing
         let cliPath = try bundledCLIPath()
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("cmux-cli-bare-open-\(UUID().uuidString)", isDirectory: true)
-        let workingDirectory = root.appendingPathComponent("project", isDirectory: true)
+        // Not "project": that is a real command (`cmux project open`), and a known command
+        // name always goes to the socket.
+        let workingDirectory = root.appendingPathComponent("my-checkout", isDirectory: true)
         try FileManager.default.createDirectory(at: workingDirectory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
@@ -1089,7 +1113,7 @@ import Testing
 
         let result = runProcess(
             executablePath: cliPath,
-            arguments: ["project"],
+            arguments: ["my-checkout"],
             environment: environment,
             currentDirectoryURL: root,
             timeout: 5
@@ -1363,11 +1387,18 @@ import Testing
         return lstat(path, &st) == 0
     }
 
-    private func runShell(_ command: String, timeout: TimeInterval) -> ProcessRunResult {
+    private func runShell(
+        _ command: String,
+        environment: [String: String]? = nil,
+        timeout: TimeInterval
+    ) -> ProcessRunResult {
         let process = Process()
         let stdoutPipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", command]
+        if let environment {
+            process.environment = environment
+        }
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = stdoutPipe
 
@@ -1378,7 +1409,7 @@ import Testing
         }
 
         let exitSignal = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             process.waitUntilExit()
             exitSignal.signal()
         }
@@ -1411,7 +1442,7 @@ import Testing
         let outputPipe = Pipe()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = arguments
-        process.environment = environment
+        process.environment = cliTestIsolatedEnvironment(environment)
         process.currentDirectoryURL = currentDirectoryURL
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = outputPipe
@@ -1424,7 +1455,7 @@ import Testing
         }
 
         let exitSignal = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             process.waitUntilExit()
             exitSignal.signal()
         }
@@ -1480,6 +1511,18 @@ import Testing
     }
 }
 
+private final class ThemesReloadNotificationObserver: NSObject {
+    private let handler: (Notification) -> Void
+
+    init(handler: @escaping (Notification) -> Void) {
+        self.handler = handler
+    }
+
+    @objc func received(_ notification: Notification) {
+        handler(notification)
+    }
+}
+
 private final class UnixSocketResponder {
     let path: String
     private let response: String
@@ -1489,6 +1532,7 @@ private final class UnixSocketResponder {
     private var stopped = false
     private var requests: [String] = []
     private var listenerFD: Int32 = -1
+    private let acceptLoopExited = DispatchSemaphore(value: 0)
 
     init(path: String, response: String, responseDelay: TimeInterval = 0) throws {
         self.path = path
@@ -1564,6 +1608,25 @@ private final class UnixSocketResponder {
         lock.unlock()
 
         if fd >= 0 {
+            // Darwin does not wake a thread blocked in accept() when the listener is
+            // closed. Left blocked, the loop would accept on whatever socket next reuses
+            // this descriptor number and answer another test's CLI. Wake it with one
+            // throwaway connection and let it exit before closing the listener.
+            let wake = socket(AF_UNIX, SOCK_STREAM, 0)
+            if wake >= 0 {
+                var address = sockaddr_un()
+                var length = socklen_t(MemoryLayout<sockaddr_un>.size)
+                let named = withUnsafeMutablePointer(to: &address) { pointer in
+                    pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+                } == 0
+                if named {
+                    _ = withUnsafePointer(to: &address) { pointer in
+                        pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(wake, $0, length) }
+                    }
+                }
+                close(wake)
+            }
+            _ = acceptLoopExited.wait(timeout: .now() + 2)
             close(fd)
         }
         unlink(path)
@@ -1576,12 +1639,16 @@ private final class UnixSocketResponder {
     }
 
     private func acceptLoop(listenerFD: Int32) {
+        defer { acceptLoopExited.signal() }
         while !isStopped {
             let clientFD = accept(listenerFD, nil, nil)
-            if clientFD < 0 {
-                if isStopped {
-                    return
+            if isStopped {
+                if clientFD >= 0 {
+                    close(clientFD)
                 }
+                return
+            }
+            if clientFD < 0 {
                 continue
             }
             handle(clientFD: clientFD)

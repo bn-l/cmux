@@ -326,8 +326,10 @@ final class AgentSessionAutoResumeSettingsTests: XCTestCase {
             source.updatePanelShellActivityState(panelId: sourcePanelId, state: .unknown)
             let snapshot = source.sessionSnapshot(includeScrollback: false, restorableAgentIndex: sourceIndex)
 
-            XCTAssertNil(snapshot.panels.first?.terminal?.wasAgentRunning,
-                         "unknown shell state should be persisted as nil for legacy auto-resume behavior")
+            // Unknown shell activity is not evidence the agent stopped: it saves as an explicit
+            // fail-open true, so a nil flag keeps meaning only "snapshot predates the field".
+            XCTAssertEqual(snapshot.panels.first?.terminal?.wasAgentRunning, true,
+                           "unknown shell state should persist an explicit fail-open true")
 
             let restored = Workspace()
             restored.restoreSessionSnapshot(snapshot)

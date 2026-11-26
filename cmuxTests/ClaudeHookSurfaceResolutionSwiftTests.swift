@@ -5,6 +5,9 @@ import Testing
 
 @Suite(.serialized)
 struct ClaudeHookSurfaceResolutionSwiftTests {
+    /// A leaked CMUX_SURFACE_ID that disagrees with the caller TTY inside the same
+    /// workspace loses once the Claude process (CMUX_CLAUDE_PID) is found in the TTY's
+    /// pane by system.top. Disagreement is exactly when the process walk must run.
     @Test func claudeSessionStartOverridesLeakedEnvSurfaceWithTTYBinding() throws {
         let context = try makeClaudeHookContext(name: "claude-leaked-surface")
         defer { context.cleanup() }
@@ -21,7 +24,9 @@ struct ClaudeHookSurfaceResolutionSwiftTests {
                 (ttySurfaceId, "surface:2", false),
             ],
             ttyName: ttyName,
-            ttySurfaceId: ttySurfaceId
+            ttySurfaceId: ttySurfaceId,
+            agentPID: 42_424,
+            agentPIDSurfaceId: ttySurfaceId
         )
 
         let environment = [
@@ -66,11 +71,15 @@ struct ClaudeHookSurfaceResolutionSwiftTests {
             "Claude visible status should also target the TTY surface, saw \(context.state.snapshot())"
         )
         #expect(
-            !context.state.snapshot().contains { $0.contains(#""method":"system.top""#) },
-            "Claude hooks with a TTY binding must not do a process snapshot; saw \(context.state.snapshot())"
+            context.state.snapshot().contains { $0.contains(#""method":"system.top""#) },
+            "A TTY that disagrees with the env surface must be confirmed by the process tree; saw \(context.state.snapshot())"
         )
     }
 
+    /// A leaked ambient CMUX_WORKSPACE_ID/CMUX_SURFACE_ID that disagrees with the caller
+    /// TTY is overridden once the Claude process's own place in the live process tree
+    /// (system.top) confirms the TTY's pane. The TTY alone is not enough: see
+    /// claudeSessionStartKeepsEnvBindingWhenOnlyTheTTYDisagrees.
     @Test func claudeSessionStartOverridesLeakedEnvWorkspaceAndSurfaceWithTTYBinding() throws {
         let context = try makeClaudeHookContext(name: "claude-leaked-workspace")
         defer { context.cleanup() }
@@ -81,6 +90,7 @@ struct ClaudeHookSurfaceResolutionSwiftTests {
         let ttySurfaceId = "33333333-3333-3333-3333-333333333333"
         let ttyName = "ttys-claude-leaked-workspace"
         let sessionId = "claude-leaked-workspace-session"
+        let claudePID = 42_425
 
         let serverHandled = startClaudeSurfaceResolutionServer(
             context: context,
@@ -91,27 +101,22 @@ struct ClaudeHookSurfaceResolutionSwiftTests {
             surfacesByWorkspace: [
                 leakedWorkspaceId: [(leakedSurfaceId, "surface:1", true)],
                 ttyWorkspaceId: [(ttySurfaceId, "surface:2", false)],
-            ]
+            ],
+            agentPID: claudePID,
+            agentPIDWorkspaceId: ttyWorkspaceId,
+            agentPIDSurfaceId: ttySurfaceId
         )
-
-        let environment = [
-            "HOME": context.root.path,
-            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
-            "CMUX_SOCKET_PATH": context.socketPath,
-            "CMUX_WORKSPACE_ID": leakedWorkspaceId,
-            "CMUX_SURFACE_ID": leakedSurfaceId,
-            "CMUX_CLI_TTY_NAME": ttyName,
-            "CMUX_CLAUDE_HOOK_STATE_PATH": context.root.appendingPathComponent("claude-hook-sessions.json").path,
-            "CMUX_AGENT_LAUNCH_KIND": "claude",
-            "CMUX_AGENT_LAUNCH_EXECUTABLE": "/usr/local/bin/claude",
-            "CMUX_AGENT_LAUNCH_CWD": context.root.path,
-            "CMUX_AGENT_LAUNCH_ARGV_B64": base64NULSeparated(["/usr/local/bin/claude"]),
-        ]
 
         let result = runProcess(
             executablePath: context.cliPath,
             arguments: ["hooks", "claude", "session-start"],
-            environment: environment,
+            environment: leakedEnvClaudeHookEnvironment(
+                context: context,
+                workspaceId: leakedWorkspaceId,
+                surfaceId: leakedSurfaceId,
+                ttyName: ttyName,
+                claudePID: claudePID
+            ),
             standardInput: #"{"session_id":"\#(sessionId)","source":"clear","cwd":"\#(context.root.path)","hook_event_name":"SessionStart"}"#,
             timeout: 5
         )
@@ -139,6 +144,101 @@ struct ClaudeHookSurfaceResolutionSwiftTests {
             },
             "Claude visible status should target the TTY workspace and surface, saw \(context.state.snapshot())"
         )
+        #expect(
+            context.state.snapshot().contains { $0.contains(#""method":"system.top""#) },
+            "A TTY that disagrees with the env binding must be confirmed by the process tree; saw \(context.state.snapshot())"
+        )
+    }
+
+    /// macOS recycles ttysNNN names and the app re-seeds its tty table from the previous
+    /// run's snapshot, so a TTY that disagrees with the hook's own env binding is not
+    /// evidence on its own. With no Claude process to locate, the env binding stays.
+    @Test func claudeSessionStartKeepsEnvBindingWhenOnlyTheTTYDisagrees() throws {
+        let context = try makeClaudeHookContext(name: "claude-recycled-tty")
+        defer { context.cleanup() }
+
+        let envWorkspaceId = context.workspaceId
+        let envSurfaceId = context.surfaceId
+        let ttyWorkspaceId = "77777777-7777-7777-7777-777777777777"
+        let ttySurfaceId = "33333333-3333-3333-3333-333333333333"
+        let ttyName = "ttys-claude-recycled-tty"
+        let sessionId = "claude-recycled-tty-session"
+
+        let serverHandled = startClaudeSurfaceResolutionServer(
+            context: context,
+            surfaces: [(envSurfaceId, "surface:1", true)],
+            ttyName: ttyName,
+            ttySurfaceId: ttySurfaceId,
+            ttyWorkspaceId: ttyWorkspaceId,
+            surfacesByWorkspace: [
+                envWorkspaceId: [(envSurfaceId, "surface:1", true)],
+                ttyWorkspaceId: [(ttySurfaceId, "surface:2", false)],
+            ]
+        )
+
+        let result = runProcess(
+            executablePath: context.cliPath,
+            arguments: ["hooks", "claude", "session-start"],
+            environment: leakedEnvClaudeHookEnvironment(
+                context: context,
+                workspaceId: envWorkspaceId,
+                surfaceId: envSurfaceId,
+                ttyName: ttyName,
+                claudePID: nil
+            ),
+            standardInput: #"{"session_id":"\#(sessionId)","source":"clear","cwd":"\#(context.root.path)","hook_event_name":"SessionStart"}"#,
+            timeout: 5
+        )
+
+        #expect(serverHandled.wait(timeout: .now() + 5) == .success)
+        assertSuccessfulHook(result)
+
+        let request = try #require(
+            resumeBindingRequests(in: context).last,
+            "Expected Claude SessionStart to publish a resume binding, saw \(context.state.snapshot())"
+        )
+        #expect(
+            request["workspace_id"] as? String == envWorkspaceId,
+            "An unconfirmed disagreeing TTY must not move Claude off its env workspace; params=\(request)"
+        )
+        #expect(
+            request["surface_id"] as? String == envSurfaceId,
+            "An unconfirmed disagreeing TTY must not move Claude off its env surface; params=\(request)"
+        )
+        #expect(
+            context.state.snapshot().contains {
+                $0.hasPrefix("set_status claude_code Idle ")
+                    && $0.contains("--tab=\(envWorkspaceId)")
+                    && $0.contains("--panel=\(envSurfaceId)")
+            },
+            "Claude visible status should stay on the env workspace and surface, saw \(context.state.snapshot())"
+        )
+    }
+
+    private func leakedEnvClaudeHookEnvironment(
+        context: ClaudeHookContext,
+        workspaceId: String,
+        surfaceId: String,
+        ttyName: String,
+        claudePID: Int?
+    ) -> [String: String] {
+        var environment = [
+            "HOME": context.root.path,
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "CMUX_SOCKET_PATH": context.socketPath,
+            "CMUX_WORKSPACE_ID": workspaceId,
+            "CMUX_SURFACE_ID": surfaceId,
+            "CMUX_CLI_TTY_NAME": ttyName,
+            "CMUX_CLAUDE_HOOK_STATE_PATH": context.root.appendingPathComponent("claude-hook-sessions.json").path,
+            "CMUX_AGENT_LAUNCH_KIND": "claude",
+            "CMUX_AGENT_LAUNCH_EXECUTABLE": "/usr/local/bin/claude",
+            "CMUX_AGENT_LAUNCH_CWD": context.root.path,
+            "CMUX_AGENT_LAUNCH_ARGV_B64": base64NULSeparated(["/usr/local/bin/claude"]),
+        ]
+        if let claudePID {
+            environment["CMUX_CLAUDE_PID"] = "\(claudePID)"
+        }
+        return environment
     }
 
     @Test func claudeSessionStartOverridesLeakedEnvWithClaudePIDBindingWhenTTYMissing() throws {
@@ -382,19 +482,75 @@ struct ClaudeHookSurfaceResolutionSwiftTests {
         )
     }
 
-    @Test func claudeMappedSessionOverridesTTYBindingWithoutExplicitSurface() throws {
-        let ttySurfaceId = "44444444-4444-4444-4444-444444444444"
-        try assertPromptSubmitRoutes(
-            name: "claude-mapped-session-surface",
-            sessionId: "claude-mapped-session-surface-session",
-            ttyName: "ttys-claude-mapped-session-surface",
-            ttySurfaceId: ttySurfaceId,
-            surfaces: { mappedSurfaceId in [
+    /// Without --workspace/--surface the caller's live binding (its env and TTY agreeing)
+    /// outranks the recorded session pane, and the hook rewrites the record to that pane.
+    /// A record is only as good as the routing that wrote it; one SessionStart routed
+    /// through a recycled TTY name would otherwise be re-persisted by every later hook.
+    @Test func claudeCallerBindingOverridesMappedSessionWithoutExplicitSurface() throws {
+        let context = try makeClaudeHookContext(name: "claude-caller-over-record")
+        defer { context.cleanup() }
+
+        let mappedSurfaceId = context.surfaceId
+        let callerSurfaceId = "44444444-4444-4444-4444-444444444444"
+        let ttyName = "ttys-claude-caller-over-record"
+        let sessionId = "claude-caller-over-record-session"
+        let storeURL = context.root.appendingPathComponent("claude-hook-sessions.json")
+        try writeClaudeHookStore(
+            to: storeURL,
+            sessionId: sessionId,
+            workspaceId: context.workspaceId,
+            surfaceId: mappedSurfaceId,
+            cwd: context.root.path
+        )
+        let serverHandled = startClaudeSurfaceResolutionServer(
+            context: context,
+            surfaces: [
                 (mappedSurfaceId, "surface:1", true),
-                (ttySurfaceId, "surface:2", false),
-            ] },
-            expectedSurfaceId: { mappedSurfaceId in mappedSurfaceId },
-            requestMessage: "Mapped Claude session state must beat leaked TTY binding when --surface is absent"
+                (callerSurfaceId, "surface:2", false),
+            ],
+            ttyName: ttyName,
+            ttySurfaceId: callerSurfaceId
+        )
+
+        let result = runProcess(
+            executablePath: context.cliPath,
+            arguments: ["hooks", "claude", "prompt-submit"],
+            environment: claudeHookEnvironment(
+                context: context,
+                surfaceId: callerSurfaceId,
+                ttyName: ttyName,
+                storeURL: storeURL
+            ),
+            standardInput: #"{"session_id":"\#(sessionId)","turn_id":"turn-1","cwd":"\#(context.root.path)","hook_event_name":"UserPromptSubmit"}"#,
+            timeout: 5
+        )
+
+        #expect(serverHandled.wait(timeout: .now() + 5) == .success)
+        assertSuccessfulHook(result)
+
+        let request = try #require(
+            resumeBindingRequests(in: context).last,
+            "Expected Claude prompt-submit to publish a resume binding, saw \(context.state.snapshot())"
+        )
+        #expect(
+            request["surface_id"] as? String == callerSurfaceId,
+            "The caller's live binding must beat the recorded session pane; params=\(request)"
+        )
+        #expect(
+            context.state.snapshot().contains {
+                $0.hasPrefix("set_status claude_code Running ")
+                    && $0.contains("--panel=\(callerSurfaceId)")
+            },
+            "Claude visible status should target the caller pane, saw \(context.state.snapshot())"
+        )
+        let store = try #require(
+            JSONSerialization.jsonObject(with: Data(contentsOf: storeURL)) as? [String: Any]
+        )
+        let sessions = try #require(store["sessions"] as? [String: Any])
+        let record = try #require(sessions[sessionId] as? [String: Any])
+        #expect(
+            record["surfaceId"] as? String == callerSurfaceId,
+            "The hook must rewrite the recorded pane to the caller pane; record=\(record)"
         )
     }
 
@@ -520,7 +676,7 @@ struct ClaudeHookSurfaceResolutionSwiftTests {
         handler: @escaping @Sendable (String) -> String
     ) -> DispatchSemaphore {
         let handled = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             while true {
                 var clientAddr = sockaddr_un()
                 var clientAddrLen = socklen_t(MemoryLayout<sockaddr_un>.size)
@@ -534,7 +690,7 @@ struct ClaudeHookSurfaceResolutionSwiftTests {
                     return
                 }
 
-                DispatchQueue.global(qos: .userInitiated).async {
+                cliTestRunBlocking {
                     var authenticated = requiredSocketPassword == nil
 
                     defer {
@@ -817,7 +973,7 @@ struct ClaudeHookSurfaceResolutionSwiftTests {
         let stdinPipe = standardInput == nil ? nil : Pipe()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = arguments
-        process.environment = environment
+        process.environment = cliTestIsolatedEnvironment(environment)
         process.standardInput = stdinPipe ?? FileHandle.nullDevice
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
@@ -833,7 +989,7 @@ struct ClaudeHookSurfaceResolutionSwiftTests {
         }
 
         let exitSignal = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             process.waitUntilExit()
             exitSignal.signal()
         }

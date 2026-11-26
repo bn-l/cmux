@@ -119,7 +119,7 @@ func startCodexHookMockSocketServerAccepting(
     surfaceId: String,
     connectionLimit: Int
 ) {
-    DispatchQueue.global(qos: .userInitiated).async {
+    cliTestRunBlocking {
         var accepted = 0
         while accepted < connectionLimit {
             var clientAddr = sockaddr_un()
@@ -134,7 +134,7 @@ func startCodexHookMockSocketServerAccepting(
                 return
             }
             accepted += 1
-            DispatchQueue.global(qos: .userInitiated).async {
+            cliTestRunBlocking {
                 handleCodexHookMockSocketClient(fd: clientFD, commands: commands, surfaceId: surfaceId)
             }
         }
@@ -214,7 +214,7 @@ func runCodexHookProcess(
     let stdinPipe = standardInput == nil ? nil : Pipe()
     process.executableURL = URL(fileURLWithPath: executablePath)
     process.arguments = arguments
-    process.environment = environment
+    process.environment = cliTestIsolatedEnvironment(environment)
     process.standardInput = stdinPipe ?? FileHandle.nullDevice
     process.standardOutput = stdoutPipe
     process.standardError = stderrPipe
@@ -230,7 +230,7 @@ func runCodexHookProcess(
     }
 
     let exitSignal = DispatchSemaphore(value: 0)
-    DispatchQueue.global(qos: .userInitiated).async {
+    cliTestRunBlocking {
         process.waitUntilExit()
         exitSignal.signal()
     }

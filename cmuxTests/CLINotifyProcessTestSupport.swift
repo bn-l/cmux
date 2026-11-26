@@ -135,7 +135,7 @@ extension CLINotifyProcessIntegrationRegressionTests {
 
     func startBridgeErrorServer(listenerFD: Int32, message: String) -> XCTestExpectation {
         let handled = expectation(description: "pty bridge error server handled")
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             defer { handled.fulfill() }
 
             var clientAddr = sockaddr_in()
@@ -192,7 +192,7 @@ extension CLINotifyProcessIntegrationRegressionTests {
         waitBeforeClose: [DispatchSemaphore] = []
     ) -> XCTestExpectation {
         let handled = expectation(description: "pty bridge ready close server handled")
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             defer { handled.fulfill() }
 
             var clientAddr = sockaddr_in()
@@ -250,7 +250,7 @@ extension CLINotifyProcessIntegrationRegressionTests {
         waitBeforeClientEOF: [DispatchSemaphore] = []
     ) -> XCTestExpectation {
         let handled = expectation(description: "pty bridge ready reset server handled")
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             defer { handled.fulfill() }
 
             var clientAddr = sockaddr_in()
@@ -389,7 +389,7 @@ extension CLINotifyProcessIntegrationRegressionTests {
         let stdinPipe = standardInput == nil ? nil : Pipe()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = arguments
-        process.environment = environment
+        process.environment = cliTestIsolatedEnvironment(environment)
         process.standardInput = stdinPipe ?? FileHandle.nullDevice
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
@@ -410,7 +410,7 @@ extension CLINotifyProcessIntegrationRegressionTests {
         let outputGroup = DispatchGroup()
 
         outputGroup.enter()
-        DispatchQueue.global(qos: .utility).async {
+        cliTestRunBlocking {
             let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
             outputLock.lock()
             stdoutData = data
@@ -419,7 +419,7 @@ extension CLINotifyProcessIntegrationRegressionTests {
         }
 
         outputGroup.enter()
-        DispatchQueue.global(qos: .utility).async {
+        cliTestRunBlocking {
             let data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
             outputLock.lock()
             stderrData = data
@@ -428,7 +428,7 @@ extension CLINotifyProcessIntegrationRegressionTests {
         }
 
         let exitSignal = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             process.waitUntilExit()
             exitSignal.signal()
         }
