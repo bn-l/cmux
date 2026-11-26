@@ -602,7 +602,7 @@ final class BrowserPaneNavigationKeybindUITests: XCTestCase {
         )
     }
 
-    func testCmdShiftEnterKeepsBrowserOmnibarHittableAcrossZoomRoundTripWhenWebViewFocused() {
+    func testCmdShiftEnterKeepsBrowserOmnibarHittableAcrossZoomRoundTripWhenWebViewFocused() throws {
         let app = XCUIApplication()
         configureSocketLaunch(app)
         app.launchEnvironment["CMUX_UI_TEST_GOTO_SPLIT_SETUP"] = "1"
@@ -637,11 +637,11 @@ final class BrowserPaneNavigationKeybindUITests: XCTestCase {
         pill.click()
         app.typeKey("a", modifierFlags: [.command])
         app.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
-        app.typeText(zoomRoundTripPageURL)
+        app.typeText(try localPageURL(named: "zoom-round-trip", dataURL: zoomRoundTripPageURL))
         app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
 
         XCTAssertTrue(
-            waitForOmnibarToContain(omnibar, value: "data:text/html", timeout: 8.0),
+            waitForOmnibarToContain(omnibar, value: "cmux-ui-page-zoom-round-trip.html", timeout: 8.0),
             "Expected browser to finish navigating to the regression page before zoom. value=\(String(describing: omnibar.value))"
         )
 
@@ -879,16 +879,16 @@ final class BrowserPaneNavigationKeybindUITests: XCTestCase {
         )
     }
 
-    func testCmdOptionPaneSwitchPreservesFindFieldFocus() {
-        runFindFocusPersistenceScenario(route: .cmdOptionArrows, useAutofocusRacePage: false)
+    func testCmdOptionPaneSwitchPreservesFindFieldFocus() throws {
+        try runFindFocusPersistenceScenario(route: .cmdOptionArrows, useAutofocusRacePage: false)
     }
 
-    func testCmdCtrlPaneSwitchPreservesFindFieldFocus() {
-        runFindFocusPersistenceScenario(route: .cmdCtrlLetters, useAutofocusRacePage: false)
+    func testCmdCtrlPaneSwitchPreservesFindFieldFocus() throws {
+        try runFindFocusPersistenceScenario(route: .cmdCtrlLetters, useAutofocusRacePage: false)
     }
 
-    func testCmdOptionPaneSwitchPreservesFindFieldFocusDuringPageAutofocusRace() {
-        runFindFocusPersistenceScenario(route: .cmdOptionArrows, useAutofocusRacePage: true)
+    func testCmdOptionPaneSwitchPreservesFindFieldFocusDuringPageAutofocusRace() throws {
+        try runFindFocusPersistenceScenario(route: .cmdOptionArrows, useAutofocusRacePage: true)
     }
 
     func testCmdFOpensBrowserFindAfterCmdDCmdLNavigation() {
@@ -976,7 +976,7 @@ final class BrowserPaneNavigationKeybindUITests: XCTestCase {
         }
     }
 
-    private func runFindFocusPersistenceScenario(route: FindFocusRoute, useAutofocusRacePage: Bool) {
+    private func runFindFocusPersistenceScenario(route: FindFocusRoute, useAutofocusRacePage: Bool) throws {
         let app = XCUIApplication()
         configureSocketLaunch(app)
         app.launchEnvironment["CMUX_UI_TEST_GOTO_SPLIT_RECORD_ONLY"] = "1"
@@ -1000,7 +1000,7 @@ final class BrowserPaneNavigationKeybindUITests: XCTestCase {
         app.typeKey("a", modifierFlags: [.command])
         app.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
         if useAutofocusRacePage {
-            app.typeText(autofocusRacePageURL)
+            app.typeText(try localPageURL(named: "autofocus-race", dataURL: autofocusRacePageURL))
         } else {
             app.typeText("example.com")
         }
@@ -1008,8 +1008,8 @@ final class BrowserPaneNavigationKeybindUITests: XCTestCase {
 
         if useAutofocusRacePage {
             XCTAssertTrue(
-                waitForOmnibarToContain(omnibar, value: "data:text/html", timeout: 8.0),
-                "Expected browser navigation to data URL before running find flow. value=\(String(describing: omnibar.value))"
+                waitForOmnibarToContain(omnibar, value: "cmux-ui-page-autofocus-race.html", timeout: 8.0),
+                "Expected browser navigation to the autofocus race page before running find flow. value=\(String(describing: omnibar.value))"
             )
         } else {
             XCTAssertTrue(
@@ -1372,6 +1372,23 @@ final class BrowserPaneNavigationKeybindUITests: XCTestCase {
         waitForCondition(timeout: timeout) {
             (self.commandPaletteSnapshot(windowId: windowId)?["visible"] as? Bool) == visible
         }
+    }
+
+    /// Writes a page's HTML to /tmp and returns its file URL for typing into the omnibar.
+    /// The omnibar loads typed web and file URLs and turns any other scheme, data: included,
+    /// into a web search (the omnibar's web/file allowlist), so these pages, kept as
+    /// data URLs for readability, are served from a file instead.
+    private func localPageURL(named name: String, dataURL: String) throws -> String {
+        let prefix = "data:text/html,"
+        let html = try XCTUnwrap(
+            dataURL.hasPrefix(prefix) ? String(dataURL.dropFirst(prefix.count)).removingPercentEncoding : nil,
+            "Expected a percent-encoded data:text/html URL for \(name)"
+        )
+        let directory = URL(fileURLWithPath: "/tmp/cmux-ui-pages", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent("cmux-ui-page-\(name).html")
+        try html.write(to: file, atomically: true, encoding: .utf8)
+        return file.absoluteString
     }
 
     private var autofocusRacePageURL: String {
