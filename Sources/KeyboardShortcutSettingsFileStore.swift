@@ -22,7 +22,25 @@ final class KeyboardShortcutSettingsObserver: ObservableObject {
 }
 
 final class CmuxSettingsFileStore {
-    static let shared = CmuxSettingsFileStore()
+    /// The process store. In the cmuxTests host it reads a per-process scratch
+    /// cmux.json instead of the developer's own: the real file's shortcuts and
+    /// managed defaults would leak into every test, and the store re-applies its
+    /// managed defaults on every UserDefaults change, which restores (removes)
+    /// the keys that tests' own stores write.
+    static let shared: CmuxSettingsFileStore = {
+        guard UnitTestHostActivation.isUnitTestHost else { return CmuxSettingsFileStore() }
+        let scratchPath = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-unit-test-host-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+            .appendingPathComponent("cmux.json", isDirectory: false)
+            .path
+        cmuxSettingsFileStoreLogger.notice("unit-test host reads settings from \(scratchPath, privacy: .public), not ~/.config/cmux")
+        return CmuxSettingsFileStore(
+            primaryPath: scratchPath,
+            fallbackPath: nil,
+            additionalFallbackPaths: [],
+            startWatching: false
+        )
+    }()
 
     static let currentSchemaVersion = 1
     static let schemaURLString = "https://raw.githubusercontent.com/manaflow-ai/cmux/main/web/data/cmux.schema.json"
