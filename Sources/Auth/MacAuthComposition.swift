@@ -7,7 +7,7 @@ import StackAuth
 /// The macOS auth composition root.
 ///
 /// Constructs the de-singletonized auth graph once at app startup, mirroring
-/// the iOS `MobileAuthComposition`: the keychain/file fallback token store, a
+/// the iOS `MobileAuthComposition`: the file token store (cmux never reads the keychain), a
 /// `StackClientApp` over it (wrapped in ``CmuxAuthRuntime/StackAuthClient``),
 /// the shared ``CmuxAuthRuntime/AuthCoordinator`` bound to the historical mac
 /// defaults keys, and the ``HostBrowserSignInFlow``. Replaces
@@ -33,12 +33,8 @@ struct MacAuthComposition {
         defaults: UserDefaults = .standard
     ) {
         let bundleIdentifier = Bundle.main.bundleIdentifier
-        let tokenStore = FallbackTokenStore(
-            primary: KeychainStackTokenStore(
-                service: KeychainStackTokenStore.serviceName(bundleIdentifier: bundleIdentifier)
-            ),
-            fallback: FileStackTokenStore(directory: Self.credentialsDirectory(bundleIdentifier: bundleIdentifier))
-        )
+        // cmux never reads the keychain: sign-in tokens live in a file only this user can read.
+        let tokenStore = FileStackTokenStore(directory: Self.credentialsDirectory(bundleIdentifier: bundleIdentifier))
         self.tokenStore = tokenStore
 
         let stack = StackClientApp(
