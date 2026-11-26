@@ -23,7 +23,7 @@ final class CmuxConfigContextMenuTests: XCTestCase {
         guard let tiffData = image.tiffRepresentation,
               let imageRep = NSBitmapImageRep(data: tiffData),
               let pngData = imageRep.representation(using: .png, properties: [:]) else {
-            throw XCTSkip("Could not generate PNG data for icon test.")
+            throw TestRequirementFailure("Could not generate PNG data for icon test.")
         }
         return pngData
     }

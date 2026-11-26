@@ -20,7 +20,7 @@ final class CmuxMainWindowConstrainFrameTests: XCTestCase {
     // arrangement — see the screen-agnostic helper cases below.
     func testConstrainPreservesOnScreenFrameOverlappingMenuBar() throws {
         guard let screen = NSScreen.main else {
-            throw XCTSkip("No screen available for constrainFrameRect regression")
+            throw TestRequirementFailure("No screen available for constrainFrameRect regression")
         }
         let window = CmuxMainWindow(
             contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),

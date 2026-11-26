@@ -2737,7 +2737,7 @@ final class TabManagerSurfaceCreationTests: XCTestCase {
             )
         )
         guard browserPanel.setMuted(true) else {
-            throw XCTSkip("WKWebView page-audio mute selector is unavailable")
+            throw TestRequirementFailure("WKWebView page-audio mute selector is unavailable")
         }
 
         let duplicate = try XCTUnwrap(workspace.duplicateBrowserToRight(panelId: browserPanel.id, focus: false))
@@ -2756,7 +2756,7 @@ final class TabManagerSurfaceCreationTests: XCTestCase {
         let browserPanel = try XCTUnwrap(workspace.newBrowserSurface(inPane: paneId, focus: true))
         let tabId = try XCTUnwrap(workspace.surfaceIdFromPanelId(browserPanel.id))
         guard browserPanel.setMuted(false) else {
-            throw XCTSkip("WKWebView page-audio mute selector is unavailable")
+            throw TestRequirementFailure("WKWebView page-audio mute selector is unavailable")
         }
 
         let initialTab = try XCTUnwrap(workspace.bonsplitController.tab(tabId))

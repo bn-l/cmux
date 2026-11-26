@@ -440,7 +440,7 @@ final class CommandPaletteSearchEngineTests: XCTestCase {
             )
         }
         guard let searchIndex = CommandPaletteNucleoSearchIndex(entries: corpus) else {
-            throw XCTSkip("Build the nucleo FFI dylib before running production wrapper tests")
+            throw TestRequirementFailure("Build the nucleo FFI dylib before running production wrapper tests")
         }
 
         let matches = CommandPaletteSearchOrchestrator().resolvedSearchMatches(
@@ -1412,7 +1412,7 @@ final class CommandPaletteSearchEngineTests: XCTestCase {
             )
         }
         guard let searchIndex = CommandPaletteNucleoSearchIndex(entries: corpus) else {
-            throw XCTSkip("Build the nucleo FFI dylib before running production wrapper tests")
+            throw TestRequirementFailure("Build the nucleo FFI dylib before running production wrapper tests")
         }
 
         let matches = CommandPaletteSearchOrchestrator().resolvedSearchMatches(
@@ -1458,7 +1458,7 @@ final class CommandPaletteSearchEngineTests: XCTestCase {
             )
         }
         guard let searchIndex = CommandPaletteNucleoSearchIndex(entries: corpus) else {
-            throw XCTSkip("Build the nucleo FFI dylib before running production wrapper tests")
+            throw TestRequirementFailure("Build the nucleo FFI dylib before running production wrapper tests")
         }
         let nucleoOnlyMatches = try XCTUnwrap(
             searchIndex.search(query: "renamd", resultLimit: 10)
@@ -1504,7 +1504,7 @@ final class CommandPaletteSearchEngineTests: XCTestCase {
             )
         }
         guard let searchIndex = CommandPaletteNucleoSearchIndex(entries: corpus) else {
-            throw XCTSkip("Build the nucleo FFI dylib before running production wrapper tests")
+            throw TestRequirementFailure("Build the nucleo FFI dylib before running production wrapper tests")
         }
         let nucleoOnlyMatches = try XCTUnwrap(
             searchIndex.search(query: "renamd", resultLimit: 10)
@@ -1563,7 +1563,7 @@ final class CommandPaletteSearchEngineTests: XCTestCase {
             )
         }
         guard let searchIndex = CommandPaletteNucleoSearchIndex(entries: corpus) else {
-            throw XCTSkip("Build the nucleo FFI dylib before running production wrapper tests")
+            throw TestRequirementFailure("Build the nucleo FFI dylib before running production wrapper tests")
         }
         let nucleoOnlyMatches = try XCTUnwrap(
             searchIndex.search(query: "project-642", resultLimit: 10)

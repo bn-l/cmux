@@ -13,7 +13,7 @@ final class PortScannerProcessCaptureTests: XCTestCase {
 
     func testCaptureStandardOutputDoesNotLeakPipeFDs() throws {
         guard let baseline = openFDCount() else {
-            throw XCTSkip("Unable to inspect /dev/fd on this runner")
+            throw TestRequirementFailure("Unable to inspect /dev/fd on this runner")
         }
 
         var maxCount = baseline
@@ -29,7 +29,7 @@ final class PortScannerProcessCaptureTests: XCTestCase {
         }
 
         guard let finalCount = openFDCount() else {
-            throw XCTSkip("Unable to inspect final /dev/fd count on this runner")
+            throw TestRequirementFailure("Unable to inspect final /dev/fd count on this runner")
         }
 
         XCTAssertLessThanOrEqual(maxCount - baseline, 8)

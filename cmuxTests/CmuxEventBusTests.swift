@@ -19,7 +19,7 @@ final class CmuxEventBusTests: XCTestCase {
             Int32(MemoryLayout<proc_taskinfo>.stride)
         )
         guard size == Int32(MemoryLayout<proc_taskinfo>.stride) else {
-            throw XCTSkip("Unable to sample current resident memory")
+            throw TestRequirementFailure("Unable to sample current resident memory")
         }
         return UInt64(info.pti_resident_size)
     }

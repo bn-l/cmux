@@ -53,7 +53,7 @@ final class NucleoLibrary {
         let environment = ProcessInfo.processInfo.environment
         let paths = Self.defaultLibraryPaths(environment: environment)
         guard let path = paths.first(where: { FileManager.default.fileExists(atPath: $0) }) else {
-            throw XCTSkip("Build or bundle the nucleo FFI dylib before running comparison tests")
+            throw TestRequirementFailure("Build or bundle the nucleo FFI dylib before running comparison tests")
         }
         guard let handle = dlopen(path, RTLD_NOW | RTLD_LOCAL) else {
             throw NSError(

@@ -4032,7 +4032,7 @@ final class GhosttyMouseFocusTests: XCTestCase {
               let pinned = GhosttyApp.discoveredCTFont(
                   named: GhosttyApp.resolvedInjectedCJKFontName(named: "Hiragino Sans")
               ) else {
-            throw XCTSkip("Hiragino Sans is unavailable on this runner")
+            throw TestRequirementFailure("Hiragino Sans is unavailable on this runner")
         }
 
         let plainFullName = CTFontCopyFullName(plain) as String
@@ -4050,7 +4050,7 @@ final class GhosttyMouseFocusTests: XCTestCase {
 
     func testResolvedInjectedCJKFontNameLeavesPingFangSCStable() throws {
         guard GhosttyApp.discoveredCTFont(named: "PingFang SC") != nil else {
-            throw XCTSkip("PingFang SC is unavailable on this runner")
+            throw TestRequirementFailure("PingFang SC is unavailable on this runner")
         }
 
         XCTAssertEqual(

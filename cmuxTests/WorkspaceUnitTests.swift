@@ -1720,7 +1720,7 @@ final class KeyboardShortcutSettingsFileStoreTests: XCTestCase {
         XCTAssertNil(cmuxConfigStore.resolvedAction(id: "first"))
         XCTAssertNotNil(cmuxConfigStore.resolvedAction(id: "second"))
 #else
-        throw XCTSkip("menu selector regression requires DEBUG app test helpers")
+        throw TestRequirementFailure("menu selector regression requires DEBUG app test helpers")
 #endif
     }
 
@@ -4617,7 +4617,7 @@ final class WorkspaceTeardownTests: XCTestCase {
         workspace.debugReconcileTerminalPortalVisibilityForTesting()
         XCTAssertFalse(terminalPanel.hostedView.debugPortalVisibleInUI)
 #else
-        throw XCTSkip("Debug-only regression test")
+        throw TestRequirementFailure("Debug-only regression test")
 #endif
     }
 }
@@ -4742,7 +4742,7 @@ final class WorkspaceSplitWorkingDirectoryTests: XCTestCase {
         XCTAssertNotNil(splitPanel, "Expected split creation to survive a stale inherited surface pointer")
         XCTAssertNil(sourcePanel.surface.surface, "Expected stale surface pointer to be quarantined")
 #else
-        throw XCTSkip("Debug-only regression test")
+        throw TestRequirementFailure("Debug-only regression test")
 #endif
     }
 
@@ -4775,7 +4775,7 @@ final class WorkspaceSplitWorkingDirectoryTests: XCTestCase {
         XCTAssertNotNil(createdPanel, "Expected terminal creation to survive a stale inherited surface pointer")
         XCTAssertNil(sourcePanel.surface.surface, "Expected stale surface pointer to be quarantined")
 #else
-        throw XCTSkip("Debug-only regression test")
+        throw TestRequirementFailure("Debug-only regression test")
 #endif
     }
 }
@@ -5114,7 +5114,7 @@ final class WorkspaceTerminalFocusRecoveryTests: XCTestCase {
         leftPanel.hostedView.clearSuppressReparentFocus()
         XCTAssertTrue(leftPanel.surface.debugDesiredFocusState())
 #else
-        throw XCTSkip("Debug-only regression test")
+        throw TestRequirementFailure("Debug-only regression test")
 #endif
     }
 
@@ -5139,7 +5139,7 @@ final class WorkspaceTerminalFocusRecoveryTests: XCTestCase {
         XCTAssertFalse(workspace.debugHasPendingReparentFocusSuppressionsForTesting())
         XCTAssertFalse(panel.hostedView.debugIsSuppressingReparentFocusForTesting())
 #else
-        throw XCTSkip("Debug-only regression test")
+        throw TestRequirementFailure("Debug-only regression test")
 #endif
     }
 }
@@ -7587,7 +7587,7 @@ final class ExtensionWorktreePrototypeTests: XCTestCase {
             // test honest if a runner still diverges.
             if output.contains("libxcodebuildLoader")
                 || output.contains("Error loading required libraries") {
-                throw XCTSkip("git toolchain unavailable on this runner: \(output)")
+                throw TestRequirementFailure("git toolchain unavailable on this runner: \(output)")
             }
             XCTFail("git \(arguments.joined(separator: " ")) failed: \(output)")
             throw NSError(domain: "ExtensionWorktreePrototypeTests", code: Int(process.terminationStatus))

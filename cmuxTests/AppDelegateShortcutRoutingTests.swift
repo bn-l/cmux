@@ -104,8 +104,8 @@ final class AppDelegateShortcutRoutingTests: XCTestCase {
     private static var retainedTextBoxRestoreViews: [TextBoxInputTextView] = []
     private var savedShortcutsByAction: [KeyboardShortcutSettings.Action: StoredShortcut] = [:]
     private var actionsWithPersistedShortcut: Set<KeyboardShortcutSettings.Action> = []
-    // Optional, not IUO: setUpWithError() can XCTSkip before this is assigned,
-    // and tearDown() still runs after a skip, so it must tolerate a nil here.
+    // Optional, not IUO: setUpWithError() can throw before this is assigned,
+    // and tearDown() still runs after that failure, so it must tolerate a nil here.
     private var originalSettingsFileStore: KeyboardShortcutSettingsFileStore?
 
     private func makeKeyEvent(
@@ -480,7 +480,7 @@ final class AppDelegateShortcutRoutingTests: XCTestCase {
             "Browser workspace should land first focus in the address bar"
         )
 #else
-        throw XCTSkip("debugHandleCustomShortcut is only available in DEBUG builds")
+        throw TestRequirementFailure("debugHandleCustomShortcut is only available in DEBUG builds")
 #endif
     }
 
@@ -541,7 +541,7 @@ final class AppDelegateShortcutRoutingTests: XCTestCase {
             "No workspace should be created while the browser is disabled"
         )
 #else
-        throw XCTSkip("debugHandleCustomShortcut is only available in DEBUG builds")
+        throw TestRequirementFailure("debugHandleCustomShortcut is only available in DEBUG builds")
 #endif
     }
 
@@ -2842,7 +2842,7 @@ final class AppDelegateShortcutRoutingTests: XCTestCase {
 #if DEBUG
         XCTAssertTrue(appDelegate.debugHandleCustomShortcut(event: event))
 #else
-        throw XCTSkip("debugHandleCustomShortcut is only available in DEBUG builds")
+        throw TestRequirementFailure("debugHandleCustomShortcut is only available in DEBUG builds")
 #endif
 
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
@@ -6107,7 +6107,7 @@ final class AppDelegateShortcutRoutingTests: XCTestCase {
             )
         }
 #else
-        throw XCTSkip("debugHandleCustomShortcut is only available in DEBUG builds")
+        throw TestRequirementFailure("debugHandleCustomShortcut is only available in DEBUG builds")
 #endif
     }
 
@@ -6143,7 +6143,7 @@ final class AppDelegateShortcutRoutingTests: XCTestCase {
         defer { repairProbe.restore() }
 
 #else
-        throw XCTSkip("DEBUG-only simulated responder override is required for deterministic key-repair coverage")
+        throw TestRequirementFailure("DEBUG-only simulated responder override is required for deterministic key-repair coverage")
 #endif
 
         guard let keyDown = makeKeyDownEvent(
@@ -6678,7 +6678,7 @@ final class AppDelegateShortcutRoutingTests: XCTestCase {
         defer { repairProbe.restore() }
 
 #else
-        throw XCTSkip("DEBUG-only simulated responder override is required for deterministic key-repair coverage")
+        throw TestRequirementFailure("DEBUG-only simulated responder override is required for deterministic key-repair coverage")
 #endif
 
         guard let keyDown = makeKeyDownEvent(
@@ -7972,7 +7972,7 @@ final class AppDelegateShortcutRoutingTests: XCTestCase {
             XCTAssertEqual(pasteboard.string(forType: .string), "user clipboard")
         }
 #else
-        throw XCTSkip("debugRunDispatchEvents is only available in DEBUG")
+        throw TestRequirementFailure("debugRunDispatchEvents is only available in DEBUG")
 #endif
     }
 
@@ -8015,7 +8015,7 @@ final class AppDelegateShortcutRoutingTests: XCTestCase {
             XCTAssertEqual(completions, ["first", "second"])
         }
 #else
-        throw XCTSkip("debugRunDispatchEvents is only available in DEBUG")
+        throw TestRequirementFailure("debugRunDispatchEvents is only available in DEBUG")
 #endif
     }
 
@@ -8081,7 +8081,7 @@ final class AppDelegateShortcutRoutingTests: XCTestCase {
             XCTAssertEqual(pasteboard.string(forType: .string), "user clipboard")
         }
 #else
-        throw XCTSkip("debugRunDispatchEvents is only available in DEBUG")
+        throw TestRequirementFailure("debugRunDispatchEvents is only available in DEBUG")
 #endif
     }
 
@@ -8133,7 +8133,7 @@ final class AppDelegateShortcutRoutingTests: XCTestCase {
             XCTAssertEqual(completions, ["finishing", "active-first", "active-second"])
         }
 #else
-        throw XCTSkip("debugRunDispatchEvents is only available in DEBUG")
+        throw TestRequirementFailure("debugRunDispatchEvents is only available in DEBUG")
 #endif
     }
 
@@ -10677,7 +10677,7 @@ final class AppDelegateShortcutRoutingTests: XCTestCase {
         }
         defer { appDelegate.debugFocusedTerminalKeyRepairObserverForTesting = previousRepairObserver }
 #else
-        throw XCTSkip("DEBUG-only simulated responder override is required for deterministic key-repair coverage")
+        throw TestRequirementFailure("DEBUG-only simulated responder override is required for deterministic key-repair coverage")
 #endif
 
         window.sendEvent(keyDown)

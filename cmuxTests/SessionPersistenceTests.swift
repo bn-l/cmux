@@ -2061,7 +2061,7 @@ final class SocketListenerAcceptPolicyTests: XCTestCase {
     /// `--settings`), proving wrapper resolution at the shell layer, not just the argv.
     func testClaudeResumeCommandExecutesThroughWrapperInsideLoginShellLauncher() throws {
         let zshURL = URL(fileURLWithPath: "/bin/zsh")
-        try XCTSkipUnless(
+        try requireTestPrecondition(
             FileManager.default.isExecutableFile(atPath: zshURL.path),
             "/bin/zsh is required to exercise the $SHELL -lic restore launcher"
         )
@@ -2186,7 +2186,7 @@ final class SocketListenerAcceptPolicyTests: XCTestCase {
     /// under `zsh -lic`. https://github.com/manaflow-ai/cmux/issues/5639
     func testClaudeResumeCommandExecutesThroughWrapperInsideTcshLauncher() throws {
         let tcshURL = URL(fileURLWithPath: "/bin/tcsh")
-        try XCTSkipUnless(
+        try requireTestPrecondition(
             FileManager.default.isExecutableFile(atPath: tcshURL.path),
             "/bin/tcsh is required to exercise the csh|tcsh restore-launcher dispatch"
         )
@@ -2236,7 +2236,7 @@ final class SocketListenerAcceptPolicyTests: XCTestCase {
             .map { URL(fileURLWithPath: $0) }
             .first { FileManager.default.isExecutableFile(atPath: $0.path) }
         guard let fishURL else {
-            throw XCTSkip("fish is not installed; install fish to exercise the fish restore-launcher dispatch")
+            throw TestRequirementFailure("fish is not installed; install fish to exercise the fish restore-launcher dispatch")
         }
 
         let sandbox = try makeClaudeResumeWrapperShimSandbox()
@@ -2276,7 +2276,7 @@ final class SocketListenerAcceptPolicyTests: XCTestCase {
     /// wrapper token must keep that graceful degradation: hooks are lost, resume works.
     func testClaudeResumeCommandFallsBackToPathClaudeWhenShimFileIsStale() throws {
         let zshURL = URL(fileURLWithPath: "/bin/zsh")
-        try XCTSkipUnless(
+        try requireTestPrecondition(
             FileManager.default.isExecutableFile(atPath: zshURL.path),
             "/bin/zsh is required to exercise the $SHELL -lic restore launcher"
         )

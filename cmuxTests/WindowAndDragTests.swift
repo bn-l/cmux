@@ -81,7 +81,7 @@ final class WindowGlassEffectTests: XCTestCase {
     func testNativeGlassTintFollowsWindowKeyNotifications() throws {
         let glassEffect = WindowGlassEffect()
         guard glassEffect.isAvailable else {
-            throw XCTSkip("NSGlassEffectView is unavailable on this macOS version")
+            throw TestRequirementFailure("NSGlassEffectView is unavailable on this macOS version")
         }
         _ = NSApplication.shared
 
@@ -641,7 +641,7 @@ private func dragConfigurationOperationsSnapshot<T>(from operations: T) throws -
 final class InternalTabDragConfigurationTests: XCTestCase {
     func testDisablesExternalOperationsForInternalTabDrags() throws {
         guard #available(macOS 26.0, *) else {
-            throw XCTSkip("Requires macOS 26 drag configuration APIs")
+            throw TestRequirementFailure("Requires macOS 26 drag configuration APIs")
         }
 
         let configuration = InternalTabDragConfigurationProvider.value
