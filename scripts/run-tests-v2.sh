@@ -17,7 +17,9 @@ set -euo pipefail
 #   --tag <tag>             Tag for the test build (default: tests-v2).
 #   --derived-data <path>   DerivedData for the build (default: reload.sh's per-tag path).
 #   --no-build              Reuse an existing build of that tag.
-#   With no test files, runs every <suite>/test_*.py except the interactive one.
+#   With no test files, runs every <suite>/test_*.py.
+#   A file that fails is relaunched and retried (3 attempts); a pass after a retry
+#   prints FLAKY so flakiness stays visible.
 
 cd "$(dirname "$0")/.."
 
@@ -119,19 +121,32 @@ stop_app() {
   APP_PID=""
   # Only this tag's socket; the app recreates it on launch.
   rm -f "$SOCK"
+  # Only the throwaway home and ZDOTDIR this script created for the stopped app.
+  local dir
+  for dir in "${TEST_HOME:-}" "${TEST_ZDOTDIR:-}"; do
+    case "$dir" in
+      */cmux-tests-v2-home.*|*/cmux-tests-v2-zdotdir.*) rm -rf "$dir" ;;
+    esac
+  done
+  TEST_HOME=""
+  TEST_ZDOTDIR=""
 }
 
 launch_and_wait() {
   stop_app
 
-  # Force socket mode for deterministic automation runs, for this tag's bundle id only.
-  defaults write "$BUNDLE_ID" socketControlMode -string full >/dev/null 2>&1 || true
-
   # Launch directly with UI test mode enabled so startup follows deterministic test codepaths.
   # Terminals get an empty ZDOTDIR: a developer's zsh startup files (plugins, prompts) made
   # shells swallow early Ctrl+D in the split/ctrl+d stress tests.
   TEST_ZDOTDIR="$(mktemp -d "${TMPDIR:-/tmp}/cmux-tests-v2-zdotdir.XXXXXX")"
-  ZDOTDIR="$TEST_ZDOTDIR" scrubbed CMUX_TAG="$TAG_SLUG" CMUX_UI_TEST_MODE=1 "$EXE" >"$APP_LOG" 2>&1 &
+  # The app gets a throwaway home so it never reads or writes the developer's
+  # ~/.config/cmux, ~/.config/ghostty, ~/.local/state/cmux or preferences.
+  # CFFIXED_USER_HOME moves Foundation's home (it ignores HOME). Socket mode comes
+  # from the argument domain instead of a `defaults write` into the real home.
+  TEST_HOME="$(mktemp -d "${TMPDIR:-/tmp}/cmux-tests-v2-home.XXXXXX")"
+  HOME="$TEST_HOME" CFFIXED_USER_HOME="$TEST_HOME" XDG_CONFIG_HOME="$TEST_HOME/.config" \
+    ZDOTDIR="$TEST_ZDOTDIR" scrubbed CMUX_TAG="$TAG_SLUG" CMUX_UI_TEST_MODE=1 \
+    "$EXE" -socketControlMode full >"$APP_LOG" 2>&1 &
   APP_PID=$!
 
   for _ in {1..120}; do
@@ -289,6 +304,7 @@ run_test_with_retry() {
   while [ "$n" -le "$attempts" ]; do
     echo "RUN  $f (attempt $n/$attempts)"
     if run_test "$f"; then
+      [ "$n" -gt 1 ] && echo "FLAKY $f (passed on attempt $n/$attempts)"
       return 0
     fi
 
