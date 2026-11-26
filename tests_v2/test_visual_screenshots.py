@@ -829,6 +829,26 @@ def test_h20_workspace_switch_back(client: cmux) -> StateChange:
     return change
 
 
+def _focus_webview(client: cmux, browser_id: str, timeout: float = 3.0) -> None:
+    """Make the browser's WKWebView first responder.
+
+    focus_webview selects a background browser tab synchronously, but its web view
+    stays hidden until the next render shows the tab ("WebView is hidden"), as when
+    a user clicks a tab; keep asking until the web view holds focus.
+    """
+    deadline = time.time() + timeout
+    last_error: Optional[Exception] = None
+    while time.time() < deadline:
+        try:
+            client.focus_webview(browser_id)
+            if client.is_webview_focused(browser_id):
+                return
+        except cmuxError as e:
+            last_error = e
+        time.sleep(0.05)
+    raise RuntimeError(f"expected webview focused within {timeout}s (last error: {last_error})")
+
+
 def _create_browser_surface(client: cmux, url: Optional[str] = None) -> str:
     return client.new_surface(panel_type="browser", url=url)
 
@@ -912,9 +932,7 @@ def test_i23_browser_drag_split_right_webview_focused(client: cmux) -> StateChan
         wait_url_contains(client, browser_id, LOCAL_PAGE_MARKER, timeout=10.0)
         time.sleep(0.4)
 
-        client.focus_webview(browser_id)
-        if not client.is_webview_focused(browser_id):
-            raise RuntimeError("expected webview focused")
+        _focus_webview(client, browser_id)
 
         change.before, change.before_state = capture(client, "i23_before_drag")
 
