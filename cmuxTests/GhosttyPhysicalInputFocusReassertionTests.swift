@@ -29,7 +29,7 @@ struct GhosttyPhysicalInputFocusReassertionTests {
         defer { terminal.window.orderOut(nil) }
         let hasLiveSurface = terminal.surface.hasLiveSurface
 
-        try focusTerminal(terminal)
+        try await focusTerminal(terminal)
         terminal.surface.recordExternalFocusState(false)
         #expect(
             !terminal.surface.debugDesiredFocusState(),
@@ -76,7 +76,7 @@ struct GhosttyPhysicalInputFocusReassertionTests {
         defer { terminal.window.orderOut(nil) }
         let hasLiveSurface = terminal.surface.hasLiveSurface
 
-        try focusTerminal(terminal)
+        try await focusTerminal(terminal)
         terminal.surface.recordExternalFocusState(false)
         #expect(
             !terminal.surface.debugDesiredFocusState(),
@@ -116,7 +116,7 @@ struct GhosttyPhysicalInputFocusReassertionTests {
         let terminal = try await makeHostedTerminal()
         defer { terminal.window.orderOut(nil) }
 
-        try focusTerminal(terminal)
+        try await focusTerminal(terminal)
         terminal.surface.recordExternalFocusState(false)
 
         let overlayResponder = OverlayResponderView(frame: NSRect(x: 0, y: 0, width: 20, height: 20))
@@ -192,9 +192,18 @@ struct GhosttyPhysicalInputFocusReassertionTests {
         )
     }
 
-    private func focusTerminal(_ terminal: HostedTerminal) throws {
+    private func focusTerminal(_ terminal: HostedTerminal) async throws {
         #expect(terminal.window.makeFirstResponder(terminal.surfaceView))
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        // The first-responder change hands focus to Ghostty from a main-queue hop; a
+        // RunLoop spin inside this main-actor test never lets it run, so the wait
+        // suspends through the main queue.
+        let deadline = ProcessInfo.processInfo.systemUptime + 2.0
+        while !terminal.surface.debugDesiredFocusState(), ProcessInfo.processInfo.systemUptime < deadline {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
         #expect(terminal.hostedView.isSurfaceViewFirstResponder())
         #expect(
             terminal.surface.debugDesiredFocusState(),
