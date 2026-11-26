@@ -404,6 +404,9 @@ final class TitlebarShortcutHintsUITests: XCTestCase {
         let baselineToggleFrame = baselineToggle.frame
         let baselineNotificationsFrame = baselineNotifications.frame
         let baselineNewTabFrame = baselineNewTab.frame
+        // The two launches need not place their windows at the same screen position,
+        // so control positions are compared relative to their own window's top edge.
+        let baselineWindowMinY = baselineApp.windows.firstMatch.frame.minY
 
         baselineApp.terminate()
 
@@ -430,10 +433,23 @@ final class TitlebarShortcutHintsUITests: XCTestCase {
         let hintedToggleFrame = hintedToggle.frame
         let hintedNotificationsFrame = hintedNotifications.frame
         let hintedNewTabFrame = hintedNewTab.frame
+        let hintedWindowMinY = hintedApp.windows.firstMatch.frame.minY
 
-        XCTAssertEqual(hintedToggleFrame.minY, baselineToggleFrame.minY, accuracy: 1.0)
-        XCTAssertEqual(hintedNotificationsFrame.minY, baselineNotificationsFrame.minY, accuracy: 1.0)
-        XCTAssertEqual(hintedNewTabFrame.minY, baselineNewTabFrame.minY, accuracy: 1.0)
+        XCTAssertEqual(
+            hintedToggleFrame.minY - hintedWindowMinY,
+            baselineToggleFrame.minY - baselineWindowMinY,
+            accuracy: 1.0
+        )
+        XCTAssertEqual(
+            hintedNotificationsFrame.minY - hintedWindowMinY,
+            baselineNotificationsFrame.minY - baselineWindowMinY,
+            accuracy: 1.0
+        )
+        XCTAssertEqual(
+            hintedNewTabFrame.minY - hintedWindowMinY,
+            baselineNewTabFrame.minY - baselineWindowMinY,
+            accuracy: 1.0
+        )
 
         let sidebarHintFrame = sidebarHint.frame
         let notificationsHintFrame = notificationsHint.frame
