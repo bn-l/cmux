@@ -57,12 +57,15 @@ enum CmuxMain {
 /// with `TEST_RUNNER_CMUX_TEST_HOST_ALLOW_ACTIVATION=1 ./scripts/test-unit.sh …`
 /// (xcodebuild strips the prefix and passes the variable to the test host).
 enum UnitTestHostActivation {
-    static let isBlocked: Bool = {
+    /// The app is hosting the injected cmuxTests bundle.
+    static let isUnitTestHost: Bool = {
         let environment = ProcessInfo.processInfo.environment
         return environment["XCInjectBundleInto"] != nil
             && environment["XCTestConfigurationFilePath"] != nil
-            && environment["CMUX_TEST_HOST_ALLOW_ACTIVATION"] != "1"
     }()
+
+    static let isBlocked: Bool = isUnitTestHost
+        && ProcessInfo.processInfo.environment["CMUX_TEST_HOST_ALLOW_ACTIVATION"] != "1"
 }
 
 struct cmuxApp: App {

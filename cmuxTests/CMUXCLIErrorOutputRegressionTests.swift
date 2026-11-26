@@ -45,27 +45,77 @@ import Testing
         XCTAssertEqual(result.status, 1, result.stdout)
     }
 
-    @Test func testAgentTeamsHelpDoesNotLaunchExternalAgentCLI() throws {
+    /// `cmux claude-teams --help` hands `--help` to Claude, which owns its help (upstream
+    /// #9033), while `cmux codex-teams --help` prints cmux's own help without launching
+    /// Codex: the fork has no informational path that would exec Codex without first
+    /// starting the teams app-server (see `shouldDispatchCmuxSubcommandHelp`). Fake
+    /// `claude`/`codex` executables on PATH record whether, and with what, they ran.
+    @Test func testAgentTeamsHelpForwardsToClaudeAndKeepsCodexHelpLocal() throws {
         let cliPath = try bundledCLIPath()
+        let home = try makeTemporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let binURL = home.appendingPathComponent("bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: binURL, withIntermediateDirectories: true)
+        let launchMarker = home.appendingPathComponent("external-agent-launched", isDirectory: false)
+        for executableName in ["claude", "codex"] {
+            let executableURL = binURL.appendingPathComponent(executableName, isDirectory: false)
+            try """
+            #!/bin/sh
+            {
+              printf 'provider=%s\\n' "${0##*/}"
+              for argument in "$@"; do
+                printf 'arg=%s\\n' "$argument"
+              done
+            } > "$CMUX_TEST_AGENT_LAUNCH_MARKER"
+            printf 'fake provider help\\n'
+            exit 0
+            """.write(to: executableURL, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o700],
+                ofItemAtPath: executableURL.path
+            )
+        }
         var environment = ProcessInfo.processInfo.environment
         for key in Array(environment.keys) where key.hasPrefix("CMUX_") {
             environment.removeValue(forKey: key)
         }
-        environment["PATH"] = "/usr/bin:/bin"
+        environment["HOME"] = home.path
+        environment["CFFIXED_USER_HOME"] = home.path
+        environment["CMUX_TEST_AGENT_LAUNCH_MARKER"] = launchMarker.path
+        environment["PATH"] = "\(binURL.path):/usr/bin:/bin"
+        // Pin this no-socket command to a per-run path so the fixture cannot use
+        // any ambient discovery marker from the host machine.
+        environment["CMUX_SOCKET_PATH"] = "/tmp/cmux-agent-teams-help-\(UUID().uuidString.prefix(8)).sock"
 
-        for command in ["claude-teams", "codex-teams"] {
-            let result = runProcess(
-                executablePath: cliPath,
-                arguments: [command, "--help"],
-                environment: environment,
-                timeout: 5
-            )
+        let claude = runProcess(
+            executablePath: cliPath,
+            arguments: ["claude-teams", "--help"],
+            environment: environment,
+            timeout: 5
+        )
+        XCTAssertFalse(claude.timedOut, claude.stdout)
+        XCTAssertEqual(claude.status, 0, claude.stdout)
+        XCTAssertTrue(claude.stdout.contains("fake provider help"), claude.stdout)
+        let claudeLaunch = try String(contentsOf: launchMarker, encoding: .utf8)
+            .components(separatedBy: .newlines)
+        XCTAssertTrue(claudeLaunch.contains("provider=claude"), claudeLaunch.joined(separator: "\n"))
+        XCTAssertTrue(claudeLaunch.contains("arg=--help"), claudeLaunch.joined(separator: "\n"))
 
-            XCTAssertFalse(result.timedOut, result.stdout)
-            XCTAssertEqual(result.status, 0, result.stdout)
-            XCTAssertTrue(result.stdout.contains("Usage: cmux \(command)"), result.stdout)
-            XCTAssertFalse(result.stdout.contains("Failed to launch"), result.stdout)
-        }
+        try FileManager.default.removeItem(at: launchMarker)
+        let codex = runProcess(
+            executablePath: cliPath,
+            arguments: ["codex-teams", "--help"],
+            environment: environment,
+            timeout: 5
+        )
+        XCTAssertFalse(codex.timedOut, codex.stdout)
+        XCTAssertEqual(codex.status, 0, codex.stdout)
+        XCTAssertTrue(codex.stdout.contains("Usage: cmux codex-teams"), codex.stdout)
+        XCTAssertFalse(codex.stdout.contains("fake provider help"), codex.stdout)
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: launchMarker.path),
+            "codex-teams --help must not launch Codex"
+        )
     }
 
     @Test func testBundledCLIInTaggedDebugAppPrefersItsOwnSocketWithoutEnvironmentOverride() throws {
@@ -663,17 +713,25 @@ import Testing
         try fileManager.createDirectory(at: themesURL, withIntermediateDirectories: true)
         try writeTheme(named: "Theme A", background: "#101010", to: themesURL)
 
-        let socketPath = "/tmp/cmux-debug-active-theme-\(UUID().uuidString).sock"
+        // The reload target is derived from the socket file name, not from CMUX_BUNDLE_ID:
+        // `cmux-debug-<slug>.sock` becomes `com.cmuxterm.app.debug.<slug>`, where every run of
+        // non-alphanumerics in the slug collapses to a dot. A raw UUID here would put its dashes
+        // into the identifier as dots, so keep the unique part hex-only and the expected
+        // identifier stays a plain template rather than a call into the CLI's own helper.
+        let uniqueSuffix = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+        let socketPath = "/tmp/cmux-debug-active-theme-\(uniqueSuffix).sock"
         let staleBundleIdentifier = "com.cmuxterm.app.debug.stale.theme"
-        let targetBundleIdentifier = "com.cmuxterm.app.debug.active.theme"
+        let targetBundleIdentifier = "com.cmuxterm.app.debug.active.theme.\(uniqueSuffix)"
         let reloadExpectation = expectation(description: "cmux themes set targets the resolved socket bundle")
+        let notificationQueue = OperationQueue()
+        notificationQueue.maxConcurrentOperationCount = 1
         let notificationLock = NSLock()
         var observedReloads: [(bundleIdentifier: String?, phase: String?, socketPath: String?)] = []
-        // Observe the way the app does (.deliverImmediately). The block-based observer
-        // uses the default .coalesce behavior, and NSApplication suspends distributed
-        // notifications while the test host is not the active app, so the reload sat
-        // undelivered until the 5 s wait expired.
-        let observer = ThemesReloadNotificationObserver { notification in
+        let observer = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("com.cmuxterm.themes.reload-config"),
+            object: nil,
+            queue: notificationQueue
+        ) { notification in
             let observedBundleIdentifier = notification.userInfo?["bundleIdentifier"] as? String
             guard observedBundleIdentifier == targetBundleIdentifier else { return }
             let observedPhase = notification.userInfo?["phase"] as? String
@@ -687,13 +745,6 @@ import Testing
             notificationLock.unlock()
             reloadExpectation.fulfill()
         }
-        DistributedNotificationCenter.default().addObserver(
-            observer,
-            selector: #selector(ThemesReloadNotificationObserver.received(_:)),
-            name: Notification.Name("com.cmuxterm.themes.reload-config"),
-            object: nil,
-            suspensionBehavior: .deliverImmediately
-        )
         defer {
             DistributedNotificationCenter.default().removeObserver(observer)
         }
@@ -1508,18 +1559,6 @@ import Testing
             .split(separator: "\n", omittingEmptySubsequences: false)
             .map(String.init)
             .dropLast())
-    }
-}
-
-private final class ThemesReloadNotificationObserver: NSObject {
-    private let handler: (Notification) -> Void
-
-    init(handler: @escaping (Notification) -> Void) {
-        self.handler = handler
-    }
-
-    @objc func received(_ notification: Notification) {
-        handler(notification)
     }
 }
 
