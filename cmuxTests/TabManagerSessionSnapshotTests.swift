@@ -22,6 +22,13 @@ final class TabManagerSessionSnapshotTests: XCTestCase {
         super.tearDown()
     }
 
+    /// Delivers the focus broadcaster's pending payload. Focus history records are written
+    /// from the `.ghosttyDidFocusSurface` broadcast, which `FocusSurfaceBroadcaster` delivers
+    /// on a later main-queue turn, so each observed focus mutation must be settled.
+    private func settleFocusBroadcasts() {
+        FocusSurfaceBroadcaster.shared.flush()
+    }
+
     private func reserveRemoteRestoreSocket() -> String {
         TerminalController.shared.stop()
         let requestedPath = "/tmp/cmux-restore-\(UUID().uuidString).sock"
@@ -108,11 +115,14 @@ final class TabManagerSessionSnapshotTests: XCTestCase {
         let secondPanelId = try XCTUnwrap(workspace.newTerminalSurface(inPane: pane, focus: true)?.id)
 
         workspace.focusPanel(firstPanelId)
+        settleFocusBroadcasts()
         workspace.focusPanel(secondPanelId)
+        settleFocusBroadcasts()
 
         XCTAssertTrue(manager.canNavigateBack)
 
         manager.navigateBack()
+        settleFocusBroadcasts()
 
         XCTAssertEqual(workspace.focusedPanelId, firstPanelId)
         XCTAssertTrue(manager.canNavigateForward)
@@ -202,7 +212,9 @@ final class TabManagerSessionSnapshotTests: XCTestCase {
         let fallbackPanelId = try XCTUnwrap(workspace.newTerminalSurface(inPane: pane, focus: true)?.id)
 
         workspace.focusPanel(closedPanelId)
+        settleFocusBroadcasts()
         workspace.focusPanel(fallbackPanelId)
+        settleFocusBroadcasts()
         XCTAssertTrue(manager.canNavigateBack)
 
         var notificationCount = 0
@@ -233,7 +245,9 @@ final class TabManagerSessionSnapshotTests: XCTestCase {
         let rightPanel = try XCTUnwrap(workspace.newTerminalSplit(from: leftPanelId, orientation: .horizontal))
 
         workspace.focusPanel(leftPanelId)
+        settleFocusBroadcasts()
         workspace.focusPanel(rightPanel.id)
+        settleFocusBroadcasts()
         XCTAssertTrue(manager.canNavigateBack)
 
         var notificationCount = 0
@@ -528,20 +542,26 @@ final class TabManagerSessionSnapshotTests: XCTestCase {
     }
 
     func testFocusHistoryMenuSnapshotCarriesFocusedTimestamp() throws {
+        let initStartedAt = Date()
         let manager = TabManager()
-        let startedAt = Date()
+        let initEndedAt = Date()
+        let initialWorkspace = try XCTUnwrap(manager.selectedWorkspace)
 
         _ = manager.addWorkspace(select: true)
+        // Focus records are also written from the `.ghosttyDidFocusSurface` broadcast, which
+        // `FocusSurfaceBroadcaster` delivers on a later main-queue turn. Let both workspaces'
+        // focus land before snapshotting.
+        drainMainQueue()
 
         let snapshot = manager.focusHistoryMenuSnapshot(direction: .back)
-        let endedAt = Date()
         let item = try XCTUnwrap(snapshot.items.first)
 
-        // The recorded focus timestamp is stamped while `addWorkspace` runs, so it must fall
-        // within the causal interval bounded by the reads before and after that call. Asserting
-        // the closed [startedAt, endedAt] interval removes the prior ±1s wall-clock fudge.
-        XCTAssertGreaterThanOrEqual(item.focusedAt.timeIntervalSince1970, startedAt.timeIntervalSince1970)
-        XCTAssertLessThanOrEqual(item.focusedAt.timeIntervalSince1970, endedAt.timeIntervalSince1970)
+        // A `.back` snapshot lists where focus would return to, so its first item is the initial
+        // workspace and carries the timestamp recorded when `TabManager()` selected it, not the
+        // later workspace's. Assert the closed interval around that call.
+        XCTAssertEqual(item.entry.workspaceId, initialWorkspace.id)
+        XCTAssertGreaterThanOrEqual(item.focusedAt.timeIntervalSince1970, initStartedAt.timeIntervalSince1970)
+        XCTAssertLessThanOrEqual(item.focusedAt.timeIntervalSince1970, initEndedAt.timeIntervalSince1970)
     }
 
     func testReopenClosedItemRestoresClosedPanelSnapshot() throws {
