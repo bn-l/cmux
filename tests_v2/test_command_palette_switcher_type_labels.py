@@ -61,7 +61,7 @@ def _open_switcher(client: cmux, window_id: str) -> None:
 
 
 def main() -> int:
-    with cmux(SOCKET_PATH) as client:
+    with cmux(SOCKET_PATH) as client, client.switcher_searching_all_surfaces():
         client.activate_app()
         time.sleep(0.2)
 

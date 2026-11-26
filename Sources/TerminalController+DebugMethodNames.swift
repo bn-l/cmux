@@ -18,6 +18,7 @@ extension TerminalController {
         "debug.command_palette.rename_input.delete_backward",
         "debug.command_palette.rename_input.selection",
         "debug.command_palette.rename_input.select_all",
+        "debug.command_palette.switcher_search_all_surfaces",
         "debug.browser.address_bar_focused",
         "debug.browser.favicon",
         "debug.sidebar.visible",

@@ -243,6 +243,15 @@ public protocol ControlDebugContext: AnyObject {
     /// - Returns: The setting's effective value after any write.
     func controlDebugCommandPaletteRenameSelectAll(updating enabled: Bool?) -> Bool
 
+    /// Optionally writes, then reads, the "Command Palette Searches All
+    /// Surfaces" setting for `debug.command_palette.switcher_search_all_surfaces`.
+    /// The palette reads it live, so a test can turn it on without relaunching.
+    ///
+    /// - Parameter enabled: The new value to store first, or `nil` to only
+    ///   read.
+    /// - Returns: The setting's effective value after any write.
+    func controlDebugCommandPaletteSwitcherSearchAllSurfaces(updating enabled: Bool?) -> Bool
+
     /// The surface id whose browser address bar currently has focus, for
     /// `debug.browser.address_bar_focused`.
     ///

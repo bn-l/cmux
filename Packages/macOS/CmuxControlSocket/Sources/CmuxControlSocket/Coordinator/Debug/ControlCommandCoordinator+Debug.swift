@@ -60,6 +60,8 @@ extension ControlCommandCoordinator {
             return debugCommandPaletteRenameInputSelection(request.params)
         case "debug.command_palette.rename_input.select_all":
             return debugCommandPaletteRenameInputSelectAll(request.params)
+        case "debug.command_palette.switcher_search_all_surfaces":
+            return debugCommandPaletteSwitcherSearchAllSurfaces(request.params)
         case "debug.browser.address_bar_focused":
             return debugBrowserAddressBarFocused(request.params)
         case "debug.browser.favicon":

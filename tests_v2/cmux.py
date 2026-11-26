@@ -18,6 +18,7 @@ Notes:
 """
 
 import base64
+import contextlib
 import errno
 import json
 import os
@@ -960,6 +961,24 @@ class cmux:
     def set_command_palette_rename_select_all(self, enabled: bool) -> bool:
         res = self._call("debug.command_palette.rename_input.select_all", {"enabled": bool(enabled)}) or {}
         return bool(res.get("enabled"))
+
+    def set_switcher_search_all_surfaces(self, enabled: bool) -> bool:
+        """Set "Command Palette Searches All Surfaces" (off by default); returns the previous value."""
+        method = "debug.command_palette.switcher_search_all_surfaces"
+        previous = bool((self._call(method) or {}).get("enabled"))
+        res = self._call(method, {"enabled": bool(enabled)}) or {}
+        if bool(res.get("enabled")) != bool(enabled):
+            raise cmuxError(f"{method} did not apply enabled={enabled}: {res}")
+        return previous
+
+    @contextlib.contextmanager
+    def switcher_searching_all_surfaces(self):
+        """Lists surfaces in the Cmd+P switcher for the block, then restores the setting."""
+        previous = self.set_switcher_search_all_surfaces(True)
+        try:
+            yield self
+        finally:
+            self.set_switcher_search_all_surfaces(previous)
 
     def is_terminal_focused(self, panel: Union[str, int]) -> bool:
         sid = self._resolve_surface_id(panel)

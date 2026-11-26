@@ -356,6 +356,31 @@ extension ControlCommandCoordinator {
             : .err(code: "internal_error", message: resp, data: nil)
     }
 
+    // MARK: - debug.command_palette.switcher_search_all_surfaces
+
+    /// `debug.command_palette.switcher_search_all_surfaces` — read (and
+    /// optionally write) whether the Cmd+P switcher lists every surface.
+    func debugCommandPaletteSwitcherSearchAllSurfaces(_ params: [String: JSONValue]) -> ControlCallResult {
+        var newValue: Bool?
+        if let rawEnabled = params["enabled"] {
+            guard let enabled = legacyExactBool(rawEnabled) else {
+                return .err(
+                    code: "invalid_params",
+                    message: "enabled must be a bool",
+                    data: .object(["enabled": rawEnabled])
+                )
+            }
+            newValue = enabled
+        }
+        guard let debugContext else {
+            return .err(code: "unavailable", message: Self.debugContextUnavailableResponse, data: nil)
+        }
+        let enabled = debugContext.controlDebugCommandPaletteSwitcherSearchAllSurfaces(updating: newValue)
+        return .ok(.object([
+            "enabled": .bool(enabled)
+        ]))
+    }
+
     // MARK: - debug.window.screenshot
 
     /// `debug.window.screenshot` — capture a window screenshot (shared v1

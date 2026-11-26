@@ -77,7 +77,7 @@ def _current_surface_id(client: cmux, workspace_id: str) -> str:
 
 
 def main() -> int:
-    with cmux(SOCKET_PATH) as client:
+    with cmux(SOCKET_PATH) as client, client.switcher_searching_all_surfaces():
         client.activate_app()
         time.sleep(0.2)
 
