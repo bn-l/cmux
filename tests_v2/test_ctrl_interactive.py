@@ -99,17 +99,32 @@ end tell
         raise cmuxError(f"keystroke {action!r} not sent: {err}")
 
 
-def _activate(c: cmux, app_pid: int) -> None:
-    c.activate_app()
-    subprocess.run(
-        [
-            "osascript",
-            "-e",
-            f'tell application "System Events" to set frontmost of (first application process whose unix id is {app_pid}) to true',
-        ],
+def _frontmost_pid() -> int:
+    proc = subprocess.run(
+        ["osascript", "-e", 'tell application "System Events" to return unix id of (first application process whose frontmost is true)'],
         capture_output=True,
         text=True,
     )
+    return int(proc.stdout.strip() or 0)
+
+
+def _activate(c: cmux, app_pid: int) -> None:
+    deadline = time.time() + 5.0
+    while time.time() < deadline:
+        c.activate_app()
+        subprocess.run(
+            [
+                "osascript",
+                "-e",
+                f'tell application "System Events" to set frontmost of (first application process whose unix id is {app_pid}) to true',
+            ],
+            capture_output=True,
+            text=True,
+        )
+        if _frontmost_pid() == app_pid:
+            return
+        time.sleep(0.2)
+    raise cmuxError(f"cmux app under test (pid {app_pid}) did not become frontmost (frontmost pid {_frontmost_pid()}); refusing to send keystrokes")
 
 
 def _read(path: Path) -> str:
