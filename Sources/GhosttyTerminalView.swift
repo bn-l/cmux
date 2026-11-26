@@ -9866,6 +9866,15 @@ final class GhosttySurfaceScrollView: NSView {
         }
         _ = setFrameIfNeeded(backgroundView, to: bounds)
         _ = setFrameIfNeeded(scrollView, to: bounds)
+        // Resolve the clip view after scroller tiling and layout (upstream 72e2daaa519).
+        // NSScrollView updates its clip view in its own layout pass, so reading it first
+        // returned the previous size: a newly shown terminal got a 0x0 surface view on
+        // its first pass, and becoming first responder then deferred Ghostty focus as
+        // "hidden or tiny" until some later layout happened to re-run this.
+        if didScrollbarAppearanceChange {
+            scrollView.tile()
+        }
+        scrollView.layoutSubtreeIfNeeded()
         let targetSize = scrollView.contentView.bounds.size
 #if DEBUG
         logLayoutDuringActiveDrag(targetSize: targetSize)
@@ -9910,12 +9919,6 @@ final class GhosttySurfaceScrollView: NSView {
             _ = setFrameIfNeeded(overlay, to: bounds)
         }
         bringPaneDropTargetToFrontIfNeeded()
-        // NSScrollView can defer clip-view/content-size updates until its own layout pass,
-        // which makes interactive width changes arrive a queue turn late on Sequoia.
-        if didScrollbarAppearanceChange {
-            scrollView.tile()
-        }
-        scrollView.layoutSubtreeIfNeeded()
         updateNotificationRingPath()
         updateFlashPath(style: lastFlashStyle)
         updateFlashAppearance(style: lastFlashStyle)
