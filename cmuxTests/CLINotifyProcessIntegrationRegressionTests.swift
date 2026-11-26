@@ -4462,7 +4462,21 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
                 )
             }
         }
-        let socketHandled = (0..<2).map { _ in startMockServer(listenerFD: listenerFD, state: state, handler: socketHandler) }
+        // The CLI opens two control connections. One owned accept loop serves both (a
+        // second server on the same listener would supersede the first and strand its
+        // expectation), and the expectation needs both connections to finish.
+        let socketHandled = expectation(description: "cli mock socket handled both connections")
+        socketHandled.expectedFulfillmentCount = 2
+        CLIMockAcceptLoopRegistry.shared.start(listenerFD: listenerFD, onConnection: { clientFD in
+            defer {
+                Darwin.close(clientFD)
+                socketHandled.fulfill()
+            }
+            cliMockServeLineFramedConnection(clientFD: clientFD) { line in
+                state.append(line)
+                return socketHandler(line)
+            }
+        }, onListenerClosed: {})
 
         let bridgeHandled = expectation(description: "controlled bridge handled")
         cliTestRunBlocking {
@@ -4539,7 +4553,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         }
         XCTAssertEqual(exited.wait(timeout: .now() + 5), .success)
 
-        wait(for: socketHandled, timeout: 5)
+        wait(for: [socketHandled], timeout: 5)
         let stdout = String(data: stdoutPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         let stderr = String(data: stderrPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         XCTAssertEqual(process.terminationStatus, 0, stderr)
@@ -7475,7 +7489,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         ]
         try JSONSerialization.data(withJSONObject: store, options: [.prettyPrinted]).write(to: storeURL, options: .atomic)
 
-        let serverHandled = startMockServer(listenerFD: listenerFD, state: state) { line in
+        startDetachedMockServer(listenerFD: listenerFD, state: state) { line in
             guard let payload = self.jsonObject(line) else {
                 return line.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{")
                     ? self.malformedRequestResponse(raw: line)
@@ -7509,9 +7523,12 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             timeout: 5
         )
 
+        // This path is expected to reject the stale mapping without ever opening
+        // the control socket. Stop the owned accept loop explicitly; closing the
+        // listener alone does not wake poll(2) on Darwin.
+        CLIMockAcceptLoopRegistry.shared.stop(listenerFD: listenerFD)
         Darwin.close(listenerFD)
         listenerClosed = true
-        wait(for: [serverHandled], timeout: 5)
         XCTAssertFalse(result.timedOut, result.stderr)
         XCTAssertEqual(result.status, 0, result.stderr)
         XCTAssertEqual(result.stdout, "{}\n")
