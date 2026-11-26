@@ -10036,13 +10036,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
 
         guard key.contains("Exit") else {
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.writeGotoSplitTestData([
-                    key: self.isWebViewFocused(panel) ? "true" : "false",
-                    "\(key)PanelId": panelId.uuidString
-                ])
+            // The omnibar takes focus on a later SwiftUI update than this
+            // notification (onChange of the pending focus request), so one
+            // sample on the next main-queue turn could still see WebKit as first
+            // responder. Sample until the field editor holds focus or the deadline
+            // passes, then record that state.
+            let deadline = Date().addingTimeInterval(1.5)
+            func sample() {
+                guard let currentPanel = self.tabManager?.selectedWorkspace?.browserPanel(for: panelId) else { return }
+                let webViewFocused = self.isWebViewFocused(currentPanel)
+                let fieldEditorFocused =
+                    (currentPanel.webView.window?.firstResponder as? NSTextView)?.isFieldEditor == true
+                guard (webViewFocused || !fieldEditorFocused), Date() < deadline else {
+                    self.writeGotoSplitTestData([
+                        key: webViewFocused ? "true" : "false",
+                        "\(key)PanelId": panelId.uuidString
+                    ])
+                    return
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { sample() }
             }
+            DispatchQueue.main.async { sample() }
             return
         }
 
