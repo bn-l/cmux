@@ -5686,6 +5686,81 @@ final class BrowserLinkOpenSettingsTests: XCTestCase {
     }
 }
 
+/// A page dialog is answered once: by the person through its alert or by a script
+/// through browser.dialog.accept/dismiss, whichever comes first.
+@MainActor
+@Suite struct BrowserJavaScriptDialogRequestTests {
+    @Test func scriptAnswerCompletesOnceAndWinsOverALaterAlertAnswer() {
+        var answers: [(Bool, String?)] = []
+        let request = BrowserJavaScriptDialogRequest(kind: .prompt, message: "name?", defaultText: "x") { accepted, text in
+            answers.append((accepted, text))
+        }
+
+        request.answerFromAutomation(accepted: true, text: "agent")
+        request.answer(accepted: false, text: nil)
+        request.answerFromAutomation(accepted: false, text: nil)
+
+        #expect(request.isAnswered)
+        #expect(answers.count == 1)
+        #expect(answers.first?.0 == true)
+        #expect(answers.first?.1 == "agent")
+    }
+
+    @Test func alertAnswerBlocksALaterScriptAnswer() {
+        var answers: [Bool] = []
+        let request = BrowserJavaScriptDialogRequest(kind: .confirm, message: "ok?", defaultText: nil) { accepted, _ in
+            answers.append(accepted)
+        }
+
+        request.answer(accepted: false, text: nil)
+        request.answerFromAutomation(accepted: true, text: nil)
+
+        #expect(answers == [false])
+    }
+
+    @Test func scriptAnswerClosesTheAlertSheet() async throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.orderOut(nil) }
+        window.orderFront(nil)
+        let alert = NSAlert()
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        var sheetResponse: NSApplication.ModalResponse?
+        var answers: [Bool] = []
+        let request = BrowserJavaScriptDialogRequest(kind: .confirm, message: "ok?", defaultText: nil) { accepted, _ in
+            answers.append(accepted)
+        }
+        request.alert = alert
+        alert.beginSheetModal(for: window) { response in
+            sheetResponse = response
+            request.answer(accepted: response == .alertFirstButtonReturn, text: nil)
+        }
+        for _ in 0..<100 where alert.window.sheetParent !== window {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+        try #require(alert.window.sheetParent === window, "the alert should be showing as a sheet")
+
+        request.answerFromAutomation(accepted: false, text: nil)
+        for _ in 0..<100 where sheetResponse == nil {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+
+        #expect(answers == [false])
+        #expect(sheetResponse == .alertSecondButtonReturn)
+        #expect(alert.window.sheetParent == nil)
+    }
+}
+
 /// `browser.navigate` and `browser.open_split` load the exact URL a script passes.
 /// The navigate path used the omnibar resolver, which sent data: and about: URLs to
 /// a Google search, so every data:-URL browser test waited on a search results page.
