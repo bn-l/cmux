@@ -82,9 +82,11 @@ enum UnitTestHostActivation {
 /// them at their own temp directories.
 enum UnitTestHostHome {
     static func install() {
-        let home = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        // As short as a real home (/Users/<name>): cmux derives Unix socket paths
+        // (104-byte limit) from it, so a long $TMPDIR-based home would overflow them.
+        let home = URL(fileURLWithPath: "/tmp", isDirectory: true)
             .appendingPathComponent(
-                "cmux-unit-test-home-\(ProcessInfo.processInfo.processIdentifier)",
+                "cmux-uth-\(ProcessInfo.processInfo.processIdentifier)",
                 isDirectory: true
             )
         let config = home.appendingPathComponent(".config", isDirectory: true)
