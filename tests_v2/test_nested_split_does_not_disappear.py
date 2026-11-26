@@ -61,7 +61,7 @@ def main() -> int:
 
         # Run a few iterations to make intermittent issues deterministic.
         for it in range(8):
-            c.new_workspace()
+            c.select_workspace(c.new_workspace())  # workspace.create no longer selects the new workspace
             time.sleep(0.25)
 
             surfaces0 = c.list_surfaces()

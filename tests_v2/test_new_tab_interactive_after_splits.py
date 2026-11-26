@@ -186,7 +186,7 @@ def main() -> int:
         c.activate_app()
         time.sleep(0.2)
 
-        c.new_workspace()
+        c.select_workspace(c.new_workspace())  # workspace.create no longer selects the new workspace
         time.sleep(0.35)
 
         # Create a multi-pane layout to exercise bonsplit/SwiftUI focus races.
