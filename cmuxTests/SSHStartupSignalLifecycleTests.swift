@@ -259,11 +259,18 @@ extension CLINotifyProcessIntegrationRegressionTests {
         try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fakeCLI.path)
         try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fakeSSH.path)
 
-        let startupCommand = try generatedSSHStartupCommand(sshOptions: [
-            "ControlMaster auto",
-            "ControlPersist 600",
-            "ControlPath \(staleControlPath.path)",
-        ])
+        // With ControlMaster enabled and no remote command, `cmux ssh` starts a
+        // persistent SSH PTY whose attach needs a live cmux socket. A remote
+        // command keeps the pane on the plain SSH startup wrapper, which runs
+        // the same ControlPath preflight before launching ssh.
+        let startupCommand = try generatedSSHStartupCommand(
+            sshOptions: [
+                "ControlMaster auto",
+                "ControlPersist 600",
+                "ControlPath \(staleControlPath.path)",
+            ],
+            remoteCommandArguments: ["true"]
+        )
         var environment = ProcessInfo.processInfo.environment
         environment["PATH"] = "\(root.path):\(environment["PATH"] ?? "/usr/bin:/bin")"
         environment["CMUX_BUNDLED_CLI_PATH"] = fakeCLI.path
@@ -623,7 +630,8 @@ extension CLINotifyProcessIntegrationRegressionTests {
         sshOptions: [String] = [
             "ControlMaster no",
             "ControlPath /tmp/cmux-ssh-%C",
-        ]
+        ],
+        remoteCommandArguments: [String] = []
     ) throws -> String {
         let cliPath = try bundledCLIPath()
         let socketPath = makeSocketPath("ssh-pane-close")
@@ -656,6 +664,7 @@ extension CLINotifyProcessIntegrationRegressionTests {
                     ok: true,
                     result: [
                         "workspace_id": workspaceID,
+                        "surface_id": "22222222-2222-2222-2222-222222222222",
                     ]
                 )
             case "workspace.remote.configure":
@@ -692,6 +701,9 @@ extension CLINotifyProcessIntegrationRegressionTests {
             arguments += ["--ssh-option", option]
         }
         arguments.append("cmux-macmini")
+        if !remoteCommandArguments.isEmpty {
+            arguments += ["--"] + remoteCommandArguments
+        }
 
         let result = runProcess(
             executablePath: cliPath,
@@ -742,24 +754,6 @@ extension CLINotifyProcessIntegrationRegressionTests {
             }
 
             switch method {
-            case "vm.attach_info":
-                let params = payload["params"] as? [String: Any] ?? [:]
-                XCTAssertEqual(params["id"] as? String, vmID)
-                XCTAssertEqual(params["require_daemon"] as? Bool, true)
-                return self.v2Response(
-                    id: id,
-                    ok: true,
-                    result: [
-                        "transport": "ssh",
-                        "host": "gateway.freestyle.sh",
-                        "port": 2222,
-                        "username": "cmux",
-                        "credential": [
-                            "kind": "password",
-                            "value": "lease-token",
-                        ],
-                    ]
-                )
             case "workspace.create":
                 return self.v2Response(
                     id: id,
@@ -768,8 +762,6 @@ extension CLINotifyProcessIntegrationRegressionTests {
                         "workspace_id": workspaceID,
                     ]
                 )
-            case "workspace.rename":
-                return self.v2Response(id: id, ok: true, result: ["workspace_id": workspaceID])
             case "workspace.remote.configure":
                 return self.v2Response(
                     id: id,
@@ -783,8 +775,6 @@ extension CLINotifyProcessIntegrationRegressionTests {
                         ],
                     ]
                 )
-            case "workspace.select":
-                return self.v2Response(id: id, ok: true, result: ["workspace_id": workspaceID])
             default:
                 return self.v2Response(
                     id: id,
@@ -799,7 +789,16 @@ extension CLINotifyProcessIntegrationRegressionTests {
 
         let result = runProcess(
             executablePath: cliPath,
-            arguments: ["vm", "ssh", vmID],
+            arguments: [
+                "ssh",
+                "--no-focus",
+                "--port", "2222",
+                "--ssh-option", "ControlMaster no",
+                "--ssh-option", "ControlPath /tmp/cmux-ssh-%C",
+                "cmux-macmini",
+                "--",
+                "true",
+            ],
             environment: environment,
             timeout: 5
         )
@@ -813,6 +812,10 @@ extension CLINotifyProcessIntegrationRegressionTests {
             let data = try XCTUnwrap(line.data(using: .utf8))
             return try XCTUnwrap(JSONSerialization.jsonObject(with: data, options: []) as? [String: Any])
         }
+        XCTAssertEqual(
+            requests.compactMap { $0["method"] as? String },
+            ["workspace.create", "workspace.remote.configure"]
+        )
         let createRequest = try XCTUnwrap(
             requests.first { ($0["method"] as? String) == "workspace.create" }
         )

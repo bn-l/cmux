@@ -6600,6 +6600,9 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         let listenerFD = try bindUnixSocket(at: socketPath)
         let state = MockSocketServerState()
         let workspaceID = "11111111-1111-1111-1111-111111111111"
+        // The app's workspace.create reports the initial terminal surface; the
+        // persistent SSH PTY startup keys its session on it.
+        let surfaceID = "22222222-2222-2222-2222-222222222222"
         let workspaceRef = "workspace:7"
         let windowID = "22222222-2222-2222-2222-222222222222"
 
@@ -6627,6 +6630,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
                     ok: true,
                     result: [
                         "workspace_id": workspaceID,
+                        "surface_id": surfaceID,
                         "window_id": windowID,
                     ]
                 )
