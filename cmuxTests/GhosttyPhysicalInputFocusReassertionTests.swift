@@ -24,8 +24,8 @@ struct GhosttyPhysicalInputFocusReassertionTests {
     }
 
     @Test
-    func printableKeyDownReassertsGhosttyFocusWhenFirstResponderSurfaceFocusDrifted() throws {
-        let terminal = try makeHostedTerminal()
+    func printableKeyDownReassertsGhosttyFocusWhenFirstResponderSurfaceFocusDrifted() async throws {
+        let terminal = try await makeHostedTerminal()
         defer { terminal.window.orderOut(nil) }
         let hasLiveSurface = terminal.surface.hasLiveSurface
 
@@ -71,8 +71,8 @@ struct GhosttyPhysicalInputFocusReassertionTests {
     }
 
     @Test
-    func directCommittedTextReassertsGhosttyFocusWhenFirstResponderSurfaceFocusDrifted() throws {
-        let terminal = try makeHostedTerminal()
+    func directCommittedTextReassertsGhosttyFocusWhenFirstResponderSurfaceFocusDrifted() async throws {
+        let terminal = try await makeHostedTerminal()
         defer { terminal.window.orderOut(nil) }
         let hasLiveSurface = terminal.surface.hasLiveSurface
 
@@ -112,8 +112,8 @@ struct GhosttyPhysicalInputFocusReassertionTests {
     }
 
     @Test
-    func directCommittedTextDoesNotReassertGhosttyFocusWhenDescendantOverlayOwnsFirstResponder() throws {
-        let terminal = try makeHostedTerminal()
+    func directCommittedTextDoesNotReassertGhosttyFocusWhenDescendantOverlayOwnsFirstResponder() async throws {
+        let terminal = try await makeHostedTerminal()
         defer { terminal.window.orderOut(nil) }
 
         try focusTerminal(terminal)
@@ -141,7 +141,7 @@ struct GhosttyPhysicalInputFocusReassertionTests {
         )
     }
 
-    private func makeHostedTerminal() throws -> HostedTerminal {
+    private func makeHostedTerminal() async throws -> HostedTerminal {
         _ = NSApplication.shared
 
         let surface = TerminalSurface(
@@ -173,9 +173,13 @@ struct GhosttyPhysicalInputFocusReassertionTests {
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         // Runtime creation waits on the Claude command shim install (a detached
         // utility task plus a main-actor hop); focus only reaches Ghostty once the
-        // runtime surface exists, so wait for it instead of one fixed 50 ms turn.
+        // runtime surface exists. A RunLoop spin inside this main-actor test never
+        // lets that hop run, so the wait suspends through the main queue.
         let deadline = ProcessInfo.processInfo.systemUptime + 5.0
         while !surface.hasLiveSurface, ProcessInfo.processInfo.systemUptime < deadline {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
             RunLoop.current.run(until: Date().addingTimeInterval(0.01))
         }
         try #require(surface.hasLiveSurface, "Hosted terminal never created its runtime surface")
