@@ -33,7 +33,7 @@ extension CLINotifyProcessIntegrationRegressionTests {
         ]
         for signal in ["HUP", "INT", "TERM"] {
             try? fileManager.removeItem(at: logFile)
-            let startupCommand = try generatedVMSSHInitialStartupCommand()
+            let startupCommand = try generatedRawCommandSSHInitialStartupCommand()
 
             var environment = ProcessInfo.processInfo.environment
             environment["PATH"] = "\(root.path):\(environment["PATH"] ?? "/usr/bin:/bin")"
@@ -104,7 +104,7 @@ extension CLINotifyProcessIntegrationRegressionTests {
             try? fileManager.removeItem(at: logFile)
             try? fileManager.removeItem(at: childSignalLog)
 
-            let startupCommand = try generatedVMSSHInitialStartupCommand()
+            let startupCommand = try generatedRawCommandSSHInitialStartupCommand()
             var environment = ProcessInfo.processInfo.environment
             environment["PATH"] = "\(root.path):\(environment["PATH"] ?? "/usr/bin:/bin")"
             environment["CMUX_BUNDLED_CLI_PATH"] = fakeCLI.path
@@ -318,7 +318,7 @@ extension CLINotifyProcessIntegrationRegressionTests {
         try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fakeCLI.path)
         try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fakeSSH.path)
 
-        let startupCommand = try generatedVMSSHInitialStartupCommand()
+        let startupCommand = try generatedRawCommandSSHInitialStartupCommand()
         var environment = ProcessInfo.processInfo.environment
         environment["PATH"] = "\(root.path):\(environment["PATH"] ?? "/usr/bin:/bin")"
         environment["CMUX_BUNDLED_CLI_PATH"] = fakeCLI.path
@@ -374,7 +374,7 @@ extension CLINotifyProcessIntegrationRegressionTests {
         try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fakeCLI.path)
         try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fakeSSH.path)
 
-        let startupCommand = try generatedVMSSHInitialStartupCommand()
+        let startupCommand = try generatedRawCommandSSHInitialStartupCommand()
         var environment = ProcessInfo.processInfo.environment
         environment["PATH"] = "\(root.path):\(environment["PATH"] ?? "/usr/bin:/bin")"
         environment["CMUX_BUNDLED_CLI_PATH"] = fakeCLI.path
@@ -424,7 +424,7 @@ extension CLINotifyProcessIntegrationRegressionTests {
         try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fakeCLI.path)
         try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fakeSSH.path)
 
-        let startupCommand = try generatedVMSSHInitialStartupCommand()
+        let startupCommand = try generatedRawCommandSSHInitialStartupCommand()
         var environment = ProcessInfo.processInfo.environment
         environment["PATH"] = "\(root.path):\(environment["PATH"] ?? "/usr/bin:/bin")"
         environment["CMUX_BUNDLED_CLI_PATH"] = fakeCLI.path
@@ -481,7 +481,7 @@ extension CLINotifyProcessIntegrationRegressionTests {
         try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fakeCLI.path)
         try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fakeSSH.path)
 
-        let startupCommand = try generatedVMSSHInitialStartupCommand()
+        let startupCommand = try generatedRawCommandSSHInitialStartupCommand()
         var environment = ProcessInfo.processInfo.environment
         environment["PATH"] = "\(root.path):\(environment["PATH"] ?? "/usr/bin:/bin")"
         environment["CMUX_BUNDLED_CLI_PATH"] = fakeCLI.path
@@ -532,7 +532,7 @@ extension CLINotifyProcessIntegrationRegressionTests {
         try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fakeCLI.path)
         try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fakeSSH.path)
 
-        let startupCommand = try generatedVMSSHInitialStartupCommand()
+        let startupCommand = try generatedRawCommandSSHInitialStartupCommand()
         var environment = ProcessInfo.processInfo.environment
         environment["PATH"] = "\(root.path):\(environment["PATH"] ?? "/usr/bin:/bin")"
         environment["CMUX_BUNDLED_CLI_PATH"] = fakeCLI.path
@@ -716,14 +716,18 @@ extension CLINotifyProcessIntegrationRegressionTests {
         return try XCTUnwrap(configureParams["terminal_startup_command"] as? String)
     }
 
-    private func generatedVMSSHInitialStartupCommand() throws -> String {
+    /// `cmux ssh <destination> -- <command>` skips the remote bootstrap and the
+    /// persistent SSH PTY, so `workspace.create` carries the plain SSH startup
+    /// wrapper (one `ssh` invocation per connect attempt) as `initial_command`.
+    /// `ControlMaster no` keeps the ControlPath preflight (`ssh -G`, `ssh -O check`)
+    /// out of the wrapper so the fake `ssh` only sees connect attempts.
+    private func generatedRawCommandSSHInitialStartupCommand() throws -> String {
         let cliPath = try bundledCLIPath()
-        let socketPath = makeSocketPath("vm-ssh-startup")
+        let socketPath = makeSocketPath("ssh-raw-startup")
         let listenerFD = try bindUnixSocket(at: socketPath)
         let state = MockSocketServerState()
-        let vmID = "vm-test-startup"
         let workspaceID = "11111111-1111-1111-1111-111111111111"
-        let workspaceRef = "workspace:vm-startup"
+        let workspaceRef = "workspace:raw-startup"
 
         defer {
             Darwin.close(listenerFD)
