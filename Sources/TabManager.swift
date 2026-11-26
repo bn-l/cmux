@@ -6164,38 +6164,26 @@ extension TabManager {
         workspace.owningTabManager = nil
     }
 
+    /// Drops managed Cloud VM workspaces from a restored session. This build has no
+    /// Cloud VM attach path (`cmux vm` and `vm-pty-attach` were removed), so such a
+    /// workspace could only come back as a broken terminal; sessions saved by an older
+    /// build heal on the first launch instead.
     private static func normalizedCloudVMSessionRestoreWorkspaces<S: Sequence>(
         _ snapshots: S,
         selectedWorkspaceIndex: Int?
     ) -> ([SessionWorkspaceSnapshot], Int?) where S.Element == SessionWorkspaceSnapshot {
         let snapshots = Array(snapshots)
-        let cloudIndexes = snapshots.indices.filter { isCloudVMSessionRestoreWorkspace(snapshots[$0]) }
-        guard !cloudIndexes.isEmpty else {
+        guard snapshots.contains(where: isManagedCloudVMSessionRestoreWorkspace) else {
             return (snapshots, selectedWorkspaceIndex)
         }
 
-        let managedCloudIndexes = cloudIndexes.filter { isManagedCloudVMSessionRestoreWorkspace(snapshots[$0]) }
-        let selectedManagedCloudIndex = selectedWorkspaceIndex.flatMap { selected in
-            managedCloudIndexes.contains(selected) ? selected : nil
-        }
-        let keptCloudIndex = selectedManagedCloudIndex ?? managedCloudIndexes.first
         var indexMap: [Int: Int] = [:]
         var filtered: [SessionWorkspaceSnapshot] = []
-        for (index, snapshot) in snapshots.enumerated() {
-            if cloudIndexes.contains(index), index != keptCloudIndex {
-                continue
-            }
+        for (index, snapshot) in snapshots.enumerated() where !isManagedCloudVMSessionRestoreWorkspace(snapshot) {
             indexMap[index] = filtered.count
             filtered.append(snapshot)
         }
-
-        let remappedSelection = selectedWorkspaceIndex.flatMap { indexMap[$0] }
-            ?? keptCloudIndex.flatMap { indexMap[$0] }
-        return (filtered, remappedSelection)
-    }
-
-    private static func isCloudVMSessionRestoreWorkspace(_ snapshot: SessionWorkspaceSnapshot) -> Bool {
-        isManagedCloudVMSessionRestoreWorkspace(snapshot)
+        return (filtered, selectedWorkspaceIndex.flatMap { indexMap[$0] })
     }
 
     private static func isManagedCloudVMSessionRestoreWorkspace(_ snapshot: SessionWorkspaceSnapshot) -> Bool {
