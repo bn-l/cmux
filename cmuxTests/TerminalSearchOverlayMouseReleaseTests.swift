@@ -12,7 +12,7 @@ import CmuxTerminal
 @Suite("Terminal search overlay mouse release")
 struct TerminalSearchOverlayMouseReleaseTests {
     @Test("Search overlay forwards terminal mouse release during selection drag")
-    func searchOverlayForwardsTerminalMouseReleaseDuringSelectionDrag() throws {
+    func searchOverlayForwardsTerminalMouseReleaseDuringSelectionDrag() async throws {
         let surface = makeTerminalSurface()
         defer { surface.releaseSurfaceForTesting() }
 
@@ -20,7 +20,7 @@ struct TerminalSearchOverlayMouseReleaseTests {
         defer { window.orderOut(nil) }
 
         hostedView.setSearchOverlay(searchState: TerminalSurface.SearchState(needle: "needle"))
-        #expect(waitUntil(description: "search overlay to mount") {
+        #expect(await waitUntil(description: "search overlay to mount") {
             hostedView.debugHasSearchOverlay()
         })
 
@@ -49,7 +49,7 @@ struct TerminalSearchOverlayMouseReleaseTests {
     }
 
     @Test("Search overlay release clears pending selection after surface release")
-    func searchOverlayMouseReleaseClearsSelectionDragAfterSurfaceRelease() throws {
+    func searchOverlayMouseReleaseClearsSelectionDragAfterSurfaceRelease() async throws {
         let surface = makeTerminalSurface()
         defer { surface.releaseSurfaceForTesting() }
 
@@ -57,7 +57,7 @@ struct TerminalSearchOverlayMouseReleaseTests {
         defer { window.orderOut(nil) }
 
         hostedView.setSearchOverlay(searchState: TerminalSurface.SearchState(needle: "needle"))
-        #expect(waitUntil(description: "search overlay to mount") {
+        #expect(await waitUntil(description: "search overlay to mount") {
             hostedView.debugHasSearchOverlay()
         })
 
@@ -136,15 +136,22 @@ struct TerminalSearchOverlayMouseReleaseTests {
             .first
     }
 
+    /// Waits for `condition`, yielding the main actor between checks. The search
+    /// overlay mounts from a main-actor task (MainActorDeferredActionScheduler);
+    /// a nested RunLoop spin inside this main-actor test never lets that task run,
+    /// so the wait suspends through the main queue instead.
     private func waitUntil(
         timeout: TimeInterval = 1.0,
         description: String,
         _ condition: @escaping () -> Bool
-    ) -> Bool {
+    ) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if condition() {
                 return true
+            }
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
             }
             _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
         }
