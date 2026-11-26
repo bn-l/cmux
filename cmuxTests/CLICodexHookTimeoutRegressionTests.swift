@@ -17,7 +17,9 @@ struct CLICodexHookTimeoutRegressionTests {
         let legacyFeedEvents = [
             "PreToolUse", "PermissionRequest", "PostToolUse", "PreCompact", "PostCompact", "SubagentStart", "SubagentStop",
         ]
-        let legacyScriptsDir = FileManager.default.homeDirectoryForCurrentUser
+        // The CLI resolves ~/.cmux/hooks through homeDirectoryForCurrentUser, which the
+        // test environment pins to this test's HOME (CFFIXED_USER_HOME), never the real home.
+        let legacyScriptsDir = root
             .appendingPathComponent(".cmux", isDirectory: true)
             .appendingPathComponent("hooks", isDirectory: true)
         var legacyHooks: [String: Any] = [
