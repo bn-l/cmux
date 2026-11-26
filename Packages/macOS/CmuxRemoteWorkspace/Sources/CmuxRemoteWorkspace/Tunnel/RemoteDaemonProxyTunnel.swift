@@ -505,7 +505,7 @@ public final class RemoteDaemonProxyTunnel: @unchecked Sendable {
             ])
         }
 
-        if let socketPassword = SocketControlPasswordStore().configuredPassword(allowLazyKeychainFallback: true),
+        if let socketPassword = SocketControlPasswordStore().configuredPassword(),
            !socketPassword.isEmpty {
             try writeAll(cloudCLIAuthLoginRequest(password: socketPassword), to: fd)
             let authResponse = try readLineFromUnixSocket(fd: fd)

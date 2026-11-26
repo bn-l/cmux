@@ -16,34 +16,18 @@ public import CmuxFoundation
 /// Like ``GitMetadataService`` it is a stateless `Sendable` value with
 /// `nonisolated async` reads (off the caller's actor, parallel across calls;
 /// see that type's `Important` note on `NonisolatedNonsendingByDefault`). The
-/// repo cache is owned by the caller and passed in. The service only retains a
-/// short-lived auth-header cache so periodic refreshes do not spawn `gh auth
-/// token` on every pass. Authentication uses `GH_TOKEN`/`GITHUB_TOKEN` or
-/// `gh auth token` via the injected ``CmuxProcess/CommandRunning``.
+/// repo cache is owned by the caller and passed in. Authentication uses
+/// `GH_TOKEN`/`GITHUB_TOKEN` from the environment only; the service never runs
+/// `gh auth token`, which reads the GitHub CLI's token from the login keychain.
 public struct PullRequestProbeService: Sendable {
-    /// Runs `gh auth token` for the API auth header. Injected so tests supply a
-    /// fake without spawning a process.
-    let commandRunner: any CommandRunning
-
-    /// Caches `gh auth token` results so refresh passes do not repeatedly spawn
-    /// the GitHub CLI when the app has no environment token.
-    let authHeaderCache: GitHubAuthHeaderCache
-
     /// Debug-log sink for probe diagnostics (the app injects its debug logger
     /// in DEBUG builds; defaults to a no-op).
     let debugLog: @Sendable (String) -> Void
 
     /// Creates a pull-request probe service.
     ///
-    /// - Parameters:
-    ///   - commandRunner: Runs `gh auth token`; tests pass a fake.
-    ///   - debugLog: Optional diagnostics sink; defaults to a no-op.
-    public init(
-        commandRunner: any CommandRunning = CommandRunner(),
-        debugLog: @escaping @Sendable (String) -> Void = { _ in }
-    ) {
-        self.commandRunner = commandRunner
-        self.authHeaderCache = GitHubAuthHeaderCache()
+    /// - Parameter debugLog: Optional diagnostics sink; defaults to a no-op.
+    public init(debugLog: @escaping @Sendable (String) -> Void = { _ in }) {
         self.debugLog = debugLog
     }
 
@@ -55,7 +39,7 @@ public struct PullRequestProbeService: Sendable {
     static let repoPageSize = 100
     /// Maximum REST pages fetched per repository.
     static let repoPageLimit = 2
-    /// Per-request timeout for GitHub API calls and the `gh auth token` probe.
+    /// Per-request timeout for GitHub API calls.
     static let probeTimeout: TimeInterval = 5.0
     /// Merged PRs older than this no longer earn a badge.
     static let mergedBadgeStaleAfter: TimeInterval = 14 * 24 * 60 * 60

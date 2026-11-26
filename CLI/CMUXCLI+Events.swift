@@ -35,8 +35,7 @@ extension CMUXCLI {
                 try client.connect()
                 try authenticateClientIfNeeded(
                     client,
-                    explicitPassword: explicitPassword,
-                    socketPath: socketPath
+                    explicitPassword: explicitPassword
                 )
 
                 var params: [String: Any] = [

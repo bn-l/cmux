@@ -187,7 +187,13 @@ struct CLIRemoteShellStartupPerformanceTests {
         try writeExecutable(at: bin.appendingPathComponent("cmux"), contents: """
         #!/bin/sh
         if [ "$1" = "rpc" ] && [ -n "${CMUX_FAKE_RELAY_RPC_GATE:-}" ]; then
-          while [ ! -f "$CMUX_FAKE_RELAY_RPC_GATE" ]; do sleep 0.05; done
+          # The relay RPC runs in the background and can outlive the test. Once the
+          # test has deleted its root, the gate can never appear: stop polling.
+          gate_dir=$(dirname "$CMUX_FAKE_RELAY_RPC_GATE")
+          while [ ! -f "$CMUX_FAKE_RELAY_RPC_GATE" ]; do
+            [ -d "$gate_dir" ] || exit 1
+            sleep 0.05
+          done
         fi
         exit 0
         """)

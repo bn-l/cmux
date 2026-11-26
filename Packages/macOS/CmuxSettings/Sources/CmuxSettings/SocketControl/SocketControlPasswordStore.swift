@@ -1,18 +1,14 @@
 public import Foundation
-#if canImport(Security)
-import Security
-#endif
 
 /// Reads, writes, and verifies the local control-socket password.
 ///
 /// Constructed at the app's startup site and injected where socket auth is performed
-/// (rather than reached through a global). All collaborators (environment, the password
-/// file URL, and the legacy keychain load/delete operations) are injected, so the store
-/// is fully testable against a temp file and a fake keychain.
+/// (rather than reached through a global). Its collaborators (environment, the password
+/// file URL, the file manager) are injected, so the store is fully testable against a
+/// temp file.
 ///
 /// The password sources, highest priority first, are the `CMUX_SOCKET_PASSWORD`
-/// environment variable, the password file, and (only when `allowLazyKeychainFallback`
-/// is set) the legacy keychain entry.
+/// environment variable and the password file. cmux never reads the keychain.
 public struct SocketControlPasswordStore: Sendable {
     /// Posted after the password file is written or cleared, so observers can re-read it.
     public static let didChangeNotification = Notification.Name("cmux.socketControlPasswordDidChange")
@@ -20,99 +16,50 @@ public struct SocketControlPasswordStore: Sendable {
     /// Default password file name.
     public static let fileName = "socket-control-password"
 
-    private static let keychainMigrationDefaultsKey = "socketControlPasswordMigrationVersion"
-    private static let keychainMigrationVersion = 1
-    private static let legacyKeychainService = "com.cmuxterm.app.socket-control"
-    private static let legacyKeychainAccount = "local-socket-password"
-
     private let environment: [String: String]
     private let fileURLOverride: URL?
-    private let loadKeychainPassword: @Sendable () -> String?
-    private let deleteKeychainPassword: @Sendable () -> Bool
     // FileManager is Apple-documented thread-safe for the file operations used here
     // (existence checks, directory creation, attribute writes, removal), so it is safe
     // to read from the synchronous, `nonisolated` socket-auth path without isolation.
     private nonisolated(unsafe) let fileManager: FileManager
 
-    /// Creates a password store backed by the real legacy keychain.
+    /// Creates a password store.
     /// - Parameters:
     ///   - environment: The process environment used to read `CMUX_SOCKET_PASSWORD`.
-    ///   - fileURL: An explicit password file URL; defaults to the Application Support location.
+    ///   - fileURL: An explicit password file URL; defaults to the cmux state directory location.
     ///   - fileManager: The file manager used to read and write the password file; defaults to `.default`.
     public init(
         environment: [String: String] = ProcessInfo.processInfo.environment,
         fileURL: URL? = nil,
         fileManager: FileManager = .default
     ) {
-        // An init body (unlike a default-argument value) may reference private statics,
-        // so the real keychain accessors stay private to the type.
-        self.init(
-            environment: environment,
-            fileURL: fileURL,
-            fileManager: fileManager,
-            loadKeychainPassword: { Self.loadLegacyPasswordFromKeychain() },
-            deleteKeychainPassword: { Self.deleteLegacyPasswordFromKeychain() }
-        )
-    }
-
-    /// Creates a password store with explicit keychain accessors, for testing.
-    /// - Parameters:
-    ///   - environment: The process environment used to read `CMUX_SOCKET_PASSWORD`.
-    ///   - fileURL: An explicit password file URL; defaults to the Application Support location.
-    ///   - fileManager: The file manager used to read and write the password file; defaults to `.default`.
-    ///   - loadKeychainPassword: Reads the legacy keychain password.
-    ///   - deleteKeychainPassword: Deletes the legacy keychain entry.
-    public init(
-        environment: [String: String] = ProcessInfo.processInfo.environment,
-        fileURL: URL? = nil,
-        fileManager: FileManager = .default,
-        loadKeychainPassword: @escaping @Sendable () -> String?,
-        deleteKeychainPassword: @escaping @Sendable () -> Bool
-    ) {
         self.environment = environment
         self.fileURLOverride = fileURL
         self.fileManager = fileManager
-        self.loadKeychainPassword = loadKeychainPassword
-        self.deleteKeychainPassword = deleteKeychainPassword
     }
 
     /// The configured password from the highest-priority available source, if any.
-    /// - Parameter allowLazyKeychainFallback: Whether to consult the legacy keychain as a last resort.
     /// - Returns: The configured password, or `nil` when none is set.
-    public func configuredPassword(allowLazyKeychainFallback: Bool = false) -> String? {
+    public func configuredPassword() -> String? {
         if let envPassword = Self.normalized(environment[SocketControlSettings.socketPasswordEnvKey]) {
             return envPassword
         }
-        if let filePassword = (try? loadPassword()) ?? nil {
-            return filePassword
-        }
-        guard allowLazyKeychainFallback else {
-            return nil
-        }
-        // The legacy keychain is the lowest-priority source and is only consulted
-        // when neither the environment nor the file holds a password. In steady
-        // state the file holds it (the keychain entry is migrated then deleted),
-        // so this read is rare; reading on demand keeps the store free of shared
-        // mutable state (no lock, trivially `Sendable`).
-        return Self.normalized(loadKeychainPassword())
+        return (try? loadPassword()) ?? nil
     }
 
     /// Whether a non-empty password is configured.
-    /// - Parameter allowLazyKeychainFallback: Whether to consult the legacy keychain as a last resort.
-    public func hasConfiguredPassword(allowLazyKeychainFallback: Bool = false) -> Bool {
-        guard let configured = configuredPassword(allowLazyKeychainFallback: allowLazyKeychainFallback) else {
+    public func hasConfiguredPassword() -> Bool {
+        guard let configured = configuredPassword() else {
             return false
         }
         return !configured.isEmpty
     }
 
     /// Whether `candidate` matches the configured password.
-    /// - Parameters:
-    ///   - candidate: The password to check.
-    ///   - allowLazyKeychainFallback: Whether to consult the legacy keychain as a last resort.
+    /// - Parameter candidate: The password to check.
     /// - Returns: `true` only when a non-empty password is configured and equals `candidate`.
-    public func verify(password candidate: String, allowLazyKeychainFallback: Bool = false) -> Bool {
-        guard let expected = configuredPassword(allowLazyKeychainFallback: allowLazyKeychainFallback),
+    public func verify(password candidate: String) -> Bool {
+        guard let expected = configuredPassword(),
               !expected.isEmpty else {
             return false
         }
@@ -135,31 +82,6 @@ public struct SocketControlPasswordStore: Sendable {
             difference |= Int(expectedBytes[index] ^ candidateByte)
         }
         return difference == 0
-    }
-
-    /// Migrates a legacy keychain password into the password file once, then deletes the keychain entry.
-    /// - Parameter defaults: The defaults used to record that migration has run.
-    public func migrateLegacyKeychainPasswordIfNeeded(defaults: UserDefaults = .standard) {
-        guard defaults.integer(forKey: Self.keychainMigrationDefaultsKey) < Self.keychainMigrationVersion else {
-            return
-        }
-
-        guard let legacyPassword = Self.normalized(loadKeychainPassword()) else {
-            defaults.set(Self.keychainMigrationVersion, forKey: Self.keychainMigrationDefaultsKey)
-            return
-        }
-
-        do {
-            if try loadPassword() == nil {
-                try savePassword(legacyPassword)
-            }
-            guard deleteKeychainPassword() else {
-                return
-            }
-            defaults.set(Self.keychainMigrationVersion, forKey: Self.keychainMigrationDefaultsKey)
-        } catch {
-            // Leave migration unset so it retries on next launch.
-        }
     }
 
     /// The password stored in the password file, if present.
@@ -321,41 +243,6 @@ public struct SocketControlPasswordStore: Sendable {
         guard let value else { return nil }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
-    }
-
-    private static func loadLegacyPasswordFromKeychain() -> String? {
-#if canImport(Security)
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: "com.cmuxterm.app.socket-control",
-            kSecAttrAccount: "local-socket-password",
-            kSecReturnData: true,
-            kSecMatchLimit: kSecMatchLimitOne,
-        ]
-
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess, let data = result as? Data else {
-            return nil
-        }
-        return String(data: data, encoding: .utf8)
-#else
-        return nil
-#endif
-    }
-
-    private static func deleteLegacyPasswordFromKeychain() -> Bool {
-#if canImport(Security)
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: "com.cmuxterm.app.socket-control",
-            kSecAttrAccount: "local-socket-password",
-        ]
-        let status = SecItemDelete(query as CFDictionary)
-        return status == errSecSuccess || status == errSecItemNotFound
-#else
-        return false
-#endif
     }
 }
 

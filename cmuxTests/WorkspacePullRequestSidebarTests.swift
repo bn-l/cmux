@@ -13,20 +13,6 @@ import CmuxSidebar
 @testable import cmux
 #endif
 
-/// A `CommandRunning` fake that routes each call through a closure, replacing the
-/// former `TabManager.commandRunnerForTesting` static hook.
-private struct StubCommandRunner: CommandRunning {
-    let handler: @Sendable (String, String, [String], TimeInterval?) -> CommandResult
-    func run(
-        directory: String,
-        executable: String,
-        arguments: [String],
-        timeout: TimeInterval?
-    ) async -> CommandResult {
-        handler(directory, executable, arguments, timeout)
-    }
-}
-
 private final class BlockingRepositoryDiscovery: GitRepositoryDiscovering, @unchecked Sendable {
     private let lock = NSLock()
     private let releaseGate = DispatchSemaphore(value: 0)
@@ -129,77 +115,6 @@ private final class IndexLockObserver: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return storedObservationCount
-    }
-}
-
-private final class LockTouchingGitRunner: CommandRunning, @unchecked Sendable {
-    private let indexLockPath: String
-    private let lock = NSLock()
-    private var storedInvocationCount = 0
-
-    init(indexLockPath: String) {
-        self.indexLockPath = indexLockPath
-    }
-
-    var invocationCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return storedInvocationCount
-    }
-
-    func run(directory: String, executable: String, arguments: [String], timeout: TimeInterval?) async -> CommandResult {
-        guard executable == "git" else {
-            return CommandResult(
-                stdout: "",
-                stderr: "",
-                exitStatus: 0,
-                timedOut: false,
-                executionError: nil
-            )
-        }
-
-        lock.lock()
-        storedInvocationCount += 1
-        lock.unlock()
-
-        FileManager.default.createFile(atPath: indexLockPath, contents: Data(), attributes: nil)
-        Thread.sleep(forTimeInterval: 0.15)
-        try? FileManager.default.removeItem(atPath: indexLockPath)
-
-        if arguments == ["branch", "--show-current"] {
-            return CommandResult(
-                stdout: "main\n",
-                stderr: "",
-                exitStatus: 0,
-                timedOut: false,
-                executionError: nil
-            )
-        }
-        if arguments == ["status", "--porcelain", "-uno"] {
-            return CommandResult(
-                stdout: "",
-                stderr: "",
-                exitStatus: 0,
-                timedOut: false,
-                executionError: nil
-            )
-        }
-        if arguments == ["remote", "-v"] {
-            return CommandResult(
-                stdout: "origin\thttps://github.com/manaflow-ai/cmux.git (fetch)\n",
-                stderr: "",
-                exitStatus: 0,
-                timedOut: false,
-                executionError: nil
-            )
-        }
-        return CommandResult(
-            stdout: "",
-            stderr: "unexpected git arguments: \(arguments.joined(separator: " "))",
-            exitStatus: 1,
-            timedOut: false,
-            executionError: nil
-        )
     }
 }
 
@@ -620,19 +535,8 @@ final class WorkspacePullRequestSidebarTests: XCTestCase {
             isDirty: false
         )
 
-        // The discovery resolves no slugs, so the probe never reaches GitHub; the stub
-        // keeps any unexpected command from spawning a real `gh`/`git` process.
-        let probeService = PullRequestProbeService(
-            commandRunner: StubCommandRunner { _, executable, arguments, _ in
-                CommandResult(
-                    stdout: "",
-                    stderr: "unexpected command: \(executable) \(arguments.joined(separator: " "))",
-                    exitStatus: 1,
-                    timedOut: false,
-                    executionError: nil
-                )
-            }
-        )
+        // The discovery resolves no slugs, so the probe never reaches GitHub.
+        let probeService = PullRequestProbeService()
         let pollService = PullRequestPollService(
             gitMetadataService: discovery,
             probeService: probeService
@@ -691,15 +595,13 @@ final class WorkspacePullRequestSidebarTests: XCTestCase {
         }
 
         let indexLockPath = repoURL.appendingPathComponent(".git/index.lock").path
-        let gitRunner = LockTouchingGitRunner(indexLockPath: indexLockPath)
-
         let observer = IndexLockObserver(path: indexLockPath)
         observer.start(pollInterval: 0.1)
         defer {
             observer.stop()
         }
 
-        let manager = TabManager(commandRunner: gitRunner)
+        let manager = TabManager()
         let workspace = try XCTUnwrap(manager.selectedWorkspace)
         let panelId = try XCTUnwrap(workspace.focusedPanelId)
 
@@ -721,11 +623,6 @@ final class WorkspacePullRequestSidebarTests: XCTestCase {
         let result = XCTWaiter().wait(for: [completedRefreshWindow], timeout: 92)
         refreshTimer.invalidate()
         XCTAssertEqual(result, .completed)
-        XCTAssertEqual(
-            gitRunner.invocationCount,
-            0,
-            "Sidebar git metadata refresh must not spawn git commands."
-        )
         XCTAssertEqual(
             workspace.panelGitBranches[panelId]?.branch,
             "main",

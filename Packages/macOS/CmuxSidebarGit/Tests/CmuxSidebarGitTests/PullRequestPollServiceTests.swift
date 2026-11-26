@@ -9,12 +9,11 @@ import CmuxGit
         host: RecordingSidebarGitHost,
         clock: ManualGitPollClock
     ) -> PullRequestPollService {
-        // ForbiddenCommandRunner proves no `gh auth token` subprocess runs in
-        // these offline scenarios (panels without GitHub-resolvable
-        // directories never reach the fetch stage).
+        // Panels without GitHub-resolvable directories never reach the fetch
+        // stage, so these scenarios stay offline.
         let service = PullRequestPollService(
             gitMetadataService: GitMetadataService(),
-            probeService: PullRequestProbeService(commandRunner: ForbiddenCommandRunner()),
+            probeService: PullRequestProbeService(),
             clock: clock
         )
         service.attach(host: host)

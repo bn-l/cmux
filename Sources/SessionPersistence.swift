@@ -707,8 +707,6 @@ enum SurfaceResumeApprovalStore {
     private static let secretFileName = ".surface-resume-approval-secret"
     private static let settingsTerminalSectionKey = "terminal"
     private static let settingsRecordsKey = "resumeCommands"
-    private static let keychainService = "com.cmuxterm.app.surface-resume-approvals"
-    private static let keychainAccount = "hmac-secret-v1"
 
     struct StoredFile: Codable {
         var version: Int
@@ -1026,14 +1024,7 @@ enum SurfaceResumeApprovalStore {
            !data.isEmpty {
             return data
         }
-        if let data = keychainSecret(), !data.isEmpty {
-            return data
-        }
-        let generated = randomSecret()
-        if storeKeychainSecret(generated) {
-            return generated
-        }
-        return fileBackedSecret(fileManager: fileManager, generated: generated)
+        return fileBackedSecret(fileManager: fileManager, generated: randomSecret())
     }
 
     private static func writeReplacing(
@@ -1230,45 +1221,6 @@ enum SurfaceResumeApprovalStore {
             return nil
         }
     }
-
-#if canImport(Security)
-    private static func keychainSecret() -> Data? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
-            kSecUseDataProtectionKeychain as String: true,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess else { return nil }
-        return result as? Data
-    }
-
-    private static func storeKeychainSecret(_ secret: Data) -> Bool {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
-            kSecUseDataProtectionKeychain as String: true,
-        ]
-        let updateStatus = SecItemUpdate(
-            query as CFDictionary,
-            [kSecValueData as String: secret] as CFDictionary
-        )
-        if updateStatus == errSecSuccess { return true }
-        if updateStatus != errSecItemNotFound { return false }
-        var insert = query
-        insert[kSecValueData as String] = secret
-        insert[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        return SecItemAdd(insert as CFDictionary, nil) == errSecSuccess
-    }
-#else
-    private static func keychainSecret() -> Data? { nil }
-    private static func storeKeychainSecret(_ secret: Data) -> Bool { false }
-#endif
 }
 
 nonisolated enum TerminalStartupReturnShellScript {
