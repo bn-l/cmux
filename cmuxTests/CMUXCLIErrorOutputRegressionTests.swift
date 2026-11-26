@@ -18,14 +18,31 @@ import Testing
 
     @Test func testCLIErrorPathDoesNotCrashWhenStderrIsClosed() throws {
         let cliPath = try bundledCLIPath()
+        // Pin the socket and the home directory (ported from upstream 539a1b2ad51). With the
+        // inherited environment the CLI's socket resolution could reach whatever cmux happens
+        // to run on the machine, so the exit code and output depended on the machine.
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-stderr-closed-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let socketPath = home.appendingPathComponent("cmux.sock").path
+
+        // `exec` so the process waited on is the CLI itself: a shell would report a
+        // signalled child as an ordinary exit status and hide the crash this test catches.
         let result = runShell(
-            "\(shellSingleQuote(cliPath)) definitely-not-a-command 2>&-",
+            "CMUX_SOCKET_PATH=\(shellSingleQuote(socketPath)) "
+                + "CFFIXED_USER_HOME=\(shellSingleQuote(home.path)) "
+                + "HOME=\(shellSingleQuote(home.path)) "
+                + "exec \(shellSingleQuote(cliPath)) definitely-not-a-command 2>&-",
+            environment: ["PATH": "/usr/bin:/bin"],
             timeout: 5
         )
 
+        // The pinned socket has no listener, so the CLI fails at connect and exits 1 before
+        // the unknown-command arm (exit 2); that connect error goes to the closed stderr.
+        // Exit 1 (not a signal) is the proof the closed-stderr write did not abort.
         XCTAssertFalse(result.timedOut, result.stdout)
         XCTAssertEqual(result.status, 1, result.stdout)
-        XCTAssertTrue(result.stdout.contains("Usage:"), result.stdout)
     }
 
     @Test func testAgentTeamsHelpDoesNotLaunchExternalAgentCLI() throws {
@@ -1365,11 +1382,18 @@ import Testing
         return lstat(path, &st) == 0
     }
 
-    private func runShell(_ command: String, timeout: TimeInterval) -> ProcessRunResult {
+    private func runShell(
+        _ command: String,
+        environment: [String: String]? = nil,
+        timeout: TimeInterval
+    ) -> ProcessRunResult {
         let process = Process()
         let stdoutPipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", command]
+        if let environment {
+            process.environment = environment
+        }
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = stdoutPipe
 
