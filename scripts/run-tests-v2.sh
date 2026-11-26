@@ -331,15 +331,19 @@ if [ "${#FILES[@]}" -eq 0 ]; then
 fi
 
 echo "== tests (v2) against $APP_NAME ($SOCK) =="
-fail=0
+# Every file runs; a failure is reported, not a reason to stop the suite.
+failed=()
 for f in "${FILES[@]}"; do
   echo "== launch ($(basename "$f")) =="
   launch_and_wait
   if ! run_test_with_retry "$f"; then
     echo "FAIL $f" >&2
-    fail=1
-    break
+    failed+=("$f")
   fi
 done
 
-exit "$fail"
+echo "== summary: $(( ${#FILES[@]} - ${#failed[@]} ))/${#FILES[@]} passed =="
+for f in ${failed[@]+"${failed[@]}"}; do
+  echo "FAILED $f"
+done
+[ "${#failed[@]}" -eq 0 ]
