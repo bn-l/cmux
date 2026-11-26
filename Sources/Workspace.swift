@@ -6120,7 +6120,11 @@ final class Workspace: Identifiable, ObservableObject {
             activeRemoteTerminalSessionCount = activeRemoteTerminalSurfaceIds.count
         }
         syncRemotePortScanTTYs()
-        disconnectRemoteConnectionAfterTerminalExit()
+        // A failed attach in one pane must not tear down sibling panes that still
+        // hold live remote sessions (same rule as markRemoteTerminalSessionEnded).
+        if activeRemoteTerminalSurfaceIds.isEmpty {
+            disconnectRemoteConnectionAfterTerminalExit()
+        }
         applyBrowserRemoteWorkspaceStatusToPanels()
         notifyPresentedCurrentDirectoryChanged(from: previousPresentedDirectory, force: removedTrustedDirectory)
     }
