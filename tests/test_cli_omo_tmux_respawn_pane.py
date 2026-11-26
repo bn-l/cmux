@@ -6,12 +6,12 @@ Regression tests for OMO subagent panes through cmux's tmux compatibility shim.
 from __future__ import annotations
 
 import json
-import os
 import socketserver
 import subprocess
 import tempfile
 import threading
 from pathlib import Path
+from fake_socket_env import cli_environment
 
 from claude_teams_test_utils import resolve_cmux_cli
 
@@ -225,12 +225,10 @@ def run_cli(
     fake_home: Path,
     args: list[str],
 ) -> subprocess.CompletedProcess[str]:
-    env = os.environ.copy()
-    env["CMUX_SOCKET_PATH"] = str(socket_path)
+    env = cli_environment(socket_path, home=fake_home)
     env["CMUX_WORKSPACE_ID"] = "workspace:1"
     env["CMUX_SURFACE_ID"] = "surface:1"
     env["TMUX_PANE"] = f"%{PANE_ID}"
-    env["HOME"] = str(fake_home)
     env["CMUX_OMO_CMUX_BIN"] = cli_path
     return subprocess.run(
         [cli_path, "--socket", str(socket_path), *args],

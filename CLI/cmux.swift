@@ -3101,6 +3101,7 @@ struct CMUXCLI {
         // so help text is available even when cmux is not running.
         let preSeparatorArgs = commandArgs.firstIndex(of: "--").map { commandArgs[..<$0] } ?? commandArgs[...]
         if command != "__tmux-compat",
+           shouldDispatchCmuxSubcommandHelp(command: command, commandArgs: commandArgs),
            preSeparatorArgs.contains(where: { $0 == "--help" || $0 == "-h" }) {
             if dispatchSubcommandHelp(command: command, commandArgs: commandArgs) {
                 return
@@ -12353,7 +12354,16 @@ struct CMUXCLI {
                     if let id = item["id"] as? String { return id }
                 }
             } else {
-                // Resolve ref to UUID — search across all windows
+                // Resolve ref to UUID. Try the parameterless read first (upstream
+                // #13964): it is one cheap RPC that covers the common case, so the
+                // cross-window scan below only runs when the ref is not found there.
+                if let listed = try? client.sendV2(method: "workspace.list") {
+                    let items = listed["workspaces"] as? [[String: Any]] ?? []
+                    for item in items where (item["ref"] as? String) == raw {
+                        if let id = item["id"] as? String { return id }
+                    }
+                }
+                // Search across all windows
                 let windows = try client.sendV2(method: "window.list")
                 let windowList = windows["windows"] as? [[String: Any]] ?? []
                 for window in windowList {

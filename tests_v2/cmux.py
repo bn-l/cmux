@@ -19,9 +19,9 @@ Notes:
 
 import base64
 import errno
-import glob
 import json
 import os
+import re
 import select
 import socket
 import time
@@ -33,52 +33,31 @@ class cmuxError(Exception):
     """Exception raised for cmux errors."""
 
 
-_APP_SUPPORT_DIR = os.path.expanduser("~/Library/Application Support/cmux")
-_STABLE_SOCKET_PATH = os.path.join(_APP_SUPPORT_DIR, "cmux.sock")
-_LEGACY_STABLE_SOCKET_PATH = "/tmp/cmux.sock"
-_LAST_SOCKET_PATH_FILES = [
-    os.path.join(_APP_SUPPORT_DIR, "last-socket-path"),
-    "/tmp/cmux-last-socket-path",
-]
+# Tests only ever drive a tagged Debug instance ("cmux DEV <tag>.app", built with
+# ./scripts/reload.sh --tag <tag>), whose socket is /tmp/cmux-debug-<tag>.sock.
+# The client never falls back to the stable socket, last-socket-path markers or a
+# scan of running sockets: those resolve to the developer's own cmux (or another
+# run's instance), which a test must never drive.
+_TAGGED_DEBUG_SOCKET_RE = re.compile(r"/tmp/cmux-debug-[a-z0-9]+(?:-[a-z0-9]+)*\.sock")
 
 
-def _read_last_socket_path() -> Optional[str]:
-    for marker_path in _LAST_SOCKET_PATH_FILES:
-        try:
-            with open(marker_path, "r", encoding="utf-8") as f:
-                path = f.read().strip()
-            if path:
-                return path
-        except OSError:
-            continue
+def _is_tagged_debug_socket(path: Optional[str]) -> bool:
+    return bool(path) and _TAGGED_DEBUG_SOCKET_RE.fullmatch(path) is not None
+
+
+def _default_socket_path() -> Optional[str]:
+    """The tagged Debug socket named by CMUX_SOCKET_PATH, else the one CMUX_TAG implies.
+
+    Any other CMUX_SOCKET_PATH (a cmux terminal exports the user's own socket) is
+    ignored, and with neither variable there is no default at all.
+    """
+    override = (os.environ.get("CMUX_SOCKET_PATH") or "").strip()
+    if _is_tagged_debug_socket(override):
+        return override
+    slug = re.sub(r"[^a-z0-9]+", "-", (os.environ.get("CMUX_TAG") or "").strip().lower()).strip("-")
+    if slug:
+        return f"/tmp/cmux-debug-{slug}.sock"
     return None
-
-
-def _default_socket_path() -> str:
-    override = os.environ.get("CMUX_SOCKET_PATH")
-    if override:
-        if os.path.exists(override):
-            return override
-        if override not in {_STABLE_SOCKET_PATH, _LEGACY_STABLE_SOCKET_PATH}:
-            return override
-
-    last_socket = _read_last_socket_path()
-    if last_socket and os.path.exists(last_socket):
-        return last_socket
-
-    candidates = ["/tmp/cmux-debug.sock", _STABLE_SOCKET_PATH, _LEGACY_STABLE_SOCKET_PATH]
-    for path in candidates:
-        if os.path.exists(path):
-            return path
-
-    discovered = glob.glob("/tmp/cmux-debug-*.sock")
-    discovered.extend(glob.glob(os.path.join(_APP_SUPPORT_DIR, "cmux*.sock")))
-    discovered = [path for path in discovered if os.path.exists(path)]
-    if discovered:
-        discovered.sort(key=os.path.getmtime, reverse=True)
-        return discovered[0]
-
-    return candidates[0]
 
 
 def _looks_like_uuid(s: str) -> bool:
@@ -144,7 +123,14 @@ class cmux:
     DEFAULT_SOCKET_PATH = _default_socket_path()
 
     def __init__(self, socket_path: str = None):
-        self.socket_path = socket_path or self.DEFAULT_SOCKET_PATH
+        resolved = socket_path or _default_socket_path()
+        if not _is_tagged_debug_socket(resolved):
+            raise cmuxError(
+                f"refusing to drive socket {resolved!r}: tests only drive a tagged Debug "
+                "instance; set CMUX_SOCKET_PATH=/tmp/cmux-debug-<tag>.sock "
+                "(./scripts/reload.sh --tag <tag>)"
+            )
+        self.socket_path = resolved
         self._socket: Optional[socket.socket] = None
         self._recv_buffer: str = ""
         self._next_id: int = 1

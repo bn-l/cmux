@@ -127,6 +127,16 @@ extension CMUXCLI {
         return directories.joined(separator: ":")
     }
 
+    /// Whether cmux should render its own subcommand help before launching a provider.
+    ///
+    /// Claude owns its help arguments, so `cmux claude-teams --help` launches Claude
+    /// with `--help` (upstream #9033). `codex-teams` keeps cmux's help here: unlike
+    /// upstream, the fork has no informational-invocation path that would exec Codex
+    /// without first starting the teams app-server and watcher.
+    func shouldDispatchCmuxSubcommandHelp(command: String, commandArgs: [String]) -> Bool {
+        command != "claude-teams"
+    }
+
     func claudeTeamsHasExplicitTeammateMode(commandArgs: [String]) -> Bool {
         commandArgs.contains { arg in
             arg == "--teammate-mode" || arg.hasPrefix("--teammate-mode=")
