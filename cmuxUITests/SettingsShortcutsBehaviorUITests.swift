@@ -11,7 +11,7 @@ import XCTest
 /// Global Hotkey section:
 /// - `SettingsGlobalHotkeyToggle` — enable the system-wide hotkey.
 /// - `SettingsGlobalHotkeyRecorder` — record the global chord.
-/// - `ShortcutRecorderClearRestoreButton` — clear / restore the global chord.
+/// - `SettingsGlobalHotkeyClearRestoreButton` — clear / restore the global chord.
 /// - `SettingsGlobalHotkeyNote` — static permissions note.
 ///
 /// Keyboard Shortcuts section:
@@ -106,7 +106,7 @@ final class SettingsShortcutsBehaviorUITests: SettingsUITestCase {
 
     // MARK: - Tier 1: Global hotkey clear / restore button
 
-    /// TIER 1 — `ShortcutRecorderClearRestoreButton` (Global Hotkey).
+    /// TIER 1 — `SettingsGlobalHotkeyClearRestoreButton` (Global Hotkey).
     ///
     /// The clear/restore button is fully button-driven (no keystroke
     /// capture needed), so its effect is reliably observable:
@@ -130,8 +130,8 @@ final class SettingsShortcutsBehaviorUITests: SettingsUITestCase {
         // taking the button that lives in this section's card.
         let clearRestore = requireElement(
             candidates: [
-                window.buttons["ShortcutRecorderClearRestoreButton"],
-                window.descendants(matching: .button)["ShortcutRecorderClearRestoreButton"],
+                window.buttons["SettingsGlobalHotkeyClearRestoreButton"],
+                window.descendants(matching: .button)["SettingsGlobalHotkeyClearRestoreButton"],
             ],
             timeout: 5.0,
             description: "global hotkey clear/restore button"

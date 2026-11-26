@@ -51,6 +51,9 @@ public struct SettingsJSONSection: View {
                 .controlSize(.small)
                 .accessibilityIdentifier("SettingsJSONOpenButton")
             }
+            // `.contain` keeps this row a container: without it the row's
+            // identifier replaces the Open button's own identifier.
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("SettingsJSONOpenFileRowActions")
         }
     }

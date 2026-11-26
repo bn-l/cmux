@@ -484,6 +484,9 @@ public struct BrowserSection: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
+        // `.contain` keeps the section a container: without it the section's
+        // identifier replaces its controls' own identifiers (Choose…, Refresh).
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("SettingsBrowserImportSection")
     }
 
