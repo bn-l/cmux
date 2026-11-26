@@ -48,6 +48,9 @@ harness_init() {
 
   HARNESS_TMP="$(mktemp -d "${TMPDIR:-/tmp}/cmux-tagged-app-test.XXXXXX")"
   mkdir -p "$HARNESS_TMP/xdg/ghostty" "$HARNESS_TMP/foundation-home"
+  # The app's own throwaway home, short like a real one: the app derives Unix socket
+  # paths (104-byte limit) from it.
+  HARNESS_HOME="$(mktemp -d /tmp/cmux-tagged-home.XXXXXX)"
   : > "$HARNESS_TMP/xdg/ghostty/config"
   HARNESS_APP_PID=""
 
@@ -82,6 +85,7 @@ harness_stop_app() {
 harness_cleanup() {
   harness_stop_app
   [ -n "${HARNESS_TMP:-}" ] && rm -rf "$HARNESS_TMP"
+  case "${HARNESS_HOME:-}" in /tmp/cmux-tagged-home.*) rm -rf "$HARNESS_HOME" ;; esac
 }
 
 harness_cli() {
@@ -95,10 +99,12 @@ harness_launch() {
     harness_fail "another instance of the app under test is already running ($HARNESS_EXE); refusing to share or kill it"
   fi
   rm -f "$HARNESS_SOCK"
-  defaults write "$HARNESS_BUNDLE_ID" socketControlMode -string full >/dev/null 2>&1 || true
+  # The app never sees the developer's home or preferences: HOME/CFFIXED_USER_HOME
+  # point at a throwaway home and the socket mode comes from the argument domain.
   env ${HARNESS_SCRUB[@]+"${HARNESS_SCRUB[@]}"} \
+    HOME="$HARNESS_HOME" CFFIXED_USER_HOME="$HARNESS_HOME" \
     XDG_CONFIG_HOME="$HARNESS_TMP/xdg" CMUX_TAG="$HARNESS_TAG" CMUX_UI_TEST_MODE=1 \
-    "$HARNESS_EXE" > "$HARNESS_TMP/app.log" 2>&1 &
+    "$HARNESS_EXE" -socketControlMode full > "$HARNESS_TMP/app.log" 2>&1 &
   HARNESS_APP_PID=$!
   local _
   for _ in $(seq 1 120); do

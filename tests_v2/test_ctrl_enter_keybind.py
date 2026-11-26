@@ -61,6 +61,9 @@ class TaggedApp:
         if not os.access(self.executable, os.X_OK):
             raise TestFailure(f"missing app executable: {self.executable}")
         self.tmp = Path(tempfile.mkdtemp(prefix="cmux-ctrl-enter-"))
+        # The app's own throwaway home, short like a real one (the app derives Unix
+        # socket paths, 104-byte limit, from it).
+        self.home = Path(tempfile.mkdtemp(prefix="cmux-ce-", dir="/tmp"))
         (self.tmp / "xdg" / "ghostty").mkdir(parents=True)
         (self.tmp / "xdg" / "ghostty" / "config").write_text(ghostty_config, encoding="utf-8")
         self.process: "subprocess.Popen[bytes] | None" = None
@@ -73,19 +76,20 @@ class TaggedApp:
                 "refusing to share or kill it"
             )
         Path(self.socket_path).unlink(missing_ok=True)
-        subprocess.run(
-            ["defaults", "write", self.bundle_id, "socketControlMode", "-string", "full"],
-            check=False,
-            capture_output=True,
-        )
         env = {k: v for k, v in os.environ.items() if not k.startswith(SCRUB_PREFIXES)}
+        # The app never sees the developer's home or preferences; the socket mode
+        # comes from the argument domain instead of a `defaults write`.
         env.update(
+            HOME=str(self.home),
+            CFFIXED_USER_HOME=str(self.home),
             XDG_CONFIG_HOME=str(self.tmp / "xdg"),
             CMUX_TAG=self.tag,
             CMUX_UI_TEST_MODE="1",
         )
         log = open(self.tmp / "app.log", "wb")
-        self.process = subprocess.Popen([str(self.executable)], env=env, stdout=log, stderr=subprocess.STDOUT)
+        self.process = subprocess.Popen(
+            [str(self.executable), "-socketControlMode", "full"], env=env, stdout=log, stderr=subprocess.STDOUT
+        )
         log.close()
         try:
             self._wait_ready()
@@ -123,6 +127,7 @@ class TaggedApp:
         if self.process is not None:
             Path(self.socket_path).unlink(missing_ok=True)
         shutil.rmtree(self.tmp, ignore_errors=True)
+        shutil.rmtree(self.home, ignore_errors=True)
 
     def frontmost(self) -> str:
         proc = subprocess.run(
