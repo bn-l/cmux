@@ -5686,6 +5686,53 @@ final class BrowserLinkOpenSettingsTests: XCTestCase {
     }
 }
 
+/// `browser.navigate` and `browser.open_split` load the exact URL a script passes.
+/// The navigate path used the omnibar resolver, which sent data: and about: URLs to
+/// a Google search, so every data:-URL browser test waited on a search results page.
+@Suite struct BrowserAutomationURLResolutionTests {
+    @Test func keepsDataURLExactly() throws {
+        let input = "data:text/html;charset=utf-8,%3Cbutton%20id%3D'probe'%3EP%3C%2Fbutton%3E"
+
+        let resolved = try #require(resolveBrowserAutomationURL(input))
+
+        #expect(resolved.url.absoluteString == input)
+        #expect(!resolved.isSearch)
+    }
+
+    @Test func keepsAboutBlankAndAppSchemes() throws {
+        let blank = try #require(resolveBrowserAutomationURL(" about:blank \n"))
+        let mail = try #require(resolveBrowserAutomationURL("mailto:test@example.com"))
+
+        #expect(blank.url.absoluteString == "about:blank")
+        #expect(!blank.isSearch)
+        #expect(mail.url.absoluteString == "mailto:test@example.com")
+        #expect(!mail.isSearch)
+    }
+
+    @Test func resolvesHostLikeTextLikeTheOmnibar() throws {
+        let host = try #require(resolveBrowserAutomationURL("example.com:8443/admin"))
+        let local = try #require(resolveBrowserAutomationURL("localhost:3000"))
+
+        #expect(host.url == resolveBrowserNavigableURL("example.com:8443/admin"))
+        #expect(host.url.scheme == "https")
+        #expect(!host.isSearch)
+        #expect(local.url.absoluteString == "http://localhost:3000")
+        #expect(!local.isSearch)
+    }
+
+    @Test func searchesOnlyForSchemeLessText() throws {
+        let resolved = try #require(resolveBrowserAutomationURL("cmux probe words"))
+
+        #expect(resolved.isSearch)
+        let query = try #require(URLComponents(url: resolved.url, resolvingAgainstBaseURL: false)?.queryItems)
+        #expect(query.contains { $0.value == "cmux probe words" }, "search URL \(resolved.url) does not carry the text")
+    }
+
+    @Test func rejectsBlankInput() {
+        #expect(resolveBrowserAutomationURL("  \n\t ") == nil)
+    }
+}
+
 
 final class BrowserReadAccessURLTests: XCTestCase {
     func testUsesParentDirectoryForFileURL() throws {

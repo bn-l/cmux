@@ -6334,23 +6334,14 @@ class TerminalController {
             return .err(code: "unavailable", message: "TabManager not available", data: nil)
         }
         let urlStr = v2String(params, "url")
-        // Resolve with the same smart logic as browser.navigate (URL, then search fallback)
+        // Resolve with the same logic as browser.navigate (exact URL, then search fallback)
         // so an unparseable raw string fails loudly instead of silently opening about:blank.
+        // The downstream browser-disabled, external-open, and diff-viewer-registration paths
+        // act on the real-scheme URL the script passed.
         let url: URL?
         if let urlStr {
-            let trimmedURLStr = urlStr.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let navigable = resolveBrowserNavigableURL(urlStr) {
-                // http/https/file plus host-like inputs (example.com, localhost:3000).
-                url = navigable
-            } else if let parsed = URL(string: trimmedURLStr), parsed.scheme != nil {
-                // Preserve any real-scheme URL the navigable resolver rejects: about:blank,
-                // the trusted cmux-diff-viewer:// scheme, and external app/deep-link schemes
-                // (mailto:, xcode://, ...). The downstream browser-disabled, external-open, and
-                // diff-viewer-registration paths act on the original URL; only scheme-less,
-                // non-navigable input should fall through to a search query.
-                url = parsed
-            } else if let search = BrowserSearchSettingsStore().currentConfiguration.searchURL(query: urlStr) {
-                url = search
+            if let resolved = resolveBrowserAutomationURL(urlStr) {
+                url = resolved.url
             } else {
                 return .err(
                     code: "invalid_params",
@@ -6519,7 +6510,14 @@ class TerminalController {
                 resolutionError = error
                 return
             }
-            context.browserPanel.navigateSmart(url)
+            guard context.browserPanel.navigateAutomation(url) else {
+                resolutionError = .err(
+                    code: "invalid_params",
+                    message: "Could not resolve URL or search query",
+                    data: ["url": url]
+                )
+                return
+            }
             basePayload = v2BrowserActionPayload(
                 workspaceId: context.workspaceId,
                 surfaceId: context.surfaceId,

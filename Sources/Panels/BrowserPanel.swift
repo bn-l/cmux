@@ -5120,6 +5120,21 @@ final class BrowserPanel: Panel, ObservableObject {
         resolveBrowserNavigableURL(input)
     }
 
+    /// Navigates to URL text a script sent through the socket (`browser.navigate`,
+    /// v1 `navigate`), resolved by `resolveBrowserAutomationURL`. A cmux-diff-viewer
+    /// URL loads only when its session is registered. Returns false when nothing
+    /// was loaded.
+    @discardableResult
+    func navigateAutomation(_ input: String) -> Bool {
+        guard let target = resolveBrowserAutomationURL(input) else { return false }
+        if target.url.scheme == CmuxDiffViewerURLSchemeHandler.scheme,
+           !CmuxDiffViewerURLSchemeHandler.shared.allowsNavigation(to: target.url) {
+            return false
+        }
+        navigate(to: target.url, recordTypedNavigation: !target.isSearch)
+        return true
+    }
+
     private func shouldBlockInsecureHTTPNavigation(to url: URL) -> Bool {
         if consumeOneTimeInsecureHTTPBypassIfNeeded(for: url) {
             return false
@@ -5467,6 +5482,30 @@ func resolveBrowserNavigableURL(_ input: String) -> URL? {
     }
 
     return nil
+}
+
+/// Resolves the URL text a script passes to `browser.open_split` or `browser.navigate`.
+///
+/// Scripts pass exact URLs. The omnibar resolver (`resolveBrowserNavigableURL`) loads
+/// only web and file URLs and turns any other scheme into a web search, so
+/// `browser.navigate data:text/html,...` used to search Google for the data URL.
+/// Here any input with a real scheme stays that URL: about:blank, data: documents,
+/// the cmux-diff-viewer:// scheme, and app deep links (mailto:, xcode://) that the
+/// navigation delegate hands to their app. Only scheme-less text that isn't
+/// host-like becomes a search. Returns nil when no search URL can be built either.
+func resolveBrowserAutomationURL(_ input: String) -> (url: URL, isSearch: Bool)? {
+    let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    if let navigable = resolveBrowserNavigableURL(trimmed) {
+        return (navigable, false)
+    }
+    if let parsed = URL(string: trimmed), parsed.scheme != nil {
+        return (parsed, false)
+    }
+    guard let search = BrowserSearchSettingsStore().currentConfiguration.searchURL(query: trimmed) else {
+        return nil
+    }
+    return (search, true)
 }
 
 private func browserDottedHostWithPortCandidate(_ input: String, schemeCandidate: String) -> Bool {
