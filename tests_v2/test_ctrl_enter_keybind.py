@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# cmux-tests-v2: launches-own-app
 """
 Ctrl+Enter keybind typed on the real keyboard path runs the shell command line.
 

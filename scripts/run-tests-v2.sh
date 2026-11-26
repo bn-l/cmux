@@ -315,11 +315,24 @@ run_test_with_retry() {
 
     echo "WARN: attempt $n failed for $f; relaunching and retrying" >&2
     echo "== relaunch (retry) =="
-    launch_and_wait
+    prepare_app_for "$f"
     n=$((n + 1))
   done
 
   return 1
+}
+
+# A file whose header carries this marker launches its own instance of the build
+# from CMUX_APP_PATH (with its own home and config) and refuses to run while another
+# instance is up, so the runner stops its app instead of launching one for it.
+SELF_LAUNCH_MARKER='# cmux-tests-v2: launches-own-app'
+
+prepare_app_for() {
+  if grep -qxF "$SELF_LAUNCH_MARKER" "$1"; then
+    stop_app
+  else
+    launch_and_wait
+  fi
 }
 
 trap stop_app EXIT
@@ -335,7 +348,7 @@ echo "== tests (v2) against $APP_NAME ($SOCK) =="
 failed=()
 for f in "${FILES[@]}"; do
   echo "== launch ($(basename "$f")) =="
-  launch_and_wait
+  prepare_app_for "$f"
   if ! run_test_with_retry "$f"; then
     echo "FAIL $f" >&2
     failed+=("$f")
