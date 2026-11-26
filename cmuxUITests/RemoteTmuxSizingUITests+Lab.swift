@@ -161,17 +161,17 @@ extension RemoteTmuxSizingUITests {
         return false
     }
 
-    /// Mirrors the lab host in a dedicated, activated cmux window — the
-    /// `cmux ssh-tmux` entry point. Activation matters: it mounts the mirror
-    /// views, and only mounted views have geometry to feed the client-size
-    /// push (`remote.tmux.mirror` alone creates unselected workspaces whose
-    /// windows never claim a size).
+    /// Mirrors the lab host via `remote.tmux.mirror` and records the hosting
+    /// window (for `setMirrorWindowSize`). Activation matters: it mounts the
+    /// mirror views, and only mounted views have geometry to feed the
+    /// client-size push (an unactivated mirror creates unselected workspaces
+    /// whose windows never claim a size).
     func attachSession() {
-        let response = socketJSON(method: "remote.tmux.window", params: [
+        let response = socketJSON(method: "remote.tmux.mirror", params: [
             "host": "e2e-shim-host",
             "activate": true,
         ])
-        XCTAssertEqual(response?["ok"] as? Bool, true, "remote.tmux.window failed: \(response ?? [:])")
+        XCTAssertEqual(response?["ok"] as? Bool, true, "remote.tmux.mirror failed: \(response ?? [:])")
         XCTAssertEqual(response?["mirrored"] as? Bool, true, "host not mirrored: \(response ?? [:])")
         mirrorWindowId = response?["window_id"] as? String
     }
