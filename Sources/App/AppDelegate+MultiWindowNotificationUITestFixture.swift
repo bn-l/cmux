@@ -27,6 +27,17 @@ extension AppDelegate {
             propagateToRemoteTmux: false
         )
 
+        // W1 first: Cmd+Shift+U visits unread notifications oldest first
+        // (AttentionQueue), so W1 in the first window is the jump target and W2
+        // in the second window stays unread for the popover click.
+        store.addNotification(
+            tabId: first.tabId,
+            surfaceId: nil,
+            title: "W1",
+            subtitle: "multiwindow",
+            body: ""
+        )
+
         // Ensure the second notification isn't suppressed just because its window is focused.
         let previousFocusOverride = AppFocusState.overrideIsFocused
         AppFocusState.overrideIsFocused = false
@@ -38,15 +49,6 @@ extension AppDelegate {
             body: ""
         )
         AppFocusState.overrideIsFocused = previousFocusOverride
-
-        // Insert after W2 so it becomes the latest unread notification (first in the list).
-        store.addNotification(
-            tabId: first.tabId,
-            surfaceId: nil,
-            title: "W1",
-            subtitle: "multiwindow",
-            body: ""
-        )
 
         return MultiWindowNotificationUITestFixture(
             notification1: store.notifications.first {

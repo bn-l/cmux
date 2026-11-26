@@ -10911,8 +10911,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                         "notifId2": fixture.notification2?.id.uuidString ?? "",
                         "workspaceTitle1": fixture.workspaceTitle1,
                         "workspaceTitle2": fixture.workspaceTitle2,
-                        "expectedLatestWindowId": window1.windowId.uuidString,
-                        "expectedLatestTabId": tabId1.uuidString,
+                        "expectedJumpWindowId": window1.windowId.uuidString,
+                        "expectedJumpTabId": tabId1.uuidString,
                     ], at: path)
                     self.prepareMultiWindowNotificationSourceTerminalIfNeeded(
                         at: path,
