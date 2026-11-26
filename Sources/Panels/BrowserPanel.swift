@@ -1946,45 +1946,6 @@ final class BrowserPanel: Panel, ObservableObject {
     })()
     """
 
-    static let dialogTelemetryHookBootstrapScriptSource = """
-    (() => {
-      if (window.__cmuxDialogHooksInstalled) return true;
-      window.__cmuxDialogHooksInstalled = true;
-
-      window.__cmuxDialogQueue = window.__cmuxDialogQueue || [];
-      window.__cmuxDialogDefaults = window.__cmuxDialogDefaults || { confirm: false, prompt: null };
-      const __pushDialog = (type, message, defaultText) => {
-        window.__cmuxDialogQueue.push({
-          type,
-          message: String(message || ''),
-          default_text: defaultText == null ? null : String(defaultText),
-          timestamp_ms: Date.now()
-        });
-        if (window.__cmuxDialogQueue.length > 128) {
-          window.__cmuxDialogQueue.splice(0, window.__cmuxDialogQueue.length - 128);
-        }
-      };
-
-      window.alert = function(message) {
-        __pushDialog('alert', message, null);
-      };
-      window.confirm = function(message) {
-        __pushDialog('confirm', message, null);
-        return !!window.__cmuxDialogDefaults.confirm;
-      };
-      window.prompt = function(message, defaultValue) {
-        __pushDialog('prompt', message, defaultValue == null ? null : defaultValue);
-        const v = window.__cmuxDialogDefaults.prompt;
-        if (v === null || v === undefined) {
-          return defaultValue == null ? '' : String(defaultValue);
-        }
-        return String(v);
-      };
-
-      return true;
-    })()
-    """
-
     let id: UUID
     let stableSurfaceIdentity = PanelStableSurfaceIdentity()
     let panelType: PanelType = .browser
@@ -2073,8 +2034,14 @@ final class BrowserPanel: Panel, ObservableObject {
     private struct PendingInteractiveBrowserPrompt {
         let present: (NSWindow, @escaping () -> Void) -> Void
         let cancel: () -> Void
+        /// The alert this prompt will show, so an answer given before it is shown
+        /// can drop it from the queue.
+        var alert: NSAlert? = nil
     }
     private var pendingInteractiveBrowserPrompts: [PendingInteractiveBrowserPrompt] = []
+    /// The page's alert()/confirm()/prompt() dialogs still waiting for an answer,
+    /// oldest first; browser.dialog.accept/dismiss answers them.
+    private var pendingJavaScriptDialogs: [BrowserJavaScriptDialogRequest] = []
     private var isPresentingPendingInteractiveBrowserPrompt = false
     private var isWebViewVisibleInUI: Bool = false
     var isClosingWebViewLifecycle: Bool = false
@@ -3416,6 +3383,9 @@ final class BrowserPanel: Panel, ObservableObject {
             }
             self.presentBrowserAlert(alert, in: webView, completion: completion, cancel: cancel)
         }
+        browserUIDelegate.registerJavaScriptDialog = { [weak self] request in
+            self?.registerJavaScriptDialog(request)
+        }
         browserUIDelegate.openPopup = { [weak self] configuration, windowFeatures in
             self?.createFloatingPopup(configuration: configuration, windowFeatures: windowFeatures)
         }
@@ -3566,7 +3536,8 @@ final class BrowserPanel: Panel, ObservableObject {
                         didFinish()
                     }
                 },
-                cancel: cancel
+                cancel: cancel,
+                alert: alert
             )
         )
 
@@ -3576,6 +3547,40 @@ final class BrowserPanel: Panel, ObservableObject {
             "pending=\(pendingInteractiveBrowserPrompts.count)"
         )
 #endif
+    }
+
+    private func registerJavaScriptDialog(_ request: BrowserJavaScriptDialogRequest) {
+        pendingJavaScriptDialogs.removeAll { $0.isAnswered }
+        pendingJavaScriptDialogs.append(request)
+#if DEBUG
+        cmuxDebugLog(
+            "browser.jsDialog.register panel=\(id.uuidString.prefix(5)) " +
+            "kind=\(request.kind.rawValue) pending=\(pendingJavaScriptDialogs.count)"
+        )
+#endif
+    }
+
+    /// Answers the oldest page dialog still waiting (browser.dialog.accept/dismiss)
+    /// and closes its alert, or drops it from the prompt queue if it was not shown
+    /// yet. Returns nil when no page dialog is waiting.
+    func answerOldestJavaScriptDialog(
+        accept: Bool,
+        text: String?
+    ) -> (kind: String, message: String, remaining: Int)? {
+        pendingJavaScriptDialogs.removeAll { $0.isAnswered }
+        guard !pendingJavaScriptDialogs.isEmpty else { return nil }
+        let request = pendingJavaScriptDialogs.removeFirst()
+        if let alert = request.alert {
+            pendingInteractiveBrowserPrompts.removeAll { $0.alert === alert }
+        }
+        request.answerFromAutomation(accepted: accept, text: text)
+#if DEBUG
+        cmuxDebugLog(
+            "browser.jsDialog.answer panel=\(id.uuidString.prefix(5)) kind=\(request.kind.rawValue) " +
+            "accept=\(accept ? 1 : 0) remaining=\(pendingJavaScriptDialogs.count)"
+        )
+#endif
+        return (request.kind.rawValue, request.message, pendingJavaScriptDialogs.count)
     }
 
     private func drainPendingInteractiveBrowserPromptsIfPossible(reason: String) {
@@ -7701,10 +7706,66 @@ class BrowserDownloadDelegate: NSObject, WKDownloadDelegate {
     }
 }
 
+// MARK: - Page dialogs
+
+/// A page's alert()/confirm()/prompt() waiting for an answer. The person answers
+/// through its alert; a script answers through browser.dialog.accept/dismiss
+/// (`answerFromAutomation`), which also closes the alert. The first answer wins.
+final class BrowserJavaScriptDialogRequest {
+    enum Kind: String {
+        case alert
+        case confirm
+        case prompt
+    }
+
+    let kind: Kind
+    let message: String
+    let defaultText: String?
+    /// The alert showing (or queued to show) this dialog.
+    weak var alert: NSAlert?
+    private(set) var isAnswered = false
+    private let complete: (_ accepted: Bool, _ text: String?) -> Void
+
+    init(
+        kind: Kind,
+        message: String,
+        defaultText: String?,
+        complete: @escaping (_ accepted: Bool, _ text: String?) -> Void
+    ) {
+        self.kind = kind
+        self.message = message
+        self.defaultText = defaultText
+        self.complete = complete
+    }
+
+    /// Hands the answer to WebKit once; later answers are ignored.
+    func answer(accepted: Bool, text: String?) {
+        guard !isAnswered else { return }
+        isAnswered = true
+        complete(accepted, text)
+    }
+
+    /// Answers for a script, then closes the alert if it is showing. Closing it
+    /// runs the alert's own completion, which finds the dialog already answered.
+    func answerFromAutomation(accepted: Bool, text: String?) {
+        guard !isAnswered else { return }
+        answer(accepted: accepted, text: text)
+        guard let alert else { return }
+        let response: NSApplication.ModalResponse = accepted ? .alertFirstButtonReturn : .alertSecondButtonReturn
+        if let sheetParent = alert.window.sheetParent {
+            sheetParent.endSheet(alert.window, returnCode: response)
+        } else if NSApp.modalWindow === alert.window {
+            NSApp.stopModal(withCode: response)
+        }
+    }
+}
+
 // MARK: - UI Delegate
 
 private class BrowserUIDelegate: BrowserPDFPreviewActionUIDelegate {
     var openInNewTab: ((URL) -> Void)?
+    /// Records each page dialog so a script can answer it (browser.dialog.*).
+    var registerJavaScriptDialog: ((BrowserJavaScriptDialogRequest) -> Void)?
     var requestNavigation: ((URLRequest, BrowserInsecureHTTPNavigationIntent) -> Void)?; var recordPDFPrintIntent: ((URLRequest, WKFrameInfo?) -> Void)?
     var presentAlert: BrowserAlertPresenter = browserPresentAlert
     var openPopup: ((WKWebViewConfiguration, WKWindowFeatures) -> WKWebView?)?
@@ -7888,11 +7949,16 @@ private class BrowserUIDelegate: BrowserPDFPreviewActionUIDelegate {
         alert.messageText = javaScriptDialogTitle(for: webView)
         alert.informativeText = message
         alert.addButton(withTitle: String(localized: "common.ok", defaultValue: "OK"))
+        let request = BrowserJavaScriptDialogRequest(kind: .alert, message: message, defaultText: nil) { _, _ in
+            completionHandler()
+        }
+        request.alert = alert
+        registerJavaScriptDialog?(request)
         presentDialog(
             alert,
             for: webView,
-            completion: { _ in completionHandler() },
-            cancel: completionHandler
+            completion: { _ in request.answer(accepted: true, text: nil) },
+            cancel: { request.answer(accepted: false, text: nil) }
         )
     }
 
@@ -7908,14 +7974,19 @@ private class BrowserUIDelegate: BrowserPDFPreviewActionUIDelegate {
         alert.informativeText = message
         alert.addButton(withTitle: String(localized: "common.ok", defaultValue: "OK"))
         alert.addButton(withTitle: String(localized: "common.cancel", defaultValue: "Cancel"))
+        let request = BrowserJavaScriptDialogRequest(kind: .confirm, message: message, defaultText: nil) { accepted, _ in
+            completionHandler(accepted)
+        }
+        request.alert = alert
+        registerJavaScriptDialog?(request)
         presentDialog(
             alert,
             for: webView,
             completion: { response in
-                completionHandler(response == .alertFirstButtonReturn)
+                request.answer(accepted: response == .alertFirstButtonReturn, text: nil)
             },
             cancel: {
-                completionHandler(false)
+                request.answer(accepted: false, text: nil)
             }
         )
     }
@@ -7939,18 +8010,20 @@ private class BrowserUIDelegate: BrowserPDFPreviewActionUIDelegate {
         field.stringValue = defaultText ?? ""
         alert.accessoryView = field
 
+        // A script's accept without text answers with the default, as OK would.
+        let request = BrowserJavaScriptDialogRequest(kind: .prompt, message: prompt, defaultText: defaultText) { accepted, text in
+            completionHandler(accepted ? (text ?? defaultText ?? "") : nil)
+        }
+        request.alert = alert
+        registerJavaScriptDialog?(request)
         presentDialog(
             alert,
             for: webView,
             completion: { response in
-                if response == .alertFirstButtonReturn {
-                    completionHandler(field.stringValue)
-                } else {
-                    completionHandler(nil)
-                }
+                request.answer(accepted: response == .alertFirstButtonReturn, text: field.stringValue)
             },
             cancel: {
-                completionHandler(nil)
+                request.answer(accepted: false, text: nil)
             }
         )
     }
