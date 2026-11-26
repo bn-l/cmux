@@ -212,8 +212,8 @@ def _assert_shortcut_creates_remote_terminal(
 
 def main() -> int:
     if not SSH_HOST:
-        print("SKIP: set CMUX_SSH_TEST_HOST to run ssh shortcut inheritance regression")
-        return 0
+        print("FAIL: set CMUX_SSH_TEST_HOST to run ssh shortcut inheritance regression")
+        return 1
 
     cli = _find_cli_binary()
     workspace_ids: list[str] = []

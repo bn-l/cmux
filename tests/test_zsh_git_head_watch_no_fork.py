@@ -46,11 +46,11 @@ _cmux_stop_git_head_watch
 
 def main() -> int:
     if not SCRIPT.exists():
-        print("SKIP: zsh integration resource not found")
-        return 0
+        print("FAIL: zsh integration resource not found")
+        return 1
     if shutil.which("zsh") is None:
-        print("SKIP: zsh is not installed")
-        return 0
+        print("FAIL: zsh is not installed")
+        return 1
 
     tmp = Path(tempfile.mkdtemp(prefix="cmux_head_watch_"))
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

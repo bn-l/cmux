@@ -409,8 +409,8 @@ def main() -> int:
 
         pid = get_cmux_pid_for_socket(client.socket_path)
         if pid is None:
-            print("SKIP: cmux process not found for socket")
-            return 0
+            print("FAIL: cmux process not found for socket")
+            return 1
 
         cpu_monitor = CPUMonitor(pid)
         cpu_monitor.start()

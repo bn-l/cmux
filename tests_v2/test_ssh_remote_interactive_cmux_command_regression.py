@@ -171,8 +171,8 @@ def _run_remote_shell_command(client: cmux, surface_id: str, command: str, timeo
 
 def main() -> int:
     if not SSH_HOST:
-        print("SKIP: set CMUX_SSH_TEST_HOST to run interactive ssh cmux command regression")
-        return 0
+        print("FAIL: set CMUX_SSH_TEST_HOST to run interactive ssh cmux command regression")
+        return 1
 
     cli = _find_cli_binary()
     workspace_ids: list[str] = []

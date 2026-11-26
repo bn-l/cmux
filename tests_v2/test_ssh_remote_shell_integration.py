@@ -491,11 +491,11 @@ def _wait_readable_terminal_text(client: cmux, surface_id: str, timeout: float =
 
 def main() -> int:
     if not _docker_available():
-        print("SKIP: docker is not available")
-        return 0
+        print("FAIL: docker is not available")
+        return 1
     if shutil.which("infocmp") is None:
-        print("SKIP: local infocmp is not available (required for ssh-terminfo)")
-        return 0
+        print("FAIL: local infocmp is not available (required for ssh-terminfo)")
+        return 1
 
     cli = _find_cli_binary()
     repo_root = Path(__file__).resolve().parents[1]
@@ -593,8 +593,8 @@ def main() -> int:
                     terminal_text = _wait_readable_terminal_text(client, surface_id, timeout=10.0)
                 except cmuxError as retry_exc:
                     if _is_terminal_surface_not_found(retry_exc):
-                        print("SKIP: terminal surface unavailable for shell integration assertions")
-                        return 0
+                        print("FAIL: terminal surface unavailable for shell integration assertions")
+                        return 1
                     raise
             _must(
                 "Reconstructed via infocmp" not in terminal_text,
@@ -610,8 +610,8 @@ def main() -> int:
                 terminfo_state = _read_probe_value(client, surface_id, "infocmp xterm-ghostty >/dev/null 2>&1")
             except cmuxError as exc:
                 if _is_terminal_surface_not_found(exc):
-                    print("SKIP: terminal surface unavailable for shell integration probes")
-                    return 0
+                    print("FAIL: terminal surface unavailable for shell integration probes")
+                    return 1
                 raise
             _must(terminfo_state in {"0", "1"}, f"unexpected terminfo probe exit status: {terminfo_state!r}")
             if terminfo_state == "0":

@@ -291,7 +291,7 @@ def main() -> int:
         failures: list[str] = []
         for shell, shell_args, script in cases:
             if not script.exists():
-                print(f"SKIP: missing integration script at {script}")
+                failures.append(f"{shell}: missing integration script at {script}")
                 continue
             for scenario in scenarios:
                 rc, detail = _run_case(

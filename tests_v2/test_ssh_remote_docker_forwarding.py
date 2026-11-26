@@ -532,8 +532,8 @@ def _wait_connected_proxy_port(client: cmux, workspace_id: str, timeout: float =
 
 def main() -> int:
     if not _docker_available():
-        print("SKIP: docker is not available")
-        return 0
+        print("FAIL: docker is not available")
+        return 1
 
     cli = _find_cli_binary()
     repo_root = Path(__file__).resolve().parents[1]

@@ -22,8 +22,8 @@ def main() -> int:
     root = Path(__file__).resolve().parents[1]
     wrapper_dir = root / "Resources" / "shell-integration"
     if not (wrapper_dir / ".zshenv").exists():
-        print(f"SKIP: missing wrapper .zshenv at {wrapper_dir}")
-        return 0
+        print(f"FAIL: missing wrapper .zshenv at {wrapper_dir}")
+        return 1
 
     base = Path("/tmp") / f"cmux_zdotdir_test_{os.getpid()}"
     try:

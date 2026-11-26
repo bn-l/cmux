@@ -470,7 +470,7 @@ printf 'wrapper:%s\n' "$*" >> "$CMUX_TEST_LOG"
             fish_stale_wrapper_log,
         )
         if lines == ["skip:fish-not-installed"]:
-            print("SKIP: fish is not installed; fish stale-wrapper dispatch was not exercised")
+            failures.append("fish is not installed; the fish stale-wrapper dispatch was not exercised")
         elif rc != 0:
             failures.append(f"fish stale wrapper case exited non-zero rc={rc}: {output}")
         elif lines != ["current-wrapper:fish-stale-wrapper-case"]:

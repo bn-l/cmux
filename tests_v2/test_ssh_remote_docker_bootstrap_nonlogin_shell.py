@@ -126,8 +126,8 @@ def _wait_for_heartbeat_advance(client: cmux, workspace_id: str, minimum_count: 
 
 def main() -> int:
     if not _docker_available():
-        print("SKIP: docker is not available")
-        return 0
+        print("FAIL: docker is not available")
+        return 1
 
     repo_root = Path(__file__).resolve().parents[1]
     fixture_dir = repo_root / "tests" / "fixtures" / "ssh-remote"

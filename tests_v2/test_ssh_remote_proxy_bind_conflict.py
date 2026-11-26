@@ -151,8 +151,8 @@ def _wait_for_proxy_conflict_status(client: cmux, workspace_id: str, expected_lo
 
 def main() -> int:
     if not _docker_available():
-        print("SKIP: docker is not available")
-        return 0
+        print("FAIL: docker is not available")
+        return 1
 
     _ = _find_cli_binary()  # enforce same test prerequisites as other SSH remote suites
     repo_root = Path(__file__).resolve().parents[1]

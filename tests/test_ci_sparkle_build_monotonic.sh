@@ -8,8 +8,8 @@
 # compares CFBundleVersion (CURRENT_PROJECT_VERSION) against <sparkle:version>
 # — the marketing string is informational only.
 #
-# If the published appcast cannot be fetched (e.g. offline CI runner), the
-# test soft-passes with a warning so it never blocks unrelated work.
+# If the published appcast cannot be fetched (e.g. offline), the test fails:
+# an unchecked build number must not read as a pass.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -41,9 +41,8 @@ PUBLISHED_BUILD=$(curl -fsSL --max-time 15 \
   | head -n1 || true)
 
 if ! [[ "$PUBLISHED_BUILD" =~ ^[0-9]+$ ]]; then
-  echo "WARN: could not fetch latest published Sparkle build; skipping monotonic check"
-  echo "PASS (soft): local CURRENT_PROJECT_VERSION=$LOCAL_BUILD"
-  exit 0
+  echo "FAIL: could not fetch the latest published Sparkle build (network required); monotonic check not run. local CURRENT_PROJECT_VERSION=$LOCAL_BUILD"
+  exit 1
 fi
 
 if (( LOCAL_BUILD <= PUBLISHED_BUILD )); then

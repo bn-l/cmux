@@ -172,8 +172,8 @@ def _wait_browser_favicon(client: cmux, surface_id: str, timeout_s: float = 20.0
 
 def main() -> int:
     if not SSH_HOST:
-        print("SKIP: set CMUX_SSH_TEST_HOST to run remote favicon proxy regression")
-        return 0
+        print("FAIL: set CMUX_SSH_TEST_HOST to run remote favicon proxy regression")
+        return 1
 
     cli = _find_cli_binary()
     remote_workspace_id = ""

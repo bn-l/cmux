@@ -172,8 +172,8 @@ def _open_ssh_workspace(client: cmux, cli: str, *, name: str) -> str:
 
 def main() -> int:
     if not SSH_HOST:
-        print("SKIP: set CMUX_SSH_TEST_HOST to run ssh last-surface remote state regression")
-        return 0
+        print("FAIL: set CMUX_SSH_TEST_HOST to run ssh last-surface remote state regression")
+        return 1
 
     cli = _find_cli_binary()
     workspace_id = ""

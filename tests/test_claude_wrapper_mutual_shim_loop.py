@@ -868,8 +868,8 @@ done
 
 def main() -> int:
     if ensure_node_on_path() is None:
-        print("SKIP: node runtime not found; shim fakes exec node")
-        return 0
+        print("FAIL: node runtime not found; shim fakes exec node")
+        return 1
     failures: list[str] = []
     test_wrapper_stops_mutual_foreign_shim_loop(failures)
     test_wrapper_stops_node_based_foreign_shim_loop(failures)

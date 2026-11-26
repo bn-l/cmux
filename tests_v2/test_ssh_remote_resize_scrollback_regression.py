@@ -217,11 +217,11 @@ def _choose_resize_pair(client: cmux, workspace_id: str, pane_ids: list[str]) ->
 
 def main() -> int:
     if not SSH_HOST:
-        print("SKIP: set CMUX_SSH_TEST_HOST to run remote resize scrollback regression")
-        return 0
+        print("FAIL: set CMUX_SSH_TEST_HOST to run remote resize scrollback regression")
+        return 1
     if LS_ENTRY_COUNT < 64:
-        print("SKIP: CMUX_SSH_TEST_LS_COUNT must be >= 64 for meaningful scrollback coverage")
-        return 0
+        print("FAIL: CMUX_SSH_TEST_LS_COUNT must be >= 64 for meaningful scrollback coverage")
+        return 1
 
     cli = _find_cli_binary()
     workspace_id = ""

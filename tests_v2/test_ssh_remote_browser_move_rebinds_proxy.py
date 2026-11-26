@@ -178,8 +178,8 @@ def _assert_browser_does_not_contain(client: cmux, surface_id: str, token: str, 
 
 def main() -> int:
     if not SSH_HOST:
-        print("SKIP: set CMUX_SSH_TEST_HOST to run remote browser move/proxy regression")
-        return 0
+        print("FAIL: set CMUX_SSH_TEST_HOST to run remote browser move/proxy regression")
+        return 1
 
     cli = _find_cli_binary()
     remote_workspace_id = ""

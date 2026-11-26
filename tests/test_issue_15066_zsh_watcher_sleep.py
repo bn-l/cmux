@@ -311,11 +311,11 @@ print -r -- "TEARDOWN:${_CMUX_PR_POLL_PID}:${_CMUX_GIT_HEAD_WATCH_PID}"
 
 def main() -> int:
     if not SCRIPT.exists():
-        print("SKIP: zsh integration resource not found")
-        return 0
+        print("FAIL: zsh integration resource not found")
+        return 1
     if shutil.which("zsh") is None:
-        print("SKIP: zsh is not installed")
-        return 0
+        print("FAIL: zsh is not installed")
+        return 1
 
     tmp = Path(tempfile.mkdtemp(prefix="cmux_15066_"))
     fake_bin = tmp / "bin"

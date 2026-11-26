@@ -156,8 +156,8 @@ def main() -> int:
             try:
                 workspace_ref, cleanup_workspaces = _find_unhosted_background_workspace(c, cli, baseline_ws)
             except cmuxSkip as exc:
-                print(f"SKIP: {exc}")
-                return 0
+                print(f"FAIL: {exc}")
+                return 1
             panes = c._call("pane.list", {"workspace_id": workspace_ref}) or {}
             pane_rows = panes.get("panes") or []
             _must(bool(pane_rows), f"pane.list returned no panes for background workspace: {panes}")

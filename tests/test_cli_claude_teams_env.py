@@ -269,8 +269,8 @@ fs.writeFileSync(
 
 def main() -> int:
     if ensure_node_on_path() is None:
-        print("SKIP: node runtime not found; fake claude execs node")
-        return 0
+        print("FAIL: node runtime not found; fake claude execs node")
+        return 1
     try:
         cli_path = resolve_cmux_cli()
     except Exception as exc:

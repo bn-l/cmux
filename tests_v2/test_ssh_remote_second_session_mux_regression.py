@@ -113,8 +113,8 @@ def _wait_text_contains(client: cmux, surface_id: str, needle: str, timeout: flo
 
 def main() -> int:
     if not SSH_HOST:
-        print("SKIP: set CMUX_SSH_TEST_HOST to run second-session ssh mux regression")
-        return 0
+        print("FAIL: set CMUX_SSH_TEST_HOST to run second-session ssh mux regression")
+        return 1
 
     cli = _find_cli_binary()
     workspace_ids: list[str] = []

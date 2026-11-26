@@ -150,8 +150,8 @@ def main() -> int:
     try:
         socket_path = _resolve_socket_path()
     except cmuxError as exc:
-        print(f"SKIP: {exc}")
-        return 0
+        print(f"FAIL: {exc}")
+        return 1
 
     cli = _find_cli_binary()
     temp_root = Path(tempfile.mkdtemp(prefix="cmux_issue_915_external_git_"))
