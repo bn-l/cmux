@@ -14,7 +14,8 @@ import XCTest
 ///
 /// Keys a test sets itself are kept. Every launch within one test shares the
 /// same home, so relaunch tests still see the state they wrote. The home is
-/// deleted when the test finishes.
+/// deleted when the test finishes; Ghostty's crash dumps go to a shared
+/// `$TMPDIR/cmux-ui-test-state` instead so they survive it.
 @objc(CmuxUITestLaunchIsolation)
 final class UITestLaunchIsolation: NSObject, XCTestObservation {
     fileprivate static var shared: UITestLaunchIsolation?
@@ -45,6 +46,12 @@ final class UITestLaunchIsolation: NSObject, XCTestObservation {
         }
         if app.launchEnvironment["XDG_CONFIG_HOME"] == nil {
             app.launchEnvironment["XDG_CONFIG_HOME"] = home.appendingPathComponent(".config", isDirectory: true).path
+        }
+        // Ghostty writes crash dumps under XDG_STATE_HOME; keep them in a shared temp
+        // directory that outlives the per-test home so a crash stays diagnosable.
+        if app.launchEnvironment["XDG_STATE_HOME"] == nil {
+            app.launchEnvironment["XDG_STATE_HOME"] = FileManager.default.temporaryDirectory
+                .appendingPathComponent("cmux-ui-test-state", isDirectory: true).path
         }
     }
 
