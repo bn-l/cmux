@@ -1193,11 +1193,10 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
     }
 
     @MainActor
-    func testWindowArrowForwardingRestoresFocusedOmnibarBeforeBrowserFirstResponder() {
+    func testWindowArrowForwardingRestoresFocusedOmnibarBeforeBrowserFirstResponder() throws {
         _ = NSApplication.shared
         AppDelegate.installWindowResponderSwizzlesForTesting()
 
-        let panelId = UUID()
         let window = FieldEditorProbeWindow(
             contentRect: NSRect(x: 0, y: 0, width: 640, height: 420),
             styleMask: [.titled, .closable],
@@ -1208,17 +1207,49 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
         let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = container
 
+        // Arrow restore resolves the logically focused omnibar through the main
+        // window context that owns the panel (`focusedBrowserAddressBarPanelIdForShortcutEvent`),
+        // so the panel must live in a registered window's selected workspace.
+        let appDelegate = try XCTUnwrap(AppDelegate.shared)
+        let previousManager = appDelegate.tabManager
+        let previousActiveManager = TerminalController.shared.activeTabManagerForCallerNotification()
+        let manager = TabManager(autoWelcomeIfNeeded: false)
+        let workspace = try XCTUnwrap(manager.selectedWorkspace)
+        let paneId = try XCTUnwrap(workspace.bonsplitController.focusedPaneId)
+        let panel = try XCTUnwrap(workspace.newBrowserSurface(
+            inPane: paneId,
+            focus: true,
+            creationPolicy: .restoration
+        ))
+        let panelId = panel.id
+        let windowId = UUID()
+        appDelegate.registerMainWindow(
+            window,
+            windowId: windowId,
+            tabManager: manager,
+            sidebarState: SidebarState(),
+            sidebarSelectionState: SidebarSelectionState()
+        )
+        defer {
+            appDelegate.unregisterMainWindowContextForTesting(windowId: windowId)
+            appDelegate.forgetRecoverableMainWindowRoute(windowId: windowId)
+            appDelegate.tabManager = previousManager
+            TerminalController.shared.setActiveTabManager(previousActiveManager)
+        }
+
         let field = OmnibarNativeTextField(frame: NSRect(x: 12, y: 380, width: 360, height: 24))
         field.panelId = panelId
         field.stringValue = "abcdef"
         container.addSubview(field)
 
-        let webView = CmuxWebView(frame: NSRect(x: 0, y: 0, width: 640, height: 360), configuration: WKWebViewConfiguration())
+        let webView = try XCTUnwrap(panel.webView as? CmuxWebView)
+        webView.frame = NSRect(x: 0, y: 0, width: 640, height: 360)
         webView.allowsFirstResponderAcquisition = true
         container.addSubview(webView)
 
         window.makeKeyAndOrderFront(nil)
         defer {
+            appDelegate.clearBrowserAddressBarFocus(panelId: panelId, reason: "test.cleanup")
             NotificationCenter.default.post(name: .browserDidBlurAddressBar, object: panelId)
             AppDelegate.clearWindowFirstResponderGuardTesting()
             field.removeFromSuperview()
@@ -1233,7 +1264,10 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
             return
         }
 
-        NotificationCenter.default.post(name: .browserDidFocusAddressBar, object: panelId)
+        // Focus the omnibar the way the app does, so the panel's preferred focus
+        // intent is the address bar; a bare didFocus notification leaves the intent
+        // on the page and the WebView first-responder handoff then clears tracking.
+        appDelegate.focusBrowserAddressBar(in: panel)
         window.testFieldEditor.resetKeyDownKeyCodes()
 
         XCTAssertTrue(window.makeFirstResponder(webView))
@@ -1258,11 +1292,10 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
     }
 
     @MainActor
-    func testWindowArrowForwardingConsumesMarkedTextOmnibarRestore() {
+    func testWindowArrowForwardingConsumesMarkedTextOmnibarRestore() throws {
         _ = NSApplication.shared
         AppDelegate.installWindowResponderSwizzlesForTesting()
 
-        let panelId = UUID()
         let window = FieldEditorProbeWindow(
             contentRect: NSRect(x: 0, y: 0, width: 640, height: 420),
             styleMask: [.titled, .closable],
@@ -1273,17 +1306,49 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
         let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = container
 
+        // Arrow restore resolves the logically focused omnibar through the main
+        // window context that owns the panel (`focusedBrowserAddressBarPanelIdForShortcutEvent`),
+        // so the panel must live in a registered window's selected workspace.
+        let appDelegate = try XCTUnwrap(AppDelegate.shared)
+        let previousManager = appDelegate.tabManager
+        let previousActiveManager = TerminalController.shared.activeTabManagerForCallerNotification()
+        let manager = TabManager(autoWelcomeIfNeeded: false)
+        let workspace = try XCTUnwrap(manager.selectedWorkspace)
+        let paneId = try XCTUnwrap(workspace.bonsplitController.focusedPaneId)
+        let panel = try XCTUnwrap(workspace.newBrowserSurface(
+            inPane: paneId,
+            focus: true,
+            creationPolicy: .restoration
+        ))
+        let panelId = panel.id
+        let windowId = UUID()
+        appDelegate.registerMainWindow(
+            window,
+            windowId: windowId,
+            tabManager: manager,
+            sidebarState: SidebarState(),
+            sidebarSelectionState: SidebarSelectionState()
+        )
+        defer {
+            appDelegate.unregisterMainWindowContextForTesting(windowId: windowId)
+            appDelegate.forgetRecoverableMainWindowRoute(windowId: windowId)
+            appDelegate.tabManager = previousManager
+            TerminalController.shared.setActiveTabManager(previousActiveManager)
+        }
+
         let field = OmnibarNativeTextField(frame: NSRect(x: 12, y: 380, width: 360, height: 24))
         field.panelId = panelId
         field.stringValue = "abcdef"
         container.addSubview(field)
 
-        let webView = CmuxWebView(frame: NSRect(x: 0, y: 0, width: 640, height: 360), configuration: WKWebViewConfiguration())
+        let webView = try XCTUnwrap(panel.webView as? CmuxWebView)
+        webView.frame = NSRect(x: 0, y: 0, width: 640, height: 360)
         webView.allowsFirstResponderAcquisition = true
         container.addSubview(webView)
 
         window.makeKeyAndOrderFront(nil)
         defer {
+            appDelegate.clearBrowserAddressBarFocus(panelId: panelId, reason: "test.cleanup")
             NotificationCenter.default.post(name: .browserDidBlurAddressBar, object: panelId)
             AppDelegate.clearWindowFirstResponderGuardTesting()
             field.removeFromSuperview()
@@ -1298,7 +1363,10 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
             return
         }
 
-        NotificationCenter.default.post(name: .browserDidFocusAddressBar, object: panelId)
+        // Focus the omnibar the way the app does, so the panel's preferred focus
+        // intent is the address bar; a bare didFocus notification leaves the intent
+        // on the page and the WebView first-responder handoff then clears tracking.
+        appDelegate.focusBrowserAddressBar(in: panel)
         window.testFieldEditor.resetKeyDownKeyCodes()
         window.testFieldEditor.reportsMarkedText = true
 
@@ -1479,6 +1547,13 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
     @MainActor
     func testCmdFDoesNotPreflightIntoPageWhenWebInspectorResponderIsFocused() {
         _ = NSApplication.shared
+        // The app host's AppDelegate claims the configured Find shortcut in
+        // handleBrowserSurfaceKeyEquivalentBeforeMainMenu before the main menu
+        // sees it; this test is about CmuxWebView's own inspector routing into
+        // the menu, so run it without the app-level handler.
+        let previousAppDelegate = AppDelegate.shared
+        AppDelegate.shared = nil
+        defer { AppDelegate.shared = previousAppDelegate }
         installCmuxUnitTestWKWebViewPerformKeyEquivalentOverride()
 
         let spy = ActionSpy()
@@ -3065,17 +3140,28 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
             case hides
         }
 
+        /// WebKit's real inspector `show` is asynchronous: `isVisible` stays false
+        /// for a run-loop turn after `show`. `.asynchronous` models that; a close
+        /// before the deferred reveal lands cancels it, like WebKit's.
+        enum ShowBehavior {
+            case synchronous
+            case asynchronous
+        }
+
         private(set) var attachCount = 0
         private(set) var showCount = 0
         private(set) var hideCount = 0
         private(set) var closeCount = 0
         private let hideBehavior: HideBehavior
+        private let showBehavior: ShowBehavior
+        private var showGeneration = 0
         private var visible = false
         private var attached = false
         private weak var frontendWebView: WKWebView?
 
-        init(hideBehavior: HideBehavior = .unsupported) {
+        init(hideBehavior: HideBehavior = .unsupported, showBehavior: ShowBehavior = .synchronous) {
             self.hideBehavior = hideBehavior
+            self.showBehavior = showBehavior
             super.init()
         }
 
@@ -3102,7 +3188,17 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
 
         @objc func show() {
             showCount += 1
-            visible = true
+            switch showBehavior {
+            case .synchronous:
+                visible = true
+            case .asynchronous:
+                showGeneration += 1
+                let generation = showGeneration
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.showGeneration == generation else { return }
+                    self.visible = true
+                }
+            }
         }
 
         @objc func hide() {
@@ -3113,6 +3209,7 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
 
         @objc func close() {
             closeCount += 1
+            showGeneration += 1
             visible = false
             attached = false
         }
@@ -3153,10 +3250,11 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
     }
 
     func makePanelWithInspector(
-        hideBehavior: FakeInspector.HideBehavior = .unsupported
+        hideBehavior: FakeInspector.HideBehavior = .unsupported,
+        showBehavior: FakeInspector.ShowBehavior = .synchronous
     ) -> (BrowserPanel, FakeInspector) {
         let panel = BrowserPanel(workspaceId: UUID())
-        let inspector = FakeInspector(hideBehavior: hideBehavior)
+        let inspector = FakeInspector(hideBehavior: hideBehavior, showBehavior: showBehavior)
         panel.webView.cmuxSetUnitTestInspector(inspector)
         return (panel, inspector)
     }
@@ -3671,11 +3769,23 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
     }
 
     func testRestoreReopensInspectorAfterAttachWhenPreferredVisible() {
-        let (panel, inspector) = makePanelWithInspector()
+        // Since 63787c26b1c a settled detached inspector that reads invisible is
+        // treated as a user close (testSyncRespectsManualCloseAndPreventsUnexpectedRestore).
+        // What the restore still reopens without preserved intent is a close that
+        // lands while WebKit's asynchronous `show` is settling: `show` reports
+        // invisible at first, which arms the detached-open grace window
+        // (`developerToolsDetachedOpenGracePeriod`, 0.35s), and a churn close
+        // inside it is undone by the after-attach restore.
+        let (panel, inspector) = makePanelWithInspector(showBehavior: .asynchronous)
         defer { closeBrowserPanel(panel) }
 
         XCTAssertTrue(panel.showDeveloperTools())
-        XCTAssertTrue(panel.isDeveloperToolsVisible())
+        XCTAssertEqual(inspector.showCount, 1)
+        // The restore bails while the open transition is in flight; the settle
+        // (0.15s) lands inside the grace window.
+        waitForDeveloperToolsTransitions(panel: panel) {
+            panel.isDeveloperToolsVisible()
+        }
         XCTAssertEqual(inspector.showCount, 1)
 
         // Simulate WebKit closing inspector during detach/reattach churn.
@@ -3684,7 +3794,12 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
         XCTAssertEqual(inspector.closeCount, 1)
 
         panel.restoreDeveloperToolsAfterAttachIfNeeded()
+        XCTAssertEqual(inspector.showCount, 2, "The restore must re-show an inspector WebKit closed while it was opening")
+        waitForDeveloperToolsTransitions(panel: panel) {
+            panel.isDeveloperToolsVisible()
+        }
         XCTAssertTrue(panel.isDeveloperToolsVisible())
+        XCTAssertTrue(panel.preferredDeveloperToolsVisible)
         XCTAssertEqual(inspector.showCount, 2)
     }
 
@@ -4383,7 +4498,7 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
         )
     }
 
-    func testVisibleReplacementLocalHostNormalizesBottomDockedInspectorFrames() {
+    func testVisibleReplacementLocalHostTakesOverPageWithoutReparentingDockedInspector() {
         let (panel, _) = makePanelWithInspector()
         defer { closeBrowserPanel(panel) }
         XCTAssertTrue(panel.showDeveloperTools())
@@ -4472,18 +4587,19 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
             panel.webView.superview === replacementSlot,
             "A visible replacement local host should take over the hosted page"
         )
-        XCTAssertTrue(
-            inspectorView.superview === replacementSlot,
-            "A visible replacement local host should move the DevTools companion views with the page"
+        // Since #4182 (814c93cefc5, "avoid moving inspector frontend wrappers")
+        // the local-host reparent never moves Web Inspector views: moving WebKit's
+        // inspector wrappers blanked or crashed the inspector on dock-back, so
+        // WebKit re-docks it itself. The page therefore must not keep the old
+        // slot's bottom-dock inset in the replacement slot.
+        XCTAssertFalse(
+            inspectorView.isDescendant(of: replacementSlot),
+            "The local-host reparent must leave Web Inspector views to WebKit"
         )
-        XCTAssertEqual(inspectorView.frame.minX, 0, accuracy: 0.5)
-        XCTAssertEqual(inspectorView.frame.minY, 0, accuracy: 0.5)
-        XCTAssertEqual(inspectorView.frame.width, replacementSlot.bounds.width, accuracy: 0.5)
-        XCTAssertEqual(inspectorView.frame.height, 72, accuracy: 0.5)
         XCTAssertEqual(panel.webView.frame.minX, 0, accuracy: 0.5)
-        XCTAssertEqual(panel.webView.frame.minY, 72, accuracy: 0.5)
+        XCTAssertEqual(panel.webView.frame.minY, 0, accuracy: 0.5)
         XCTAssertEqual(panel.webView.frame.width, replacementSlot.bounds.width, accuracy: 0.5)
-        XCTAssertEqual(panel.webView.frame.height, replacementSlot.bounds.height - 72, accuracy: 0.5)
+        XCTAssertEqual(panel.webView.frame.height, replacementSlot.bounds.height, accuracy: 0.5)
     }
 }
 
