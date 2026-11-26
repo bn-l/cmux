@@ -26,8 +26,24 @@ import re
 import select
 import socket
 import time
+import urllib.parse
 import uuid
 from typing import Any, Dict, List, Optional, Tuple, Union
+
+
+LOCAL_PAGE_MARKER = "cmux-local-test-page"
+
+
+def local_page_url(marker: str = LOCAL_PAGE_MARKER) -> str:
+    """A self-contained data: page for browser tests, so test builds open no network
+    connections. `marker` (letters, digits, '-') appears verbatim in the URL, for
+    wait-for-URL checks, and as the page title and heading."""
+    html = (
+        f"<!doctype html><html><head><title>{marker}</title></head>"
+        f"<body style='background:#f4f1ea;font:16px sans-serif'><h1>{marker}</h1>"
+        "<p>cmux browser test page</p></body></html>"
+    )
+    return "data:text/html;charset=utf-8," + urllib.parse.quote(html)
 
 
 class cmuxError(Exception):

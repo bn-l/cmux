@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from typing import Optional, List, Union
 
 sys.path.insert(0, str(Path(__file__).parent))
-from cmux import cmux, cmuxError
+from cmux import LOCAL_PAGE_MARKER, cmux, cmuxError, local_page_url
 
 SOCKET_PATH = os.environ.get("CMUX_SOCKET_PATH", "/tmp/cmux-debug.sock")
 HTML_REPORT = Path(__file__).parent / "visual_report.html"
@@ -592,7 +592,7 @@ def test_e14_browser_close_terminal(client: cmux) -> StateChange:
         command="new_pane --direction=right --type=browser; close_surface 0",
     )
     try:
-        _ = client.new_pane(direction="right", panel_type="browser", url="https://example.com")
+        _ = client.new_pane(direction="right", panel_type="browser", url=local_page_url())
         time.sleep(1.5)
     except Exception as e:
         change.error = f"Failed to create browser pane: {e}"
@@ -633,7 +633,7 @@ def test_e15_browser_close_browser(client: cmux) -> StateChange:
         command="new_pane --direction=right --type=browser; close_surface (last)",
     )
     try:
-        _ = client.new_pane(direction="right", panel_type="browser", url="https://example.com")
+        _ = client.new_pane(direction="right", panel_type="browser", url=local_page_url())
         time.sleep(1.5)
     except Exception as e:
         change.error = f"Failed to create browser pane: {e}"
@@ -837,13 +837,13 @@ def test_i21_browser_drag_split_right_wait_load(client: cmux) -> StateChange:
     """I21: Browser tab → navigate → drag-to-split right (wait for load)."""
     change = StateChange(
         name="Browser: Navigate Then Drag-To-Split Right (Wait Load)", group="I",
-        description="Create browser tab first, navigate to example.com, then move the tab into a right split.",
-        command="new_surface --type=browser; navigate <browser> https://example.com; drag_surface_to_split <browser> right",
+        description="Create browser tab first, navigate to a local data: page, then move the tab into a right split.",
+        command="new_surface --type=browser; navigate <browser> <local data: page>; drag_surface_to_split <browser> right",
     )
     try:
         browser_id = _create_browser_surface(client)
-        client.navigate(browser_id, "https://example.com")
-        wait_url_contains(client, browser_id, "example.com", timeout=10.0)
+        client.navigate(browser_id, local_page_url())
+        wait_url_contains(client, browser_id, LOCAL_PAGE_MARKER, timeout=10.0)
         time.sleep(0.6)
         change.before, change.before_state = capture(client, "i21_before_drag")
 
@@ -872,11 +872,11 @@ def test_i22_browser_drag_split_right_immediate(client: cmux) -> StateChange:
     change = StateChange(
         name="Browser: Drag-To-Split Right Immediately", group="I",
         description="Create browser tab first, start navigation, then drag-to-split right immediately (stress reparenting).",
-        command="new_surface --type=browser; navigate <browser> https://example.com; drag_surface_to_split <browser> right",
+        command="new_surface --type=browser; navigate <browser> <local data: page>; drag_surface_to_split <browser> right",
     )
     try:
         browser_id = _create_browser_surface(client)
-        client.navigate(browser_id, "https://example.com")
+        client.navigate(browser_id, local_page_url())
         time.sleep(0.1)
         change.before, change.before_state = capture(client, "i22_before_drag")
 
@@ -908,8 +908,8 @@ def test_i23_browser_drag_split_right_webview_focused(client: cmux) -> StateChan
     )
     try:
         browser_id = _create_browser_surface(client)
-        client.navigate(browser_id, "https://example.com")
-        wait_url_contains(client, browser_id, "example.com", timeout=10.0)
+        client.navigate(browser_id, local_page_url())
+        wait_url_contains(client, browser_id, LOCAL_PAGE_MARKER, timeout=10.0)
         time.sleep(0.4)
 
         client.focus_webview(browser_id)
@@ -946,8 +946,8 @@ def test_i24_browser_drag_split_right_focus_bounce(client: cmux) -> StateChange:
     )
     try:
         browser_id = _create_browser_surface(client)
-        client.navigate(browser_id, "https://example.com")
-        wait_url_contains(client, browser_id, "example.com", timeout=10.0)
+        client.navigate(browser_id, local_page_url())
+        wait_url_contains(client, browser_id, LOCAL_PAGE_MARKER, timeout=10.0)
         time.sleep(0.4)
 
         # Focus bounce
@@ -986,8 +986,8 @@ def test_i25_browser_drag_split_right_then_switch_panes(client: cmux) -> StateCh
     )
     try:
         browser_id = _create_browser_surface(client)
-        client.navigate(browser_id, "https://example.com")
-        wait_url_contains(client, browser_id, "example.com", timeout=10.0)
+        client.navigate(browser_id, local_page_url())
+        wait_url_contains(client, browser_id, LOCAL_PAGE_MARKER, timeout=10.0)
         time.sleep(0.4)
         change.before, change.before_state = capture(client, "i25_before_drag")
 
@@ -1021,11 +1021,11 @@ def test_i26_browser_drag_split_right_initial_url(client: cmux) -> StateChange:
     change = StateChange(
         name="Browser: Initial URL Then Drag-To-Split Right", group="I",
         description="Create browser tab with initial URL, then drag-to-split right (no explicit navigate).",
-        command="new_surface --type=browser --url=https://example.com; drag_surface_to_split <browser> right",
+        command="new_surface --type=browser --url=<local data: page>; drag_surface_to_split <browser> right",
     )
     try:
-        browser_id = _create_browser_surface(client, url="https://example.com")
-        wait_url_contains(client, browser_id, "example.com", timeout=10.0)
+        browser_id = _create_browser_surface(client, url=local_page_url())
+        wait_url_contains(client, browser_id, LOCAL_PAGE_MARKER, timeout=10.0)
         time.sleep(0.4)
         change.before, change.before_state = capture(client, "i26_before_drag")
 
@@ -1052,13 +1052,13 @@ def test_i27_browser_drag_split_right_after_reload(client: cmux) -> StateChange:
     """I27: Browser tab → navigate → reload → drag-to-split right."""
     change = StateChange(
         name="Browser: Reload Then Drag-To-Split Right", group="I",
-        description="Navigate to example.com, call browser_reload, then drag-to-split right.",
+        description="Navigate to a local data: page, call browser_reload, then drag-to-split right.",
         command="new_surface --type=browser; navigate; browser_reload; drag_surface_to_split right",
     )
     try:
         browser_id = _create_browser_surface(client)
-        client.navigate(browser_id, "https://example.com")
-        wait_url_contains(client, browser_id, "example.com", timeout=10.0)
+        client.navigate(browser_id, local_page_url())
+        wait_url_contains(client, browser_id, LOCAL_PAGE_MARKER, timeout=10.0)
         time.sleep(0.4)
 
         client.browser_reload(browser_id)
@@ -1094,8 +1094,8 @@ def test_i28_browser_drag_split_right_double_drag(client: cmux) -> StateChange:
     )
     try:
         browser_id = _create_browser_surface(client)
-        client.navigate(browser_id, "https://example.com")
-        wait_url_contains(client, browser_id, "example.com", timeout=10.0)
+        client.navigate(browser_id, local_page_url())
+        wait_url_contains(client, browser_id, LOCAL_PAGE_MARKER, timeout=10.0)
         time.sleep(0.4)
         change.before, change.before_state = capture(client, "i28_before_drag")
 

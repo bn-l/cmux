@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from cmux import cmux, cmuxError
+from cmux import cmux, cmuxError, local_page_url
 
 
 SOCKET_PATH = os.environ.get("CMUX_SOCKET_PATH", "/tmp/cmux-debug.sock")
@@ -205,7 +205,7 @@ def main() -> int:
 
         # Browser split should also avoid EmptyPanelView flashes.
         c.reset_empty_panel_count()
-        _browser_id = c.open_browser("https://example.com")
+        _browser_id = c.open_browser(local_page_url())
         time.sleep(0.4)
         flashes = c.empty_panel_count()
         if flashes != 0:

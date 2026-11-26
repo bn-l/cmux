@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from cmux import cmux, cmuxError
+from cmux import cmux, cmuxError, local_page_url
 
 
 SOCKET_PATH = os.environ.get("CMUX_SOCKET_PATH", "/tmp/cmux-debug.sock")
@@ -68,7 +68,7 @@ def main() -> int:
             c.select_workspace(workspace_id)
             time.sleep(0.3)
 
-            surface_id = c.new_surface(panel_type="browser", url="https://example.com")
+            surface_id = c.new_surface(panel_type="browser", url=local_page_url())
             _wait_until(
                 lambda: _surface_row(c, workspace_id, surface_id).get("type") == "browser",
                 timeout_s=5.0,
