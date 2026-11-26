@@ -27583,35 +27583,6 @@
         }
       }
     },
-    "browser.import.warning.keychainDecryptFailed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skipped %ld encrypted %@ cookies because %@ could not be unlocked from Keychain."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keychain から %3$@ を開けなかったため、暗号化された %2$@ のCookieを%1$ld件スキップしました。"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "키체인에서 %3$@을(를) 잠금 해제할 수 없어 암호화된 %2$@ 쿠키 %1$ld개를 건너뛰었습니다."
-          }
-        },
-        "uk": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Пропущено %ld зашифрованих cookies %@, оскільки %@ не вдалося розблокувати через Keychain."
-          }
-        }
-      }
-    },
     "browser.import.warning.noHistoryDatabase": {
       "extractionState": "manual",
       "localizations": {
