@@ -230,7 +230,6 @@ actor SSHPTYResizeMonitor {
             try CMUXCLI.authenticateSocketClientIfNeeded(
                 resizeClient,
                 explicitPassword: explicitPassword,
-                socketPath: socketPath,
                 responseTimeout: Self.resizeResponseTimeout
             )
             _ = try resizeClient.sendV2(
