@@ -59,9 +59,13 @@ final class GlobalSearchShortcutSettingsTests: XCTestCase {
         KeyboardShortcutSettings.setShortcut(.unbound, for: .globalSearch)
         SystemWideHotkeySettings.setShortcut(reservedShortcut)
 
+        // normalizedRecordedShortcutResult checks configured bindings before the
+        // system-wide reservation list, and Show/Hide All Windows shares the
+        // application context with Global Search, so the recorder names the
+        // conflicting action rather than reporting a generic system reservation.
         XCTAssertEqual(
             KeyboardShortcutSettings.Action.globalSearch.normalizedRecordedShortcutResult(reservedShortcut),
-            .rejected(.reservedBySystem)
+            .rejected(.conflictsWithAction(.showHideAllWindows))
         )
     }
 

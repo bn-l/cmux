@@ -1513,28 +1513,75 @@ final class TabManagerCloseCurrentTabSpamTests: XCTestCase {
         XCTAssertEqual(manager.tabs.count, 5, "Expected only one workspace to close after the first accepted confirmation")
     }
 
-    func testCloseWorkspaceEnqueuesTerminalRuntimeTeardownOffMainThread() {
+    func testCloseWorkspaceEnqueuesTerminalRuntimeTeardownOffMainThread() async throws {
         let manager = TabManager()
         let workspace = manager.addWorkspace()
         manager.selectWorkspace(workspace)
 
         guard let panelId = workspace.focusedPanelId,
-              let terminalPanel = workspace.terminalPanel(for: panelId) else {
+              let originalPanel = workspace.terminalPanel(for: panelId) else {
             XCTFail("Expected focused terminal panel")
             return
         }
 
-        let fakeSurface: ghostty_surface_t = UnsafeMutableRawPointer(bitPattern: 0x5282)!
-        terminalPanel.surface.installRuntimeSurfaceForTesting(fakeSurface)
+        // Other app-host tests can leave real native joins occupying the
+        // process-wide teardown slots. This test owns its teardown queue.
+        let base = GhosttyApp.terminalSurfaceRuntimeDependencies
+        let dependencies = TerminalSurfaceRuntimeDependencies(
+            registry: base.registry,
+            engine: base.engine,
+            viewProvider: base.viewProvider,
+            spawnPolicy: base.spawnPolicy,
+            byteTee: base.byteTee,
+            rendererRealization: base.rendererRealization,
+            hibernationRecorder: base.hibernationRecorder,
+            runtimeTeardown: TerminalSurfaceRuntimeTeardownCoordinator(),
+            restoreSpawnScheduler: base.restoreSpawnScheduler,
+            runtimeFilesystem: base.runtimeFilesystem,
+            sessionPortBase: base.sessionPortBase,
+            sessionPortRangeSize: base.sessionPortRangeSize,
+            scrollbackReplayEnvironmentKey: base.scrollbackReplayEnvironmentKey,
+            globalFontMagnificationPercent: base.globalFontMagnificationPercent
+        )
+        originalPanel.close()
+        let terminalPanel = TerminalPanel(
+            workspaceId: workspace.id,
+            surface: TerminalSurface(
+                id: panelId,
+                tabId: workspace.id,
+                context: GHOSTTY_SURFACE_CONTEXT_TAB,
+                configTemplate: nil,
+                runtimeSpawnPolicy: .pacedSessionRestore,
+                dependencies: dependencies
+            )
+        )
+        workspace.panels[panelId] = terminalPanel
+
+        // Workspace close captures scrollback before teardown. A fabricated
+        // pointer is correctly quarantined by that live-runtime read, so use
+        // a real registered surface to reach the native-free boundary.
+        await startRuntimeSurfaceForTeardownTest(terminalPanel.surface)
+        let runtimeSurface = try XCTUnwrap(terminalPanel.surface.surface)
+        let runtimeSurfaceBits = UInt(bitPattern: runtimeSurface)
         terminalPanel.surface.setNeedsConfirmCloseOverrideForTesting(true)
 
         let nativeFreeStarted = expectation(description: "native free started")
-        TerminalSurface.runtimeSurfaceFreeOverrideForTesting = { _ in
+        let previousFreeOverride = TerminalSurface.runtimeSurfaceFreeOverrideForTesting
+        TerminalSurface.runtimeSurfaceFreeOverrideForTesting = { surface in
+            guard UInt(bitPattern: surface) == runtimeSurfaceBits else {
+                if let previousFreeOverride {
+                    previousFreeOverride(surface)
+                } else {
+                    ghostty_surface_free(surface)
+                }
+                return
+            }
             XCTAssertFalse(Thread.isMainThread, "Native surface free must not run on the main thread")
             nativeFreeStarted.fulfill()
+            ghostty_surface_free(surface)
         }
         defer {
-            TerminalSurface.runtimeSurfaceFreeOverrideForTesting = nil
+            TerminalSurface.runtimeSurfaceFreeOverrideForTesting = previousFreeOverride
         }
 
         manager.confirmCloseHandler = { _, _, _ in true }
@@ -1544,7 +1591,23 @@ final class TabManagerCloseCurrentTabSpamTests: XCTestCase {
         XCTAssertFalse(manager.tabs.contains(where: { $0.id == workspace.id }))
         XCTAssertNil(terminalPanel.surface.surface)
 
-        wait(for: [nativeFreeStarted], timeout: 3.0)
+        await fulfillment(of: [nativeFreeStarted], timeout: 3.0)
+    }
+
+    /// Starts the panel's real runtime surface and waits for Ghostty to report it ready.
+    private func startRuntimeSurfaceForTeardownTest(_ surface: TerminalSurface) async {
+        guard !surface.hasLiveSurface else { return }
+        let previousReady = surface.onRuntimeReady
+        defer { surface.onRuntimeReady = previousReady }
+        let readiness = AsyncStream<Void> { continuation in
+            surface.onRuntimeReady = {
+                previousReady?()
+                continuation.yield()
+                continuation.finish()
+            }
+        }
+        surface.requestInputDemandSurfaceStartIfNeeded()
+        for await _ in readiness { break }
     }
 
     func testCloseCurrentTabSpamWithConfirmationDisabledClosesEveryRequestedWorkspace() {
@@ -2013,10 +2076,28 @@ final class TabManagerCloseCurrentPanelTests: XCTestCase {
             appDelegate.notificationStore = originalNotificationStore
         }
 
+        // A workspace's LAST surface is not closed by the shortcut at all: with
+        // the close-on-last-surface preference enabled (its default) the close
+        // is escalated to the window-close path, which a window-less test
+        // TabManager cannot perform, so nothing closes and nothing is cleared.
+        // Give the workspace a second surface so the shortcut closes the
+        // surface itself, which is what this test is about.
         guard let workspace = manager.selectedWorkspace,
-              let initialPanelId = workspace.focusedPanelId else {
-            XCTFail("Expected selected workspace and focused panel")
+              let paneId = workspace.bonsplitController.focusedPaneId,
+              let initialPanelId = workspace.focusedPanelId,
+              let initialTerminalPanel = workspace.terminalPanel(for: initialPanelId),
+              workspace.newTerminalSurface(inPane: paneId, focus: false) != nil else {
+            XCTFail("Expected workspace with two terminal surfaces")
             return
+        }
+        workspace.focusPanel(initialPanelId)
+        // Close confirmation is orthogonal to notification clearing, and the
+        // ambient warn-before-closing default would otherwise decide whether
+        // the surface closes at all.
+        initialTerminalPanel.surface.setNeedsConfirmCloseOverrideForTesting(false)
+        manager.confirmCloseHandler = { _, _, _ in
+            XCTFail("Close confirmation must not be required for this surface")
+            return false
         }
 
         store.addNotification(
