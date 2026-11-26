@@ -8221,7 +8221,20 @@ class TerminalController {
                 return
             }
 
-            window.makeFirstResponder(webView)
+            // The window's focus guard admits a webview once BrowserPanelView re-renders
+            // the newly focused panel and sets `allowsFirstResponderAcquisition`, a moment
+            // after focusPanel above. This request names the webview of the panel the
+            // workspace now focuses, so it takes first responder without waiting for that
+            // render, under the same rule the view applies (focused and not suppressed).
+            let workspaceFocusesPanel =
+                v2ResolveWorkspace(params: params, tabManager: tabManager)?.focusedPanelId == surfaceId
+            if workspaceFocusesPanel,
+               !browserPanel.shouldSuppressWebViewFocus(),
+               let cmuxWebView = webView as? CmuxWebView {
+                _ = cmuxWebView.withPointerFocusAllowance { window.makeFirstResponder(webView) }
+            } else {
+                window.makeFirstResponder(webView)
+            }
             if let fr = window.firstResponder as? NSView, fr.isDescendant(of: webView) {
                 result = .ok(["focused": true])
             } else {
