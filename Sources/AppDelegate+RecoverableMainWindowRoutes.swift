@@ -156,6 +156,15 @@ extension AppDelegate {
         return sortedRecoverableMainWindowRoutes().filter { validWindowIds.contains($0.windowId) }
     }
 
+    /// A recoverable route stands in for a main window whose context was lost while
+    /// the window is still on screen. Once that window has been ordered out (closed)
+    /// its lingering objects keep the route alive for teardown routing, but listing or
+    /// focusing it would resurrect a window the user closed.
+    func isPresentableUnregisteredMainWindow(_ window: NSWindow?) -> Bool {
+        guard let window else { return false }
+        return window.isVisible || window.isMiniaturized
+    }
+
     func listMainWindowSummaries() -> [MainWindowSummary] {
         var seen: Set<UUID> = []
         var summaries = liveRegisteredMainWindowRouteSnapshots().map { snapshot in
@@ -168,7 +177,8 @@ extension AppDelegate {
                 selectedWorkspaceId: snapshot.tabManager.selectedTabId
             )
         }
-        for snapshot in recoverableMainWindowRouteSnapshots() where seen.insert(snapshot.windowId).inserted {
+        for snapshot in recoverableMainWindowRouteSnapshots()
+        where isPresentableUnregisteredMainWindow(snapshot.window) && seen.insert(snapshot.windowId).inserted {
             summaries.append(
                 MainWindowSummary(
                     windowId: snapshot.windowId,
@@ -299,7 +309,8 @@ extension AppDelegate {
             )
         }
 
-        for snapshot in recoverableMainWindowRouteSnapshots() where seen.insert(snapshot.windowId).inserted {
+        for snapshot in recoverableMainWindowRouteSnapshots()
+        where isPresentableUnregisteredMainWindow(snapshot.window) && seen.insert(snapshot.windowId).inserted {
             results.append(
                 ScriptableMainWindowState(
                     windowId: snapshot.windowId,

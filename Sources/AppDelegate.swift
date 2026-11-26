@@ -5469,6 +5469,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func focusMainWindow(windowId: UUID) -> Bool {
         guard let window = windowForMainWindowId(windowId) else { return false }
+        // Without a registered context only an on-screen (recoverable) window may be
+        // focused; a closed window whose objects linger must not be brought back.
+        guard mainWindowContexts.values.contains(where: { $0.windowId == windowId })
+            || isPresentableUnregisteredMainWindow(window) else {
+            return false
+        }
         let didFocus = mainWindowVisibilityController.focus(window, reason: .focusMainWindow)
         if didFocus {
             publishCmuxWindowLifecycle(name: "window.focused", windowId: windowId, origin: "focus_request")
