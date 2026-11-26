@@ -7,6 +7,7 @@ import Testing
 @testable import cmux
 #endif
 
+@MainActor
 @Suite("Terminal scroll speed settings file", .serialized)
 struct TerminalScrollSpeedSettingsFileStoreTests {
     private let settingsFileBackupsDefaultsKey = "cmux.settingsFile.backups.v1"

@@ -84,6 +84,7 @@ struct WorkspaceIdentityColorTests {
     }
 }
 
+@MainActor
 @Suite("Workspace identity settings file", .serialized)
 struct WorkspaceIdentitySettingsFileTests {
     private let settingsFileBackupsDefaultsKey = "cmux.settingsFile.backups.v1"

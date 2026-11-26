@@ -10,6 +10,7 @@ import Testing
 @testable import cmux
 #endif
 
+@MainActor
 @Suite(.serialized)
 struct WindowTitleTemplateTests {
     private let backupsDefaultsKey = "cmux.settingsFile.backups.v1"
