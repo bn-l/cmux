@@ -74,9 +74,10 @@ enum UnitTestHostActivation {
 
 /// When the app hosts the cmuxTests unit tests, it runs against a throwaway
 /// home so no test reads or writes the developer's real files (cmux config and
-/// state, Ghostty config, Application Support, preferences). Foundation's home
-/// directory follows `CFFIXED_USER_HOME` (it ignores `HOME`); Ghostty and cmux
-/// look for config under `XDG_CONFIG_HOME`. `HOME` itself stays, for the shells
+/// state, Ghostty config, Application Support, preferences, Ghostty's crash
+/// dumps). Foundation's home directory follows `CFFIXED_USER_HOME` (it ignores
+/// `HOME`); Ghostty and cmux look for config under `XDG_CONFIG_HOME` and Ghostty
+/// writes state (crash dumps) under `XDG_STATE_HOME`. `HOME` itself stays, for the shells
 /// and git processes tests spawn. Tests that exercise these paths still point
 /// them at their own temp directories.
 enum UnitTestHostHome {
@@ -94,6 +95,7 @@ enum UnitTestHostHome {
         }
         setenv("CFFIXED_USER_HOME", home.path, 1)
         setenv("XDG_CONFIG_HOME", config.path, 1)
+        setenv("XDG_STATE_HOME", home.appendingPathComponent(".local/state", isDirectory: true).path, 1)
     }
 }
 
