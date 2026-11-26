@@ -35,6 +35,10 @@ enum CmuxMain {
             runSidebarInterpreterWorker()
             exit(0)
         }
+        if UnitTestHostActivation.isUnitTestHost {
+            // Before anything reads the home directory or preferences.
+            UnitTestHostHome.install()
+        }
         if UnitTestHostActivation.isBlocked {
             // Before SwiftUI starts the app, so the launch itself does not
             // bring the test host to the front.
@@ -66,6 +70,31 @@ enum UnitTestHostActivation {
 
     static let isBlocked: Bool = isUnitTestHost
         && ProcessInfo.processInfo.environment["CMUX_TEST_HOST_ALLOW_ACTIVATION"] != "1"
+}
+
+/// When the app hosts the cmuxTests unit tests, it runs against a throwaway
+/// home so no test reads or writes the developer's real files (cmux config and
+/// state, Ghostty config, Application Support, preferences). Foundation's home
+/// directory follows `CFFIXED_USER_HOME` (it ignores `HOME`); Ghostty and cmux
+/// look for config under `XDG_CONFIG_HOME`. `HOME` itself stays, for the shells
+/// and git processes tests spawn. Tests that exercise these paths still point
+/// them at their own temp directories.
+enum UnitTestHostHome {
+    static func install() {
+        let home = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent(
+                "cmux-unit-test-home-\(ProcessInfo.processInfo.processIdentifier)",
+                isDirectory: true
+            )
+        let config = home.appendingPathComponent(".config", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        } catch {
+            fatalError("Could not create the unit-test host home at \(home.path): \(error)")
+        }
+        setenv("CFFIXED_USER_HOME", home.path, 1)
+        setenv("XDG_CONFIG_HOME", config.path, 1)
+    }
 }
 
 struct cmuxApp: App {
