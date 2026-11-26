@@ -5,6 +5,9 @@ import Testing
 
 @Suite(.serialized)
 struct ClaudeHookSurfaceResolutionSwiftTests {
+    /// A leaked CMUX_SURFACE_ID that disagrees with the caller TTY inside the same
+    /// workspace loses once the Claude process (CMUX_CLAUDE_PID) is found in the TTY's
+    /// pane by system.top. Disagreement is exactly when the process walk must run.
     @Test func claudeSessionStartOverridesLeakedEnvSurfaceWithTTYBinding() throws {
         let context = try makeClaudeHookContext(name: "claude-leaked-surface")
         defer { context.cleanup() }
@@ -21,7 +24,9 @@ struct ClaudeHookSurfaceResolutionSwiftTests {
                 (ttySurfaceId, "surface:2", false),
             ],
             ttyName: ttyName,
-            ttySurfaceId: ttySurfaceId
+            ttySurfaceId: ttySurfaceId,
+            agentPID: 42_424,
+            agentPIDSurfaceId: ttySurfaceId
         )
 
         let environment = [
@@ -66,8 +71,8 @@ struct ClaudeHookSurfaceResolutionSwiftTests {
             "Claude visible status should also target the TTY surface, saw \(context.state.snapshot())"
         )
         #expect(
-            !context.state.snapshot().contains { $0.contains(#""method":"system.top""#) },
-            "Claude hooks with a TTY binding must not do a process snapshot; saw \(context.state.snapshot())"
+            context.state.snapshot().contains { $0.contains(#""method":"system.top""#) },
+            "A TTY that disagrees with the env surface must be confirmed by the process tree; saw \(context.state.snapshot())"
         )
     }
 

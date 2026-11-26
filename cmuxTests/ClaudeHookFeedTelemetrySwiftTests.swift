@@ -40,6 +40,10 @@ struct ClaudeHookFeedTelemetrySwiftTests {
             "CMUX_WORKSPACE_ID": workspaceID,
             "CMUX_SURFACE_ID": leakedSurfaceID,
             "CMUX_CLI_TTY_NAME": ttyName,
+            // The TTY disagrees with the leaked env surface, so routing asks system.top
+            // where this Claude process lives (a51a8863fa6); the mock places it in the
+            // TTY's pane.
+            "CMUX_CLAUDE_PID": "\(claudeFeedTestAgentPID)",
             "CMUX_CLAUDE_HOOK_STATE_PATH": root.appendingPathComponent("claude-hook-sessions.json").path,
             "CMUX_AGENT_LAUNCH_KIND": "claude",
             "CMUX_AGENT_LAUNCH_EXECUTABLE": "/usr/local/bin/claude",
@@ -235,12 +239,28 @@ private func response(
                 "surface_id": resolvedSurfaceID,
             ]],
         ])
+    case "system.top":
+        return v2Response(id: id, ok: true, result: [
+            "windows": [[
+                "workspaces": [[
+                    "id": workspaceID,
+                    "panes": [[
+                        "surfaces": [[
+                            "id": resolvedSurfaceID,
+                            "top_level_pids": [claudeFeedTestAgentPID],
+                        ]],
+                    ]],
+                ]],
+            ]],
+        ])
     case "surface.resume.set":
         return v2Response(id: id, ok: true, result: ["resume_binding": [:]])
     default:
         return v2Response(id: id, ok: false, error: ["code": "unrecognized_method", "message": method])
     }
 }
+
+private let claudeFeedTestAgentPID = 42_426
 
 private func makeSocketPath(_ name: String) -> String {
     let shortID = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(8)
