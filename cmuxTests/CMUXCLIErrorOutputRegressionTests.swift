@@ -667,15 +667,13 @@ import Testing
         let staleBundleIdentifier = "com.cmuxterm.app.debug.stale.theme"
         let targetBundleIdentifier = "com.cmuxterm.app.debug.active.theme"
         let reloadExpectation = expectation(description: "cmux themes set targets the resolved socket bundle")
-        let notificationQueue = OperationQueue()
-        notificationQueue.maxConcurrentOperationCount = 1
         let notificationLock = NSLock()
         var observedReloads: [(bundleIdentifier: String?, phase: String?, socketPath: String?)] = []
-        let observer = DistributedNotificationCenter.default().addObserver(
-            forName: Notification.Name("com.cmuxterm.themes.reload-config"),
-            object: nil,
-            queue: notificationQueue
-        ) { notification in
+        // Observe the way the app does (.deliverImmediately). The block-based observer
+        // uses the default .coalesce behavior, and NSApplication suspends distributed
+        // notifications while the test host is not the active app, so the reload sat
+        // undelivered until the 5 s wait expired.
+        let observer = ThemesReloadNotificationObserver { notification in
             let observedBundleIdentifier = notification.userInfo?["bundleIdentifier"] as? String
             guard observedBundleIdentifier == targetBundleIdentifier else { return }
             let observedPhase = notification.userInfo?["phase"] as? String
@@ -689,6 +687,13 @@ import Testing
             notificationLock.unlock()
             reloadExpectation.fulfill()
         }
+        DistributedNotificationCenter.default().addObserver(
+            observer,
+            selector: #selector(ThemesReloadNotificationObserver.received(_:)),
+            name: Notification.Name("com.cmuxterm.themes.reload-config"),
+            object: nil,
+            suspensionBehavior: .deliverImmediately
+        )
         defer {
             DistributedNotificationCenter.default().removeObserver(observer)
         }
@@ -1503,6 +1508,18 @@ import Testing
             .split(separator: "\n", omittingEmptySubsequences: false)
             .map(String.init)
             .dropLast())
+    }
+}
+
+private final class ThemesReloadNotificationObserver: NSObject {
+    private let handler: (Notification) -> Void
+
+    init(handler: @escaping (Notification) -> Void) {
+        self.handler = handler
+    }
+
+    @objc func received(_ notification: Notification) {
+        handler(notification)
     }
 }
 
