@@ -26,8 +26,8 @@ final class CloseWindowConfirmDialogUITests: XCTestCase {
 
         clickCancelOnCloseWindowAlert(app: app)
 
-        XCTAssertFalse(
-            isCloseWindowAlertPresent(app: app),
+        XCTAssertTrue(
+            waitForCloseWindowAlertToDismiss(app: app, timeout: 5.0),
             "Expected close window confirmation alert to dismiss after clicking Cancel"
         )
         XCTAssertTrue(app.windows.firstMatch.exists, "Expected the window to remain open after cancelling close")
@@ -111,11 +111,17 @@ final class CloseWindowConfirmDialogUITests: XCTestCase {
         let anyDialog = app.dialogs.firstMatch
         if anyDialog.exists, anyDialog.buttons["Cancel"].exists {
             anyDialog.buttons["Cancel"].firstMatch.click()
+            return
         }
+        XCTFail("No Cancel button found on the close window alert (sheet, dialog or alert)")
     }
 
     private func closeWindowDialog(app: XCUIApplication) -> XCUIElement {
-        app.dialogs.containing(.staticText, identifier: "Close window?").firstMatch
+        // runCmuxModalAlert shows the NSAlert as a sheet on the main window when there is
+        // one (XCUITest reports it as a sheet), else app-modal (a dialog).
+        let sheet = app.sheets.containing(.staticText, identifier: "Close window?").firstMatch
+        if sheet.exists { return sheet }
+        return app.dialogs.containing(.staticText, identifier: "Close window?").firstMatch
     }
 
     private func closeWindowAlert(app: XCUIApplication) -> XCUIElement {

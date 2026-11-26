@@ -606,6 +606,7 @@ final class CloseWorkspaceCmdDUITests: XCTestCase {
     private func waitForCloseWorkspaceAlert(app: XCUIApplication, timeout: TimeInterval) -> Bool {
         let expectation = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in
+                app.sheets.containing(.staticText, identifier: "Close workspace?").firstMatch.exists ||
                 app.dialogs.containing(.staticText, identifier: "Close workspace?").firstMatch.exists ||
                 app.alerts.containing(.staticText, identifier: "Close workspace?").firstMatch.exists ||
                 app.staticTexts["Close workspace?"].exists
@@ -627,6 +628,7 @@ final class CloseWorkspaceCmdDUITests: XCTestCase {
 
     // Must match the defaultValue for dialog.closeTab.title in TabManager.
     private func isCloseTabAlertPresent(app: XCUIApplication) -> Bool {
+        if app.sheets.containing(.staticText, identifier: "Close tab?").firstMatch.exists { return true }
         if app.dialogs.containing(.staticText, identifier: "Close tab?").firstMatch.exists { return true }
         if app.alerts.containing(.staticText, identifier: "Close tab?").firstMatch.exists { return true }
         return app.staticTexts["Close tab?"].exists
@@ -634,6 +636,11 @@ final class CloseWorkspaceCmdDUITests: XCTestCase {
 
     // Must match the defaultValue for dialog.closeTab.title in TabManager.
     private func clickCloseOnCloseTabAlert(app: XCUIApplication) {
+        let sheet = app.sheets.containing(.staticText, identifier: "Close tab?").firstMatch
+        if sheet.exists {
+            sheet.buttons["Close"].firstMatch.click()
+            return
+        }
         let dialog = app.dialogs.containing(.staticText, identifier: "Close tab?").firstMatch
         if dialog.exists {
             dialog.buttons["Close"].firstMatch.click()
@@ -649,7 +656,9 @@ final class CloseWorkspaceCmdDUITests: XCTestCase {
         let anyDialog = app.dialogs.firstMatch
         if anyDialog.exists, anyDialog.buttons["Close"].exists {
             anyDialog.buttons["Close"].firstMatch.click()
+            return
         }
+        XCTFail("No Close button found on the close tab alert (sheet, dialog or alert)")
     }
 
     private func waitForWindowCount(app: XCUIApplication, toBe count: Int, timeout: TimeInterval) -> Bool {
