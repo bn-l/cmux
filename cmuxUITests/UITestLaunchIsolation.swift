@@ -38,6 +38,16 @@ final class UITestLaunchIsolation: NSObject, XCTestObservation {
     }
 
     fileprivate func isolate(_ app: XCUIApplication) {
+        // The app recognizes a UI-test launch only by an XCTest variable or a
+        // CMUX_UI_TEST_-prefixed key. A test that set no such key launched an app
+        // that treated itself as a normal launch: it re-registered its bundle with
+        // LaunchServices and terminated every other running app with its bundle id
+        // (single-instance enforcement). The two classes that did this
+        // (SidebarResizeUITests, NewBrowserWorkspaceShortcutUITests) hung in launch
+        // for the full allowance in every run. This key makes the app skip that work.
+        if app.launchEnvironment["CMUX_UI_TEST_UNDER_XCTEST"] == nil {
+            app.launchEnvironment["CMUX_UI_TEST_UNDER_XCTEST"] = "1"
+        }
         guard app.launchEnvironment["CFFIXED_USER_HOME"] == nil else { return }
         let home = currentHome ?? makeHome()
         app.launchEnvironment["CFFIXED_USER_HOME"] = home.path
