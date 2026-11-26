@@ -90,6 +90,17 @@ def main() -> int:
             message="switcher query did not update to workspace token",
         )
 
+        # Surface rows join the results when the asynchronous search over the larger
+        # all-surfaces corpus finishes; until then the workspace row can show alone.
+        _wait_until(
+            lambda: any(
+                str((row or {}).get("command_id") or "").startswith("switcher.surface.")
+                for row in (_palette_results(client, window_id, limit=60).get("results") or [])
+            ),
+            timeout_s=8.0,
+            message="switcher results never produced a surface row for the query",
+        )
+
         rows = (_palette_results(client, window_id, limit=60).get("results") or [])
         if not rows:
             raise cmuxError("switcher returned no rows for token query")
