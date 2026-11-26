@@ -332,7 +332,9 @@ extension CLINotifyProcessIntegrationRegressionTests {
                 return self.malformedRequestResponse(raw: line)
             }
             let params = payload["params"] as? [String: Any] ?? [:]
-            if method != "workspace.remote.pty_attach_end" {
+            // Only the lifecycle-bearing methods carry the id; pty_resize and
+            // pty_attach_end do not (upstream's version of this test).
+            if method == "workspace.remote.pty_bridge" || method == "workspace.remote.pty_sessions" {
                 XCTAssertEqual(params["lifecycle_id"] as? String, lifecycleId)
             }
             switch method {
