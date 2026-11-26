@@ -5343,7 +5343,15 @@ final class Workspace: Identifiable, ObservableObject {
         var didRespawnTerminal = false
         let reconnectingSurfaceId: UUID?
         if let surfaceId {
-            guard panels[surfaceId] is TerminalPanel else { return false }
+            // Only a surface this workspace tracks as remote (live, disconnected
+            // placeholder, or awaiting a child-exit retry) may reconnect; an
+            // unrelated local terminal must not be turned into a remote session.
+            guard panels[surfaceId] is TerminalPanel,
+                  activeRemoteTerminalSurfaceIds.contains(surfaceId) ||
+                  remoteDisconnectPlaceholderPanelIds.contains(surfaceId) ||
+                  pendingRemoteTerminalChildExitSurfaceIds.contains(surfaceId) else {
+                return false
+            }
             reconnectingSurfaceId = surfaceId
         } else {
             reconnectingSurfaceId = remoteReconnectTerminalSurfaceId(requestedSurfaceId: nil)
