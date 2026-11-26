@@ -10963,7 +10963,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 return
             }
             panelsCancellable?.cancel()
+            // panelsPublisher is a CurrentValueSubject: it replays its value on
+            // subscribe. Without dropFirst that replay re-entered attemptFocus
+            // synchronously, which subscribed again, recursing until the main
+            // thread's stack overflowed whenever focus did not settle at once.
             panelsCancellable = workspace.panelsPublisher
+                .dropFirst()
                 .map { _ in () }
                 .sink { _ in attemptFocus() }
             guard let terminalPanel = workspace.terminalPanel(for: surfaceId) else {
