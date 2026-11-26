@@ -195,12 +195,25 @@ def main() -> int:
                 f"cmux ssh should emit a terminal command that launches the remote bootstrap over ssh: {ssh_terminal_command!r}",
             )
             ssh_startup_command = str(payload.get("ssh_startup_command") or "")
+            # The startup command is persisted in workspace metadata, so it is a self-contained
+            # `/bin/sh -c` wrapper (reusableShellStartupCommand, upstream 411130eff0d) that writes
+            # the base64-embedded script to a private mktemp file, runs it, and removes it.
             _must(
-                "cmux-ssh-startup-" in ssh_startup_command and ssh_startup_command.rstrip("'").endswith(".sh"),
+                ssh_startup_command.startswith("/bin/sh -c ")
+                and 'mktemp "${TMPDIR:-/tmp}/cmux-ssh-startup.XXXXXX"' in ssh_startup_command
+                and "trap '\"'\"'cmux_cleanup'\"'\"' EXIT HUP INT TERM" in ssh_startup_command,
                 f"cmux ssh should launch a generated startup script that preserves shell integration and cleanup: {ssh_startup_command!r}",
             )
-            _must(os.path.isfile(ssh_startup_command), f"cmux ssh startup script should exist on disk: {ssh_startup_command!r}")
-            ssh_startup_script = Path(ssh_startup_command).read_text()
+            startup_b64_match = re.search(r"printf %s '([A-Za-z0-9+/=]+)' \| base64 -d", ssh_startup_command)
+            _must(
+                startup_b64_match is not None,
+                f"cmux ssh startup command should embed the startup script as base64: {ssh_startup_command!r}",
+            )
+            ssh_startup_script = base64.b64decode(startup_b64_match.group(1)).decode("utf-8")
+            _must(
+                ssh_startup_script.startswith("#!/bin/sh\n"),
+                f"cmux ssh embedded startup script should be a POSIX sh script: {ssh_startup_script[:200]!r}",
+            )
             _must(
                 f"cmux_bootstrap_path=\"$HOME/.cmux/relay/{int(remote_relay_port)}.bootstrap.sh\"" in ssh_startup_script,
                 f"cmux ssh startup script should stage the remote bootstrap payload under ~/.cmux/relay: {ssh_startup_command!r}",
