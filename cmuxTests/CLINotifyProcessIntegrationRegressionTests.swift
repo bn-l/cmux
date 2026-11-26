@@ -3530,8 +3530,11 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         let createParams = try XCTUnwrap(params(for: "workspace.create", in: run.requests))
         let configureParams = try XCTUnwrap(params(for: "workspace.remote.configure", in: run.requests))
         let initialEnv = try XCTUnwrap(createParams["initial_env"] as? [String: String])
+        // ssh_options always carries cmux's connection-sharing defaults; the
+        // caller's agent socket must not turn into a ForwardAgent override.
+        let sshOptions = try XCTUnwrap(configureParams["ssh_options"] as? [String])
 
-        XCTAssertNil(configureParams["ssh_options"])
+        XCTAssertFalse(sshOptions.contains { $0.lowercased().hasPrefix("forwardagent") }, "ssh_options: \(sshOptions)")
         XCTAssertEqual(initialEnv["SSH_AUTH_SOCK"], agentSocketPath)
         XCTAssertEqual(configureParams["ssh_auth_sock"] as? String, agentSocketPath)
     }
