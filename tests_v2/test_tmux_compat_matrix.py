@@ -275,7 +275,9 @@ def main() -> int:
         _wait_for(lambda: _surface_has(c, ws, s1, buffer_token))
 
         respawn_token = f"TMUX_RESPAWN_{stamp}"
-        _run_cli(cli, ["respawn-pane", "--workspace", ws, "--surface", s1, "--command", f"echo {respawn_token}"])
+        # The respawned process is the surface's command, so a bare `echo` exits at once and
+        # closes the surface (wait-after-command is off) before its output can be read.
+        _run_cli(cli, ["respawn-pane", "--workspace", ws, "--surface", s1, "--command", f"sh -c 'echo {respawn_token}; sleep 30'"])
         _wait_for(lambda: _surface_has(c, ws, s1, respawn_token))
 
         msg = f"tmux-message-{stamp}"
