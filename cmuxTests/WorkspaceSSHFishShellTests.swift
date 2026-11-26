@@ -9,6 +9,10 @@ final class WorkspaceSSHFishShellTests: XCTestCase {
         func append(_ command: String) { lock.lock(); commands.append(command); lock.unlock() }
     }
 
+    /// With SSH connection sharing disabled, `cmux ssh` keeps the staged bootstrap
+    /// flow: an install hop followed by the interactive session hop. (With sharing
+    /// on, it authenticates in the foreground and attaches a persistent SSH PTY;
+    /// see ``testSSHPersistentPTYForegroundAuthLocalCommandRunsUnderFishLoginShell``.)
     @MainActor
     func testSSHBootstrapStartupCommandPassesRemoteInstallScriptAsSingleSSHCommand() throws {
         let cliPath = try bundledCLIPath()
@@ -86,6 +90,7 @@ final class WorkspaceSSHFishShellTests: XCTestCase {
                 "--name", "SSH Workspace",
                 "--port", "2222",
                 "--identity", "/Users/test/.ssh/id_ed25519",
+                "--ssh-option", "ControlMaster=no",
                 "--ssh-option", "ControlPath=/tmp/cmux-ssh-%C",
                 "--ssh-option", "StrictHostKeyChecking=accept-new",
                 "cmux-macmini",
@@ -105,7 +110,8 @@ final class WorkspaceSSHFishShellTests: XCTestCase {
         let createParams = try XCTUnwrap(requests.first { $0["method"] as? String == "workspace.create" }?["params"] as? [String: Any])
         let initialCommand = try XCTUnwrap(createParams["initial_command"] as? String)
         let configureParams = try XCTUnwrap(requests.first { $0["method"] as? String == "workspace.remote.configure" }?["params"] as? [String: Any])
-        let foregroundAuthToken = try XCTUnwrap(configureParams["foreground_auth_token"] as? String)
+        XCTAssertNil(configureParams["foreground_auth_token"], "Without connection sharing there is no deferred foreground auth")
+        XCTAssertNil(configureParams["persistent_daemon_slot"], "Without connection sharing the pane must not start a persistent SSH PTY")
 
         let fileManager = FileManager.default
         let tempRoot = fileManager.temporaryDirectory.appendingPathComponent("cmux-ssh-bootstrap-\(UUID().uuidString)")
@@ -116,33 +122,7 @@ final class WorkspaceSSHFishShellTests: XCTestCase {
         try fileManager.createDirectory(at: fakeBin, withIntermediateDirectories: true)
         defer { try? fileManager.removeItem(at: tempRoot) }
 
-        let fakeSSHScript = """
-        #!/bin/sh
-        "$CMUX_TEST_PYTHON3" - "$@" <<'PY'
-        import json
-        import os
-        import subprocess
-        import sys
-
-        args = sys.argv[1:]
-        with open(os.environ["CMUX_FAKE_SSH_LOG"], "a", encoding="utf-8") as handle:
-            handle.write(json.dumps(args) + "\\n")
-
-        local_command = None
-        for index, arg in enumerate(args):
-            if arg == "-o" and index + 1 < len(args) and args[index + 1].startswith("LocalCommand="):
-                local_command = args[index + 1].split("=", 1)[1]
-                break
-
-        if local_command:
-            local_command = local_command.replace("%%", "%")
-            subprocess.run([os.environ["CMUX_TEST_LOCAL_SHELL"], "-c", local_command], check=False, env=os.environ.copy())
-        PY
-        cat >/dev/null
-        exit 0
-        """
-        try fakeSSHScript.write(to: fakeSSH, atomically: true, encoding: .utf8)
-        try fileManager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fakeSSH.path)
+        try writeFakeSSH(at: fakeSSH)
 
         var startupEnvironment = ProcessInfo.processInfo.environment
         startupEnvironment["HOME"] = tempRoot.path
@@ -153,34 +133,6 @@ final class WorkspaceSSHFishShellTests: XCTestCase {
         startupEnvironment["CMUX_SOCKET_PATH"] = socketPath
         startupEnvironment["CMUX_WORKSPACE_ID"] = workspaceID
 
-        let foregroundAuthState = MockSocketServerState()
-        let foregroundAuthHandled = startMockServer(listenerFD: listenerFD, state: foregroundAuthState) { line in
-            guard let data = line.data(using: .utf8),
-                  let payload = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
-                  let id = payload["id"] as? String,
-                  let method = payload["method"] as? String,
-                  method == "workspace.remote.foreground_auth_ready" else {
-                return self.v2Response(
-                    id: "unknown",
-                    ok: false,
-                    error: ["code": "unexpected", "message": "Unexpected payload"]
-                )
-            }
-
-            return self.v2Response(
-                id: id,
-                ok: true,
-                result: [
-                    "workspace_id": workspaceID,
-                    "workspace_ref": workspaceRef,
-                    "remote": [
-                        "enabled": true,
-                        "state": "connecting",
-                    ],
-                ]
-            )
-        }
-
         let startupResult = runProcess(
             executablePath: "/bin/sh",
             arguments: ["-c", initialCommand],
@@ -188,7 +140,6 @@ final class WorkspaceSSHFishShellTests: XCTestCase {
             timeout: 5
         )
 
-        wait(for: [foregroundAuthHandled], timeout: 5)
         XCTAssertFalse(startupResult.timedOut, startupResult.stderr)
         XCTAssertEqual(startupResult.status, 0, startupResult.stderr)
 
@@ -206,8 +157,12 @@ final class WorkspaceSSHFishShellTests: XCTestCase {
         )
         let localCommand = String(localCommandArgument.dropFirst("LocalCommand=".count))
         XCTAssertTrue(
-            firstInvocation.contains(where: { $0.contains("LocalCommand=") && $0.contains("workspace.remote.foreground_auth_ready") }),
-            "Expected the bootstrap install SSH hop to signal foreground auth readiness via LocalCommand, saw \(firstInvocation)"
+            localCommand.contains("cli.ssh.handshake"),
+            "Expected the bootstrap install SSH hop to record connection timing via LocalCommand, saw \(firstInvocation)"
+        )
+        XCTAssertFalse(
+            localCommand.contains("workspace.remote.foreground_auth_ready"),
+            "Without connection sharing the install hop must not signal deferred foreground auth, saw \(localCommand)"
         )
         XCTAssertTrue(
             localCommand.hasPrefix("/bin/sh -c "),
@@ -282,16 +237,219 @@ final class WorkspaceSSHFishShellTests: XCTestCase {
             0,
             "Expected staged remote command wrapper to parse cleanly when the remote login shell is fish, stderr: \(remoteFishCommandCheck.stderr)"
         )
+    }
+
+    @MainActor
+    func testSSHPersistentPTYForegroundAuthLocalCommandRunsUnderFishLoginShell() throws {
+        let cliPath = try bundledCLIPath()
+        let python3Path = try requireExecutable(["/opt/homebrew/bin/python3", "/usr/local/bin/python3", "/usr/bin/python3"], name: "python3")
+        let fishExecutable = try requireExecutable(["/opt/homebrew/bin/fish", "/usr/local/bin/fish", "/usr/bin/fish", "/bin/fish"], name: "fish")
+        let socketPath = makeSocketPath("sshauth")
+        let listenerFD = try bindUnixSocket(at: socketPath)
+        let state = MockSocketServerState()
+        let workspaceID = "11111111-1111-1111-1111-111111111111"
+        let surfaceID = "33333333-3333-3333-3333-333333333333"
+        let workspaceRef = "workspace:8"
+
+        defer {
+            Darwin.close(listenerFD)
+            unlink(socketPath)
+        }
+
+        let serverHandled = startMockServer(listenerFD: listenerFD, state: state) { line in
+            guard let data = line.data(using: .utf8),
+                  let payload = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
+                  let id = payload["id"] as? String,
+                  let method = payload["method"] as? String else {
+                return self.v2Response(
+                    id: "unknown",
+                    ok: false,
+                    error: ["code": "unexpected", "message": "Unexpected payload"]
+                )
+            }
+
+            switch method {
+            case "workspace.create":
+                return self.v2Response(
+                    id: id,
+                    ok: true,
+                    result: ["workspace_id": workspaceID, "surface_id": surfaceID]
+                )
+            case "workspace.remote.configure":
+                return self.v2Response(
+                    id: id,
+                    ok: true,
+                    result: [
+                        "workspace_id": workspaceID,
+                        "workspace_ref": workspaceRef,
+                        "remote": ["enabled": true, "state": "connecting"],
+                    ]
+                )
+            default:
+                return self.v2Response(
+                    id: id,
+                    ok: false,
+                    error: ["code": "unexpected", "message": "Unexpected method \(method)"]
+                )
+            }
+        }
+
+        var environment = ProcessInfo.processInfo.environment
+        environment["CMUX_SOCKET_PATH"] = socketPath
+
+        let result = runProcess(
+            executablePath: cliPath,
+            arguments: [
+                "ssh",
+                "--no-focus",
+                "--port", "2222",
+                "--ssh-option", "ControlPath=/tmp/cmux-ssh-%C",
+                "cmux-macmini",
+            ],
+            environment: environment,
+            timeout: 5
+        )
+
+        wait(for: [serverHandled], timeout: 5)
+        XCTAssertFalse(result.timedOut, result.stderr)
+        XCTAssertEqual(result.status, 0, result.stderr)
+
+        let requests = try state.commands.map { line -> [String: Any] in
+            let data = try XCTUnwrap(line.data(using: .utf8))
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: data, options: []) as? [String: Any])
+        }
+        XCTAssertEqual(requests.compactMap { $0["method"] as? String }, ["workspace.create", "workspace.remote.configure"])
+        let createParams = try XCTUnwrap(requests.first { $0["method"] as? String == "workspace.create" }?["params"] as? [String: Any])
+        let initialCommand = try XCTUnwrap(createParams["initial_command"] as? String)
+        let configureParams = try XCTUnwrap(requests.first { $0["method"] as? String == "workspace.remote.configure" }?["params"] as? [String: Any])
+        let foregroundAuthToken = try XCTUnwrap(configureParams["foreground_auth_token"] as? String)
+        XCTAssertEqual(configureParams["preserve_after_terminal_exit"] as? Bool, true)
+
+        let fileManager = FileManager.default
+        let tempRoot = fileManager.temporaryDirectory.appendingPathComponent("cmux-ssh-auth-\(UUID().uuidString)")
+        let fakeBin = tempRoot.appendingPathComponent("bin")
+        let fakeSSHLog = tempRoot.appendingPathComponent("fake-ssh.jsonl")
+        try fileManager.createDirectory(at: fakeBin, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: tempRoot) }
+        try writeFakeSSH(at: fakeBin.appendingPathComponent("ssh"))
+
+        var startupEnvironment = ProcessInfo.processInfo.environment
+        startupEnvironment["HOME"] = tempRoot.path
+        startupEnvironment["PATH"] = "\(fakeBin.path):/usr/bin:/bin:/usr/sbin:/sbin"
+        startupEnvironment["CMUX_FAKE_SSH_LOG"] = fakeSSHLog.path
+        startupEnvironment["CMUX_TEST_PYTHON3"] = python3Path
+        startupEnvironment["CMUX_TEST_LOCAL_SHELL"] = fishExecutable
+        startupEnvironment["CMUX_SOCKET_PATH"] = socketPath
+        startupEnvironment["CMUX_WORKSPACE_ID"] = workspaceID
+        startupEnvironment["CMUX_SSH_RECONNECT_DELAY_SECONDS"] = "0"
+        // Without a terminal surface the startup stops right after the auth hop,
+        // before the PTY attach that would need a live cmux app.
+        startupEnvironment.removeValue(forKey: "CMUX_SURFACE_ID")
+        startupEnvironment.removeValue(forKey: "CMUX_BUNDLED_CLI_PATH")
+
+        let foregroundAuthState = MockSocketServerState()
+        let foregroundAuthHandled = startMockServer(listenerFD: listenerFD, state: foregroundAuthState) { line in
+            guard let data = line.data(using: .utf8),
+                  let payload = try? JSONSerialization.jsonObject(with: data, options: []) as? [String: Any],
+                  let id = payload["id"] as? String,
+                  payload["method"] as? String == "workspace.remote.foreground_auth_ready" else {
+                return self.v2Response(
+                    id: "unknown",
+                    ok: false,
+                    error: ["code": "unexpected", "message": "Unexpected payload"]
+                )
+            }
+            return self.v2Response(id: id, ok: true, result: ["workspace_id": workspaceID])
+        }
+
+        let startupResult = runProcess(
+            executablePath: "/bin/sh",
+            arguments: ["-c", initialCommand],
+            environment: startupEnvironment,
+            timeout: 10
+        )
+
+        wait(for: [foregroundAuthHandled], timeout: 5)
+        XCTAssertFalse(startupResult.timedOut, startupResult.stderr)
+        XCTAssertEqual(startupResult.status, 1, startupResult.stderr)
+        XCTAssertTrue(
+            startupResult.stderr.contains("[cmux] required terminal context missing for SSH PTY attach."),
+            "Expected the startup to reach the PTY attach stage after the auth hop, stderr: \(startupResult.stderr)"
+        )
+
+        let invocations = try String(contentsOf: fakeSSHLog, encoding: .utf8)
+            .split(separator: "\n")
+            .map { line -> [String] in
+                try XCTUnwrap(JSONSerialization.jsonObject(with: Data(line.utf8), options: []) as? [String])
+            }
+        let localCommandInvocations = invocations.filter { $0.contains { $0.hasPrefix("LocalCommand=") } }
+        XCTAssertEqual(localCommandInvocations.count, 1, "Expected exactly one foreground auth hop, saw \(invocations)")
+        let authInvocation = try XCTUnwrap(localCommandInvocations.first)
+        let destinationIndex = try XCTUnwrap(authInvocation.lastIndex(of: "cmux-macmini"))
+        XCTAssertEqual(authInvocation[authInvocation.index(before: destinationIndex)], "-T", "\(authInvocation)")
+        XCTAssertEqual(Array(authInvocation.suffix(from: authInvocation.index(after: destinationIndex))), ["true"])
+
+        let localCommandArgument = try XCTUnwrap(authInvocation.first { $0.hasPrefix("LocalCommand=") })
+        let localCommand = String(localCommandArgument.dropFirst("LocalCommand=".count))
+        XCTAssertTrue(
+            localCommand.contains("workspace.remote.foreground_auth_ready"),
+            "Expected the auth hop to signal foreground auth readiness via LocalCommand, saw \(localCommand)"
+        )
+        XCTAssertTrue(
+            localCommand.hasPrefix("/bin/sh -c "),
+            "Expected LocalCommand to force a POSIX shell so non-POSIX login shells such as fish can execute it, saw \(localCommand)"
+        )
+        let fishLocalCommandCheck = runProcess(
+            executablePath: fishExecutable,
+            arguments: ["-n", "-c", localCommand],
+            environment: ProcessInfo.processInfo.environment,
+            timeout: 5
+        )
+        XCTAssertEqual(
+            fishLocalCommandCheck.status,
+            0,
+            "Expected LocalCommand wrapper to parse cleanly when the user's login shell is fish, stderr: \(fishLocalCommandCheck.stderr)"
+        )
 
         XCTAssertEqual(foregroundAuthState.commands.count, 1)
-        let foregroundAuthPayloadData = try XCTUnwrap(foregroundAuthState.commands.first?.data(using: .utf8))
         let foregroundAuthPayload = try XCTUnwrap(
-            JSONSerialization.jsonObject(with: foregroundAuthPayloadData, options: []) as? [String: Any]
+            JSONSerialization.jsonObject(with: Data((foregroundAuthState.commands.first ?? "").utf8), options: []) as? [String: Any]
         )
-        XCTAssertEqual(foregroundAuthPayload["method"] as? String, "workspace.remote.foreground_auth_ready")
         let foregroundAuthParams = try XCTUnwrap(foregroundAuthPayload["params"] as? [String: Any])
         XCTAssertEqual(foregroundAuthParams["workspace_id"] as? String, workspaceID)
         XCTAssertEqual(foregroundAuthParams["foreground_auth_token"] as? String, foregroundAuthToken)
+    }
+
+    /// Fake `ssh` that logs its argv as JSON and runs any `LocalCommand` through
+    /// `$CMUX_TEST_LOCAL_SHELL`, as OpenSSH runs it through the user's login shell.
+    private func writeFakeSSH(at fakeSSH: URL) throws {
+        let fakeSSHScript = """
+        #!/bin/sh
+        "$CMUX_TEST_PYTHON3" - "$@" <<'PY'
+        import json
+        import os
+        import subprocess
+        import sys
+
+        args = sys.argv[1:]
+        with open(os.environ["CMUX_FAKE_SSH_LOG"], "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(args) + "\\n")
+
+        local_command = None
+        for index, arg in enumerate(args):
+            if arg == "-o" and index + 1 < len(args) and args[index + 1].startswith("LocalCommand="):
+                local_command = args[index + 1].split("=", 1)[1]
+                break
+
+        if local_command:
+            local_command = local_command.replace("%%", "%")
+            subprocess.run([os.environ["CMUX_TEST_LOCAL_SHELL"], "-c", local_command], check=False, env=os.environ.copy())
+        PY
+        cat >/dev/null
+        exit 0
+        """
+        try fakeSSHScript.write(to: fakeSSH, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fakeSSH.path)
     }
 
     private func makeSocketPath(_ name: String) -> String {
@@ -304,7 +462,7 @@ final class WorkspaceSSHFishShellTests: XCTestCase {
     }
 
     private func requireExecutable(_ candidates: [String], name: String) throws -> String {
-        guard let path = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { throw XCTSkip("\(name) is not installed") }
+        guard let path = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { throw NSError(domain: "WorkspaceSSHFishShellTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "\(name) is required by this test but is not installed (checked \(candidates))"]) }
         return path
     }
 
@@ -370,7 +528,7 @@ final class WorkspaceSSHFishShellTests: XCTestCase {
         var addr = sockaddr_un()
         addr.sun_family = sa_family_t(AF_UNIX)
         let maxPathLength = MemoryLayout.size(ofValue: addr.sun_path)
-        guard path.utf8.count < maxPathLength else { Darwin.close(fd); throw XCTSkip("Unix socket path too long for sockaddr_un: \(path)") }
+        guard path.utf8.count < maxPathLength else { Darwin.close(fd); throw NSError(domain: "WorkspaceSSHFishShellTests", code: 2, userInfo: [NSLocalizedDescriptionKey: "Unix socket path too long for sockaddr_un: \(path)"]) }
         path.withCString { ptr in
             withUnsafeMutablePointer(to: &addr.sun_path) { pathPtr in
                 let pathBuf = UnsafeMutableRawPointer(pathPtr).assumingMemoryBound(to: CChar.self)

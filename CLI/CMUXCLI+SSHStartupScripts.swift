@@ -420,7 +420,9 @@ extension CMUXCLI {
             "cmux_status=$?",
             "trap - EXIT HUP INT TERM",
             "cmux_cleanup",
-            "unset cmux_tmp cmux_status",
+            // Keep cmux_status set: `exit $cmux_status` on an unset variable is a
+            // bare `exit`, which reports the preceding `unset -f` (0) instead.
+            "unset cmux_tmp",
             "unset -f cmux_cleanup 2>/dev/null || true",
             "exit $cmux_status",
         ].joined(separator: "\n")

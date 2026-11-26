@@ -2132,9 +2132,18 @@ final class WorkspaceRemoteConnectionTests: XCTestCase {
     func testPersistentPTYBootstrapReinstallsOldDaemonMissingPTYCapability() throws {
         let previousAllowLocalBuild = getenv("CMUX_REMOTE_DAEMON_ALLOW_LOCAL_BUILD").map { String(cString: $0) }
         let previousDaemonBinary = getenv("CMUX_REMOTE_DAEMON_BINARY").map { String(cString: $0) }
+        // Upload a fake daemon instead of building one: a local build needs a `go`
+        // toolchain on the test machine's PATH, which this test must not depend on.
+        let fakeDaemonDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-fake-daemon-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: fakeDaemonDirectory, withIntermediateDirectories: true)
+        let fakeDaemon = fakeDaemonDirectory.appendingPathComponent("cmuxd-remote", isDirectory: false)
+        try Data("fake daemon".utf8).write(to: fakeDaemon)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeDaemon.path)
         setenv("CMUX_REMOTE_DAEMON_ALLOW_LOCAL_BUILD", "1", 1)
-        unsetenv("CMUX_REMOTE_DAEMON_BINARY")
+        setenv("CMUX_REMOTE_DAEMON_BINARY", fakeDaemon.path, 1)
         defer {
+            try? FileManager.default.removeItem(at: fakeDaemonDirectory)
             if let previousAllowLocalBuild {
                 setenv("CMUX_REMOTE_DAEMON_ALLOW_LOCAL_BUILD", previousAllowLocalBuild, 1)
             } else {
@@ -2186,17 +2195,8 @@ final class WorkspaceRemoteConnectionTests: XCTestCase {
                 return (status: 1, stdout: "", stderr: "intentional stop after capability reinstall")
             }
             if executableName == "go" {
-                if let outputFlagIndex = arguments.firstIndex(of: "-o"),
-                   outputFlagIndex + 1 < arguments.count {
-                    let outputURL = URL(fileURLWithPath: arguments[outputFlagIndex + 1], isDirectory: false)
-                    try? FileManager.default.createDirectory(
-                        at: outputURL.deletingLastPathComponent(),
-                        withIntermediateDirectories: true
-                    )
-                    try Data("fake daemon".utf8).write(to: outputURL)
-                    try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: outputURL.path)
-                }
-                return (status: 0, stdout: "", stderr: "")
+                XCTFail("the reinstall must upload CMUX_REMOTE_DAEMON_BINARY, not build with go")
+                return (status: 1, stdout: "", stderr: "unexpected go build")
             }
             XCTFail("unexpected executable \(executable)")
             return (status: 1, stdout: "", stderr: "unexpected executable")
@@ -6600,6 +6600,9 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
         let listenerFD = try bindUnixSocket(at: socketPath)
         let state = MockSocketServerState()
         let workspaceID = "11111111-1111-1111-1111-111111111111"
+        // The app's workspace.create reports the initial terminal surface; the
+        // persistent SSH PTY startup keys its session on it.
+        let surfaceID = "22222222-2222-2222-2222-222222222222"
         let workspaceRef = "workspace:7"
         let windowID = "22222222-2222-2222-2222-222222222222"
 
@@ -6627,6 +6630,7 @@ final class CLINotifyProcessIntegrationTests: XCTestCase {
                     ok: true,
                     result: [
                         "workspace_id": workspaceID,
+                        "surface_id": surfaceID,
                         "window_id": windowID,
                     ]
                 )

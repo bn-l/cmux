@@ -859,25 +859,24 @@ final class TerminalControllerSocketSecurityTests {
             let expectedMethods: Set<String> = [
                 "system.ping",
                 "system.capabilities",
-                "mobile.host.status",
-                "mobile.attach_ticket.create",
-                "mobile.workspace.list",
                 "workspace.list",
                 "workspace.create",
-                "mobile.terminal.create",
-                "terminal.create",
-                "mobile.terminal.input",
-                "terminal.input",
-                "mobile.terminal.replay",
-                "terminal.replay",
-                "mobile.terminal.viewport",
-                "terminal.viewport",
-                "mobile.events.subscribe",
-                "mobile.events.unsubscribe",
             ]
             XCTAssertTrue(
                 expectedMethods.isSubset(of: advertisedMethods),
                 "Missing capabilities: \(expectedMethods.subtracting(advertisedMethods).sorted())",
+                file: file,
+                line: line
+            )
+            // The mobile host (mobile.* and its terminal.* aliases) was removed from
+            // the fork in 7d4c316a6ab; nothing may advertise it.
+            let removedMobileAliases: Set<String> = ["terminal.create", "terminal.input", "terminal.replay", "terminal.viewport"]
+            let advertisedMobileMethods = advertisedMethods.filter {
+                $0.hasPrefix("mobile.") || removedMobileAliases.contains($0)
+            }
+            XCTAssertTrue(
+                advertisedMobileMethods.isEmpty,
+                "Removed mobile methods are still advertised: \(advertisedMobileMethods.sorted())",
                 file: file,
                 line: line
             )

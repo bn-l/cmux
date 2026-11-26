@@ -1,5 +1,8 @@
 import CmuxControlSocket
 import Foundation
+import os
+
+private let controlSidebarDirectoryLogger = Logger(subsystem: "com.cmuxterm.app", category: "control-sidebar")
 
 /// Shared resolution/scheduling twins for the `ControlSidebarContext`
 /// conformance split (`+ControlSidebarContext.swift` / `2` / `3`): byte-faithful
@@ -168,11 +171,19 @@ extension TerminalController {
         ) {
             guard let tabManager = AppDelegate.shared?.tabManagerFor(tabId: scope.workspaceID),
                   let tab = tabManager.tabs.first(where: { $0.id == scope.workspaceID }) else {
+                controlSidebarDirectoryLogger.warning(
+                    "report_pwd dropped: no tab manager owns workspace \(scope.workspaceID.uuidString, privacy: .public)"
+                )
                 return
             }
             let validSurfaceIds = Set(tab.panels.keys)
             tab.pruneSurfaceMetadata(validSurfaceIds: validSurfaceIds)
-            guard validSurfaceIds.contains(scope.panelID) else { return }
+            guard validSurfaceIds.contains(scope.panelID) else {
+                controlSidebarDirectoryLogger.warning(
+                    "report_pwd dropped: surface \(scope.panelID.uuidString, privacy: .public) is not in workspace \(scope.workspaceID.uuidString, privacy: .public)"
+                )
+                return
+            }
             self.controlSidebarApplyDirectoryReport(
                 tabManager: tabManager,
                 tab: tab,

@@ -3530,8 +3530,11 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         let createParams = try XCTUnwrap(params(for: "workspace.create", in: run.requests))
         let configureParams = try XCTUnwrap(params(for: "workspace.remote.configure", in: run.requests))
         let initialEnv = try XCTUnwrap(createParams["initial_env"] as? [String: String])
+        // ssh_options always carries cmux's connection-sharing defaults; the
+        // caller's agent socket must not turn into a ForwardAgent override.
+        let sshOptions = try XCTUnwrap(configureParams["ssh_options"] as? [String])
 
-        XCTAssertNil(configureParams["ssh_options"])
+        XCTAssertFalse(sshOptions.contains { $0.lowercased().hasPrefix("forwardagent") }, "ssh_options: \(sshOptions)")
         XCTAssertEqual(initialEnv["SSH_AUTH_SOCK"], agentSocketPath)
         XCTAssertEqual(configureParams["ssh_auth_sock"] as? String, agentSocketPath)
     }
@@ -3810,6 +3813,8 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         let listenerFD = try bindUnixSocket(at: socketPath)
         let bridge = try bindLoopbackTCP()
         let state = MockSocketServerState()
+        // The initial resize travels on its own socket connection (SSHPTYResizeMonitor).
+        let resizeObserved = DispatchSemaphore(value: 0)
         let workspaceId = "22222222-2222-2222-2222-222222222222"
         let surfaceId = "33333333-3333-3333-3333-333333333333"
         let sessionId = "ssh-\(workspaceId)-\(surfaceId)"
@@ -3821,7 +3826,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             unlink(socketPath)
         }
 
-        let socketHandled = startMockServer(listenerFD: listenerFD, state: state) { line in
+        let socketHandled = startMockServer(listenerFD: listenerFD, state: state, connectionCount: 2) { line in
             guard let payload = self.jsonObject(line),
                   let id = payload["id"] as? String,
                   let method = payload["method"] as? String else {
@@ -3845,6 +3850,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             case "workspace.remote.pty_resize":
                 XCTAssertEqual(params["attachment_token"] as? String, "attach-token")
                 XCTAssertEqual(params["surface_id"] as? String, surfaceId)
+                resizeObserved.signal()
                 return self.v2Response(id: id, ok: true, result: ["resized": true])
             case "workspace.remote.pty_sessions":
                 return self.v2Response(
@@ -3883,7 +3889,10 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
                 )
             }
         }
-        let bridgeHandled = startBridgeReadyThenCloseServer(listenerFD: bridge.fd)
+        let bridgeHandled = startBridgeReadyThenCloseServer(
+            listenerFD: bridge.fd,
+            waitBeforeClose: [resizeObserved]
+        )
 
         var environment = ProcessInfo.processInfo.environment
         environment["CMUX_SOCKET_PATH"] = socketPath
@@ -3919,6 +3928,8 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         let listenerFD = try bindUnixSocket(at: socketPath)
         let bridge = try bindLoopbackTCP()
         let state = MockSocketServerState()
+        // The initial resize travels on its own socket connection (SSHPTYResizeMonitor).
+        let resizeObserved = DispatchSemaphore(value: 0)
         let workspaceId = "22222222-2222-2222-2222-222222222222"
         let surfaceId = "33333333-3333-3333-3333-333333333333"
         let sessionId = "ssh-\(workspaceId)-\(surfaceId)"
@@ -3930,7 +3941,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             unlink(socketPath)
         }
 
-        let socketHandled = startMockServer(listenerFD: listenerFD, state: state) { line in
+        let socketHandled = startMockServer(listenerFD: listenerFD, state: state, connectionCount: 2) { line in
             guard let payload = self.jsonObject(line),
                   let id = payload["id"] as? String,
                   let method = payload["method"] as? String else {
@@ -3953,6 +3964,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
                 let params = payload["params"] as? [String: Any] ?? [:]
                 XCTAssertEqual(params["attachment_token"] as? String, "attach-token")
                 XCTAssertEqual(params["surface_id"] as? String, surfaceId)
+                resizeObserved.signal()
                 return self.v2Response(id: id, ok: true, result: ["resized": true])
             case "workspace.remote.pty_sessions":
                 return self.v2Response(
@@ -3985,7 +3997,10 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
                 )
             }
         }
-        let bridgeHandled = startBridgeReadyThenCloseServer(listenerFD: bridge.fd)
+        let bridgeHandled = startBridgeReadyThenCloseServer(
+            listenerFD: bridge.fd,
+            waitBeforeClose: [resizeObserved]
+        )
 
         var environment = ProcessInfo.processInfo.environment
         environment["CMUX_SOCKET_PATH"] = socketPath
@@ -4017,6 +4032,8 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         let listenerFD = try bindUnixSocket(at: socketPath)
         let bridge = try bindLoopbackTCP()
         let state = MockSocketServerState()
+        // The initial resize travels on its own socket connection (SSHPTYResizeMonitor).
+        let resizeObserved = DispatchSemaphore(value: 0)
         let workspaceId = "22222222-2222-2222-2222-222222222222"
         let sessionId = "ssh-manual-session"
         let token = "bridge-token"
@@ -4027,7 +4044,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             unlink(socketPath)
         }
 
-        let socketHandled = startMockServer(listenerFD: listenerFD, state: state) { line in
+        let socketHandled = startMockServer(listenerFD: listenerFD, state: state, connectionCount: 2) { line in
             guard let payload = self.jsonObject(line),
                   let id = payload["id"] as? String,
                   let method = payload["method"] as? String else {
@@ -4055,6 +4072,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             case "workspace.remote.pty_resize":
                 XCTAssertEqual(params["attachment_token"] as? String, "attach-token")
                 XCTAssertNil(params["surface_id"])
+                resizeObserved.signal()
                 return self.v2Response(id: id, ok: true, result: ["resized": true])
             case "workspace.remote.pty_sessions":
                 XCTAssertNil(params["surface_id"])
@@ -4073,7 +4091,10 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
                 )
             }
         }
-        let bridgeHandled = startBridgeReadyThenCloseServer(listenerFD: bridge.fd)
+        let bridgeHandled = startBridgeReadyThenCloseServer(
+            listenerFD: bridge.fd,
+            waitBeforeClose: [resizeObserved]
+        )
 
         var environment = ProcessInfo.processInfo.environment
         environment["CMUX_SOCKET_PATH"] = socketPath
@@ -4105,6 +4126,8 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         let listenerFD = try bindUnixSocket(at: socketPath)
         let bridge = try bindLoopbackTCP()
         let state = MockSocketServerState()
+        // The initial resize travels on its own socket connection (SSHPTYResizeMonitor).
+        let resizeObserved = DispatchSemaphore(value: 0)
         let workspaceId = "22222222-2222-2222-2222-222222222222"
         let surfaceId = "33333333-3333-3333-3333-333333333333"
         let sessionId = "ssh-\(workspaceId)-\(surfaceId)"
@@ -4116,7 +4139,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             unlink(socketPath)
         }
 
-        let socketHandled = startMockServer(listenerFD: listenerFD, state: state) { line in
+        let socketHandled = startMockServer(listenerFD: listenerFD, state: state, connectionCount: 2) { line in
             guard let payload = self.jsonObject(line),
                   let id = payload["id"] as? String,
                   let method = payload["method"] as? String else {
@@ -4139,6 +4162,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
                 let params = payload["params"] as? [String: Any] ?? [:]
                 XCTAssertEqual(params["attachment_token"] as? String, "attach-token")
                 XCTAssertEqual(params["surface_id"] as? String, surfaceId)
+                resizeObserved.signal()
                 return self.v2Response(id: id, ok: true, result: ["resized": true])
             case "workspace.remote.pty_sessions":
                 return self.v2Response(
@@ -4171,7 +4195,10 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
                 )
             }
         }
-        let bridgeHandled = startBridgeReadyThenResetAfterClientEOFServer(listenerFD: bridge.fd)
+        let bridgeHandled = startBridgeReadyThenResetAfterClientEOFServer(
+            listenerFD: bridge.fd,
+            waitBeforeClientEOF: [resizeObserved]
+        )
 
         var environment = ProcessInfo.processInfo.environment
         environment["CMUX_SOCKET_PATH"] = socketPath
@@ -4705,7 +4732,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         XCTAssertEqual(methods, ["workspace.remote.pty_bridge", "workspace.remote.pty_sessions", "workspace.remote.pty_attach_end"])
     }
 
-    func testSSHPTYAttachRequireExistingSessionNotFoundFailsWithoutWaitRetry() throws {
+    func testSSHPTYAttachSessionNotFoundFailsAfterOneRespawnAttempt() throws {
         let cliPath = try bundledCLIPath()
         let socketPath = makeSocketPath("sshreqmissing")
         let listenerFD = try bindUnixSocket(at: socketPath)
@@ -4731,7 +4758,6 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
                 XCTAssertEqual(params["workspace_id"] as? String, workspaceId)
                 XCTAssertEqual(params["session_id"] as? String, sessionId)
                 XCTAssertEqual(params["attachment_id"] as? String, surfaceId)
-                XCTAssertEqual(params["require_existing"] as? Bool, true)
                 return self.v2Response(
                     id: id,
                     ok: false,
@@ -4782,10 +4808,20 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
 
         wait(for: [socketHandled], timeout: 3)
         XCTAssertFalse(result.timedOut, result.stderr)
-        XCTAssertEqual(result.status, 1, result.stderr)
+        // A missing session is respawned once without --require-existing (#7366);
+        // when that attempt also finds no session, the attach fails with 253.
+        XCTAssertEqual(result.status, SSHPTYAttachExitCode.sessionNotFound.rawValue, result.stderr)
+        XCTAssertTrue(result.stderr.contains("remote session was lost; starting a new shell"), result.stderr)
         XCTAssertTrue(result.stderr.contains("persistent SSH PTY session is no longer running"), result.stderr)
         let methods = state.snapshot().compactMap { self.jsonObject($0)?["method"] as? String }
-        XCTAssertEqual(methods, ["workspace.remote.pty_bridge", "workspace.remote.pty_sessions", "workspace.remote.pty_attach_end"])
+        XCTAssertEqual(methods, ["workspace.remote.pty_bridge", "workspace.remote.pty_bridge", "workspace.remote.pty_sessions", "workspace.remote.pty_attach_end"])
+        let bridgeParameters = state.snapshot().compactMap { self.jsonObject($0) }
+            .filter { $0["method"] as? String == "workspace.remote.pty_bridge" }
+            .compactMap { $0["params"] as? [String: Any] }
+        XCTAssertEqual(bridgeParameters.compactMap { $0["require_existing"] as? Bool }, [true, false])
+        let lifecycleIDs = bridgeParameters.compactMap { $0["lifecycle_id"] as? String }
+        XCTAssertEqual(lifecycleIDs.count, 2)
+        XCTAssertEqual(Set(lifecycleIDs).count, 1, "Respawning a missing session must keep its logical generation")
     }
 
     func testSSHSessionListAllWorkspacesReportsQueryErrors() throws {
@@ -6022,121 +6058,6 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         XCTAssertEqual(
             state.commands.compactMap { self.jsonObject($0)?["method"] as? String },
             ["window.list"]
-        )
-    }
-
-    func testVMNewWindowFlagValidatesBeforeCreate() throws {
-        let cliPath = try bundledCLIPath()
-        let socketPath = makeSocketPath("vm-window-validate")
-        let listenerFD = try bindUnixSocket(at: socketPath)
-        let state = MockSocketServerState()
-        let missingWindowId = "11111111-1111-1111-1111-111111111111"
-
-        defer {
-            Darwin.close(listenerFD)
-            unlink(socketPath)
-        }
-
-        let serverHandled = startMockServer(listenerFD: listenerFD, state: state) { line in
-            guard let payload = self.jsonObject(line),
-                  let id = payload["id"] as? String,
-                  let method = payload["method"] as? String else {
-                return self.malformedRequestResponse(raw: line)
-            }
-
-            guard method == "window.list" else {
-                return self.v2Response(id: id, ok: false, error: ["code": "unexpected", "message": "unexpected method: \(method)"])
-            }
-            return self.v2Response(id: id, ok: true, result: ["windows": []])
-        }
-
-        var environment = ProcessInfo.processInfo.environment
-        environment["CMUX_SOCKET_PATH"] = socketPath
-
-        let result = runProcess(
-            executablePath: cliPath,
-            arguments: ["vm", "new", "--window", missingWindowId],
-            environment: environment,
-            timeout: 5
-        )
-
-        wait(for: [serverHandled], timeout: 5)
-        XCTAssertFalse(result.timedOut, result.stderr)
-        XCTAssertEqual(result.status, 1, result.stderr)
-        XCTAssertTrue(result.stderr.contains("Window not found: \(missingWindowId)"), result.stderr)
-        XCTAssertEqual(
-            state.commands.compactMap { self.jsonObject($0)?["method"] as? String },
-            ["window.list"]
-        )
-    }
-
-    func testVMNewWindowFlagAcceptsCaseInsensitiveUUID() throws {
-        let cliPath = try bundledCLIPath()
-        let socketPath = makeSocketPath("vm-window-case")
-        let listenerFD = try bindUnixSocket(at: socketPath)
-        let state = MockSocketServerState()
-        let listedWindowId = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
-        let requestedWindowId = listedWindowId.lowercased()
-
-        defer {
-            Darwin.close(listenerFD)
-            unlink(socketPath)
-        }
-
-        let serverHandled = startMockServer(listenerFD: listenerFD, state: state) { line in
-            guard let payload = self.jsonObject(line),
-                  let id = payload["id"] as? String,
-                  let method = payload["method"] as? String else {
-                return self.malformedRequestResponse(raw: line)
-            }
-
-            switch method {
-            case "window.list":
-                return self.v2Response(
-                    id: id,
-                    ok: true,
-                    result: [
-                        "windows": [
-                            [
-                                "id": listedWindowId,
-                                "ref": "window:1",
-                                "index": 0,
-                            ],
-                        ],
-                    ]
-                )
-            case "vm.create":
-                return self.v2Response(
-                    id: id,
-                    ok: true,
-                    result: [
-                        "id": "vm-test-case-window",
-                        "provider": "freestyle",
-                        "image": "default",
-                    ]
-                )
-            default:
-                return self.v2Response(id: id, ok: false, error: ["code": "unexpected", "message": "unexpected method: \(method)"])
-            }
-        }
-
-        var environment = ProcessInfo.processInfo.environment
-        environment["CMUX_SOCKET_PATH"] = socketPath
-
-        let result = runProcess(
-            executablePath: cliPath,
-            arguments: ["vm", "new", "--window", requestedWindowId, "--detach"],
-            environment: environment,
-            timeout: 5
-        )
-
-        wait(for: [serverHandled], timeout: 5)
-        XCTAssertFalse(result.timedOut, result.stderr)
-        XCTAssertEqual(result.status, 0, result.stderr)
-        XCTAssertTrue(result.stdout.contains("OK vm-test-case-window"), result.stdout)
-        XCTAssertEqual(
-            state.commands.compactMap { self.jsonObject($0)?["method"] as? String },
-            ["window.list", "vm.create"]
         )
     }
 
@@ -9036,9 +8957,15 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         }
         environment["CMUX_SOCKET_PATH"] = socketPath
         environment["HOME"] = homeURL.path
+        // Foundation expands `~` from the account record (or CFFIXED_USER_HOME),
+        // not $HOME, so CFFIXED_USER_HOME follows the (possibly overridden) HOME
+        // below. Drop the developer's agent socket; tests that need one pass
+        // SSH_AUTH_SOCK explicitly.
+        environment.removeValue(forKey: "SSH_AUTH_SOCK")
         for (key, value) in environmentOverrides {
             environment[key] = value
         }
+        environment["CFFIXED_USER_HOME"] = environment["HOME"]
 
         let commandArguments = jsonOutput
             ? ["--json", "--id-format", "uuids", "ssh", "example.test", "--no-focus"] + sshArguments
@@ -9157,7 +9084,9 @@ extension CLINotifyProcessIntegrationRegressionTests {
             .appendingPathComponent("cmux-spawn-id-e2e-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmpDir) }
-        let socketPath = tmpDir.appendingPathComponent("sock").path
+        // AF_UNIX sun_path holds 104 bytes and $TMPDIR alone can use most of it,
+        // so bind the control socket under a short /tmp path instead of tmpDir.
+        let socketPath = makeSocketPath("tmuxenv")
         let listenerFD = try bindUnixSocket(at: socketPath)
         defer { Darwin.close(listenerFD); unlink(socketPath) }
         let state = MockSocketServerState()

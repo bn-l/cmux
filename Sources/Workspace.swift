@@ -5343,7 +5343,15 @@ final class Workspace: Identifiable, ObservableObject {
         var didRespawnTerminal = false
         let reconnectingSurfaceId: UUID?
         if let surfaceId {
-            guard panels[surfaceId] is TerminalPanel else { return false }
+            // Only a surface this workspace tracks as remote (live, disconnected
+            // placeholder, or awaiting a child-exit retry) may reconnect; an
+            // unrelated local terminal must not be turned into a remote session.
+            guard panels[surfaceId] is TerminalPanel,
+                  activeRemoteTerminalSurfaceIds.contains(surfaceId) ||
+                  remoteDisconnectPlaceholderPanelIds.contains(surfaceId) ||
+                  pendingRemoteTerminalChildExitSurfaceIds.contains(surfaceId) else {
+                return false
+            }
             reconnectingSurfaceId = surfaceId
         } else {
             reconnectingSurfaceId = remoteReconnectTerminalSurfaceId(requestedSurfaceId: nil)
@@ -5517,7 +5525,7 @@ final class Workspace: Identifiable, ObservableObject {
         }
     }
 
-    private func trackRemoteTerminalSurface(_ panelId: UUID, preserveTrustedRemoteDirectory: Bool = false) {
+    func trackRemoteTerminalSurface(_ panelId: UUID, preserveTrustedRemoteDirectory: Bool = false) {
         let previousPresentedDirectory = presentedCurrentDirectory
         let existingDirectory = panelDirectories[panelId]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let removedTrustedDirectory: Bool
@@ -6112,7 +6120,11 @@ final class Workspace: Identifiable, ObservableObject {
             activeRemoteTerminalSessionCount = activeRemoteTerminalSurfaceIds.count
         }
         syncRemotePortScanTTYs()
-        disconnectRemoteConnectionAfterTerminalExit()
+        // A failed attach in one pane must not tear down sibling panes that still
+        // hold live remote sessions (same rule as markRemoteTerminalSessionEnded).
+        if activeRemoteTerminalSurfaceIds.isEmpty {
+            disconnectRemoteConnectionAfterTerminalExit()
+        }
         applyBrowserRemoteWorkspaceStatusToPanels()
         notifyPresentedCurrentDirectoryChanged(from: previousPresentedDirectory, force: removedTrustedDirectory)
     }
@@ -11069,7 +11081,8 @@ final class Workspace: Identifiable, ObservableObject {
         if let forkedPanel,
            remoteStartupCommand != nil,
            let workingDirectory {
-            updatePanelDirectory(panelId: forkedPanel.id, directory: workingDirectory)
+            // The fork pane is tracked as remote, where the local OSC 7 path is rejected.
+            updateRemotePanelDirectoryWithMetadata(panelId: forkedPanel.id, directory: workingDirectory)
         }
         if forkedPanel == nil, let zoomedPaneId {
             _ = bonsplitController.togglePaneZoom(inPane: zoomedPaneId)
