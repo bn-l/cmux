@@ -56,7 +56,7 @@ final class SettingsAutomationBehaviorUITests: SettingsUITestCase {
         static let passwordRowTitle = "Socket Password"
         static let passwordSubtitleUnset = "No password set. External clients will be blocked until one is configured."
         static let passwordSubtitleSet = "Stored in Application Support."
-        static let passwordSaved = "Saved."
+        static let passwordSaved = "Password saved."
 
         static let openAccessDialogTitle = "Enable full open access?"
         static let openAccessDialogConfirm = "Enable Full Open Access"
@@ -182,7 +182,7 @@ final class SettingsAutomationBehaviorUITests: SettingsUITestCase {
     /// the "Stored in Application Support." sentence. Both observable changes
     /// are driven by the same `socketPasswordModel` the runtime reads, so the
     /// subtitle change proves the value was actually stored.
-    func testSettingSocketPasswordShowsSavedStateAndStoredSubtitle() {
+    func testSettingSocketPasswordShowsSavedStateAndStoredSubtitle() throws {
         let app = makeLaunchedApp()
         let window = openAutomation(app)
         defer { closeSettings(app, window) }
@@ -211,9 +211,21 @@ final class SettingsAutomationBehaviorUITests: SettingsUITestCase {
         )
         setButton.click()
 
+        // The password must land in the test's isolated home, never in the
+        // user's real ~/.local/state/cmux (shared with their everyday cmux CLI).
+        let home = try XCTUnwrap(isolatedHome, "Settings tests must launch with an isolated home")
+        let passwordFile = home.appendingPathComponent(".local/state/cmux/socket-control-password")
+        XCTAssertTrue(
+            poll(timeout: 4.0) {
+                (try? String(contentsOf: passwordFile, encoding: .utf8))?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) == "hunter2"
+            },
+            "Expected the socket password at \(passwordFile.path) inside the isolated home"
+        )
+
         XCTAssertTrue(
             poll(timeout: 4.0) { window.staticTexts[L.passwordSaved].exists },
-            "A 'Saved.' status should appear after setting the password"
+            "A 'Password saved.' status should appear after setting the password"
         )
         XCTAssertTrue(
             poll(timeout: 2.0) { window.staticTexts[L.passwordSubtitleSet].exists },
@@ -234,8 +246,8 @@ final class SettingsAutomationBehaviorUITests: SettingsUITestCase {
 
         // The open-access warning must not be present before confirmation.
         XCTAssertFalse(
-            window.staticTexts.containing(
-                NSPredicate(format: "label BEGINSWITH %@", L.openAccessWarningPrefix)
+            window.staticTexts.matching(
+                NSPredicate(format: "label BEGINSWITH %@ OR value BEGINSWITH %@", L.openAccessWarningPrefix, L.openAccessWarningPrefix)
             ).firstMatch.waitForExistence(timeout: 1.0),
             "Open-access warning should be hidden in the default mode"
         )
@@ -245,9 +257,9 @@ final class SettingsAutomationBehaviorUITests: SettingsUITestCase {
         // Confirmation dialog appears.
         let confirmButton = requireElement(
             candidates: [
-                app.buttons[L.openAccessDialogConfirm],
-                window.buttons[L.openAccessDialogConfirm],
+                window.sheets.buttons[L.openAccessDialogConfirm],
                 app.sheets.buttons[L.openAccessDialogConfirm],
+                window.buttons[L.openAccessDialogConfirm],
             ],
             timeout: 4.0,
             description: "open-access confirmation dialog confirm button"
@@ -257,17 +269,17 @@ final class SettingsAutomationBehaviorUITests: SettingsUITestCase {
         // Cancel and assert the warning never appears (mode stayed gated).
         let cancelButton = requireElement(
             candidates: [
-                app.buttons[L.openAccessDialogCancel],
-                window.buttons[L.openAccessDialogCancel],
+                window.sheets.buttons[L.openAccessDialogCancel],
                 app.sheets.buttons[L.openAccessDialogCancel],
+                window.buttons[L.openAccessDialogCancel],
             ],
             timeout: 4.0,
             description: "open-access confirmation dialog cancel button"
         )
         cancelButton.click()
 
-        let warning = window.staticTexts.containing(
-            NSPredicate(format: "label BEGINSWITH %@", L.openAccessWarningPrefix)
+        let warning = window.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@ OR value BEGINSWITH %@", L.openAccessWarningPrefix, L.openAccessWarningPrefix)
         ).firstMatch
         XCTAssertFalse(
             warning.waitForExistence(timeout: 1.5),
@@ -288,17 +300,17 @@ final class SettingsAutomationBehaviorUITests: SettingsUITestCase {
 
         let confirmButton = requireElement(
             candidates: [
-                app.buttons[L.openAccessDialogConfirm],
-                window.buttons[L.openAccessDialogConfirm],
+                window.sheets.buttons[L.openAccessDialogConfirm],
                 app.sheets.buttons[L.openAccessDialogConfirm],
+                window.buttons[L.openAccessDialogConfirm],
             ],
             timeout: 4.0,
             description: "open-access confirmation dialog confirm button"
         )
         confirmButton.click()
 
-        let warning = window.staticTexts.containing(
-            NSPredicate(format: "label BEGINSWITH %@", L.openAccessWarningPrefix)
+        let warning = window.staticTexts.matching(
+            NSPredicate(format: "label BEGINSWITH %@ OR value BEGINSWITH %@", L.openAccessWarningPrefix, L.openAccessWarningPrefix)
         ).firstMatch
         XCTAssertTrue(
             poll(timeout: 4.0) { warning.exists },
@@ -345,33 +357,40 @@ final class SettingsAutomationBehaviorUITests: SettingsUITestCase {
         )
     }
 
-    /// Shared driver: defaults are all `false`, so the "off" subtitle must be
-    /// present initially; clicking the toggle must replace it with the "on"
-    /// subtitle.
+    /// Shared driver: the integration toggles all default ON
+    /// (`IntegrationsCatalogSection`: hooks run unless disabled), so the "on"
+    /// subtitle must be present initially; clicking the toggle must replace
+    /// it with the "off" subtitle, and clicking again must bring it back.
     private func assertToggleFlipsSubtitle(id: String, offSubtitle: String, onSubtitle: String) {
         let app = makeLaunchedApp()
         let window = openAutomation(app)
         defer { closeSettings(app, window) }
 
         XCTAssertTrue(
-            poll(timeout: 4.0) { window.staticTexts[offSubtitle].exists },
-            "\(id): off-state subtitle should be shown at the default (disabled) value"
+            poll(timeout: 4.0) { window.staticTexts[onSubtitle].exists },
+            "\(id): on-state subtitle should be shown at the default (enabled) value"
         )
         XCTAssertFalse(
-            window.staticTexts[onSubtitle].exists,
-            "\(id): on-state subtitle should not be shown before toggling"
+            window.staticTexts[offSubtitle].exists,
+            "\(id): off-state subtitle should not be shown before toggling"
         )
 
         let control = toggle(window, id: id)
         control.click()
 
         XCTAssertTrue(
-            poll(timeout: 4.0) { window.staticTexts[onSubtitle].exists },
-            "\(id): on-state subtitle should appear after enabling the toggle"
+            poll(timeout: 4.0) { window.staticTexts[offSubtitle].exists },
+            "\(id): off-state subtitle should appear after disabling the toggle"
         )
         XCTAssertTrue(
-            poll(timeout: 2.0) { !window.staticTexts[offSubtitle].exists },
-            "\(id): off-state subtitle should be gone after enabling the toggle"
+            poll(timeout: 2.0) { !window.staticTexts[onSubtitle].exists },
+            "\(id): on-state subtitle should be gone after disabling the toggle"
+        )
+
+        control.click()
+        XCTAssertTrue(
+            poll(timeout: 4.0) { window.staticTexts[onSubtitle].exists },
+            "\(id): on-state subtitle should return after re-enabling the toggle"
         )
     }
 
