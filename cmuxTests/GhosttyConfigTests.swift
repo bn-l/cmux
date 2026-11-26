@@ -1379,10 +1379,13 @@ final class GhosttyConfigTests: XCTestCase {
         process.executableURL = URL(fileURLWithPath: cliPath)
         process.arguments = arguments
         var environment = ProcessInfo.processInfo.environment
+        for key in Array(environment.keys) where key.hasPrefix("CMUX_") {
+            environment.removeValue(forKey: key)
+        }
         for (key, value) in overrides {
             environment[key] = value
         }
-        process.environment = environment
+        process.environment = cliTestIsolatedEnvironment(environment)
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = outputPipe
         process.standardError = outputPipe
@@ -1393,8 +1396,22 @@ final class GhosttyConfigTests: XCTestCase {
             return CLIResult(status: -1, output: String(describing: error), timedOut: false)
         }
 
+        // Drain the pipe while the CLI runs. `--json themes list` prints more than a pipe
+        // buffer holds (about 86 KB for the bundled Ghostty 1.4 themes); a CLI blocked on a
+        // full pipe never exits, so reading only after exit stalls until the timeout.
+        let outputLock = NSLock()
+        var outputData = Data()
+        let outputDrained = DispatchSemaphore(value: 0)
+        cliTestRunBlocking {
+            let data = outputPipe.fileHandleForReading.readDataToEndOfFile()
+            outputLock.lock()
+            outputData = data
+            outputLock.unlock()
+            outputDrained.signal()
+        }
+
         let exitSignal = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             process.waitUntilExit()
             exitSignal.signal()
         }
@@ -1404,11 +1421,11 @@ final class GhosttyConfigTests: XCTestCase {
             process.terminate()
             _ = exitSignal.wait(timeout: .now() + 1)
         }
+        _ = outputDrained.wait(timeout: .now() + 2)
 
-        let output = String(
-            data: outputPipe.fileHandleForReading.readDataToEndOfFile(),
-            encoding: .utf8
-        ) ?? ""
+        outputLock.lock()
+        let output = String(data: outputData, encoding: .utf8) ?? ""
+        outputLock.unlock()
         return CLIResult(status: process.terminationStatus, output: output, timedOut: timedOut)
     }
 
@@ -1539,107 +1556,143 @@ final class WindowChromeSeparatorColorTests: XCTestCase {
 
 @MainActor
 final class WorkspaceChromeColorTests: XCTestCase {
-    func testBonsplitChromeHexIncludesAlphaWhenTranslucent() {
-        let color = NSColor(
-            srgbRed: 17.0 / 255.0,
-            green: 34.0 / 255.0,
-            blue: 51.0 / 255.0,
-            alpha: 1.0
-        )
+    /// `#112233`, the terminal theme color every case starts from.
+    private let themeColor = NSColor(
+        srgbRed: 17.0 / 255.0,
+        green: 34.0 / 255.0,
+        blue: 51.0 / 255.0,
+        alpha: 1.0
+    )
 
-        let hex = Workspace.bonsplitChromeHex(backgroundColor: color, backgroundOpacity: 0.5)
-        XCTAssertEqual(hex, "#1122337F")
+    func testBonsplitChromeHexCompositesTranslucentThemeOverWindowBase() {
+        let hex = Workspace.bonsplitChromeHex(backgroundColor: themeColor, backgroundOpacity: 0.5)
+
+        // Chrome carries the rendered backdrop: the theme composited over the
+        // window base, with no alpha channel. The window root backdrop owns
+        // translucency, so an `#RRGGBBAA` hex would apply the opacity twice
+        // and Bonsplit would derive its tab glyphs from a color nobody sees.
+        XCTAssertEqual(hex.count, 7, "translucent themes must not leak alpha into chrome hex: \(hex)")
+        XCTAssertNotEqual(hex, "#112233")
+        XCTAssertEqual(
+            hex,
+            WindowAppearanceSnapshot.compositedTerminalColor(
+                backgroundColor: themeColor,
+                opacity: 0.5
+            ).hexString()
+        )
+        assertHex(hex, isBlendOf: themeColor, opacity: 0.5, over: .windowBackgroundColor)
     }
 
     func testBonsplitChromeHexOmitsAlphaWhenOpaque() {
-        let color = NSColor(
-            srgbRed: 17.0 / 255.0,
-            green: 34.0 / 255.0,
-            blue: 51.0 / 255.0,
-            alpha: 1.0
-        )
-
-        let hex = Workspace.bonsplitChromeHex(backgroundColor: color, backgroundOpacity: 1.0)
+        let hex = Workspace.bonsplitChromeHex(backgroundColor: themeColor, backgroundOpacity: 1.0)
         XCTAssertEqual(hex, "#112233")
     }
 
-    func testBonsplitChromeHexKeepsBackdropWhenSharingWindowBackdrop() {
-        let color = NSColor(
-            srgbRed: 17.0 / 255.0,
-            green: 34.0 / 255.0,
-            blue: 51.0 / 255.0,
-            alpha: 1.0
-        )
-
+    func testBonsplitChromeHexKeepsCompositedBackdropWhenSharingWindowBackdrop() {
         let hex = Workspace.bonsplitChromeHex(
-            backgroundColor: color,
+            backgroundColor: themeColor,
             backgroundOpacity: 0.5,
             sharesWindowBackdrop: true
         )
-        XCTAssertEqual(hex, "#1122337F")
+
+        XCTAssertEqual(hex.count, 7)
+        XCTAssertEqual(
+            hex,
+            Workspace.bonsplitChromeHex(backgroundColor: themeColor, backgroundOpacity: 0.5),
+            "sharing the window backdrop must not change the semantic chrome color"
+        )
+        assertHex(hex, isBlendOf: themeColor, opacity: 0.5, over: .windowBackgroundColor)
     }
 
     func testBonsplitChromeColorsKeepPaneClearWhenTerminalUsesHostLayerBackground() {
-        let color = NSColor(
-            srgbRed: 17.0 / 255.0,
-            green: 34.0 / 255.0,
-            blue: 51.0 / 255.0,
-            alpha: 1.0
-        )
-
         let colors = Workspace.bonsplitChromeColors(
-            backgroundColor: color,
+            backgroundColor: themeColor,
             backgroundOpacity: 0.5,
             renderingMode: .windowHostBackdrop
         )
 
-        XCTAssertEqual(colors.backgroundHex, "#1122337F")
-        XCTAssertEqual(colors.tabBarBackgroundHex, "#1122337F")
-        XCTAssertEqual(colors.splitButtonBackdropHex, "#1122337F")
+        let compositedHex = Workspace.bonsplitChromeHex(backgroundColor: themeColor, backgroundOpacity: 0.5)
+        assertHex(colors.backgroundHex, isBlendOf: themeColor, opacity: 0.5, over: .windowBackgroundColor)
+        XCTAssertEqual(colors.backgroundHex, compositedHex)
+        XCTAssertEqual(colors.tabBarBackgroundHex, compositedHex)
+        XCTAssertEqual(colors.splitButtonBackdropHex, compositedHex)
         XCTAssertEqual(colors.paneBackgroundHex, "#00000000")
     }
 
     func testBonsplitChromeColorsKeepSemanticBackgroundButClearLocalBackdropsWhenSharingWindowBackdrop() {
-        let color = NSColor(
-            srgbRed: 17.0 / 255.0,
-            green: 34.0 / 255.0,
-            blue: 51.0 / 255.0,
-            alpha: 1.0
-        )
-
         let colors = Workspace.bonsplitChromeColors(
-            backgroundColor: color,
+            backgroundColor: themeColor,
             backgroundOpacity: 0.5,
             sharesWindowBackdrop: true,
             renderingMode: .windowHostBackdrop
         )
 
-        XCTAssertEqual(colors.backgroundHex, "#1122337F")
+        assertHex(colors.backgroundHex, isBlendOf: themeColor, opacity: 0.5, over: .windowBackgroundColor)
+        XCTAssertEqual(
+            colors.backgroundHex,
+            Workspace.bonsplitChromeHex(backgroundColor: themeColor, backgroundOpacity: 0.5)
+        )
         XCTAssertEqual(colors.tabBarBackgroundHex, "#00000000")
         XCTAssertEqual(colors.splitButtonBackdropHex, "#00000000")
         XCTAssertEqual(colors.paneBackgroundHex, "#00000000")
     }
 
     func testBonsplitChromeColorsUseConfiguredPaneBorderColor() {
-        let color = NSColor(
-            srgbRed: 17.0 / 255.0,
-            green: 34.0 / 255.0,
-            blue: 51.0 / 255.0,
-            alpha: 1.0
-        )
-
         let colors = Workspace.bonsplitChromeColors(
-            backgroundColor: color,
+            backgroundColor: themeColor,
             backgroundOpacity: 0.5,
             renderingMode: .windowHostBackdrop,
             paneBorderColorHex: "#33AAFF"
         )
 
-        XCTAssertEqual(colors.backgroundHex, "#1122337F")
-        XCTAssertEqual(colors.tabBarBackgroundHex, "#1122337F")
-        XCTAssertEqual(colors.splitButtonBackdropHex, "#1122337F")
+        let compositedHex = Workspace.bonsplitChromeHex(backgroundColor: themeColor, backgroundOpacity: 0.5)
+        assertHex(colors.backgroundHex, isBlendOf: themeColor, opacity: 0.5, over: .windowBackgroundColor)
+        XCTAssertEqual(colors.backgroundHex, compositedHex)
+        XCTAssertEqual(colors.tabBarBackgroundHex, compositedHex)
+        XCTAssertEqual(colors.splitButtonBackdropHex, compositedHex)
         XCTAssertEqual(colors.paneBackgroundHex, "#00000000")
         XCTAssertEqual(colors.borderHex, "#33AAFF")
+    }
+
+    /// Checks an opaque `#RRGGBB` hex against an independent blend of `theme`
+    /// over `base`, so the composited contract is verified by arithmetic and
+    /// not only by the resolver under test. `hexString()` truncates channels
+    /// to whole bytes, so one byte of slack is allowed.
+    private func assertHex(
+        _ hex: String?,
+        isBlendOf theme: NSColor,
+        opacity: CGFloat,
+        over base: NSColor,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        guard let hex, hex.count == 7, let packed = UInt32(hex.dropFirst(), radix: 16),
+              let theme = theme.usingColorSpace(.sRGB),
+              let base = base.usingColorSpace(.sRGB) else {
+            XCTFail("expected an opaque #RRGGBB chrome hex, got \(hex ?? "nil")", file: file, line: line)
+            return
+        }
+        let actual: [CGFloat] = [
+            CGFloat((packed >> 16) & 0xFF),
+            CGFloat((packed >> 8) & 0xFF),
+            CGFloat(packed & 0xFF)
+        ]
+        let channels: [(KeyPath<NSColor, CGFloat>, String)] = [
+            (\.redComponent, "red"),
+            (\.greenComponent, "green"),
+            (\.blueComponent, "blue")
+        ]
+        for (index, (channel, name)) in channels.enumerated() {
+            let expected = (theme[keyPath: channel] * opacity + base[keyPath: channel] * (1 - opacity)) * 255
+            XCTAssertEqual(
+                actual[index],
+                expected,
+                accuracy: 1.01,
+                "\(name) channel of \(hex) is not the theme blended over the window base",
+                file: file,
+                line: line
+            )
+        }
     }
 }
 
@@ -4346,7 +4399,14 @@ final class GhosttyMouseFocusTests: XCTestCase {
 
         XCTAssertTrue(paths.contains(currentConfig.path))
         XCTAssertFalse(paths.contains(legacyConfig.path))
-        XCTAssertTrue(GhosttyApp.shouldApplyManagedDefaultAppearance(configPaths: paths))
+        // The scan list always starts with the user's XDG Ghostty configs. Judge the
+        // managed appearance from the fixture's app-support paths only, so a `theme`
+        // line in the developer's real ~/.config/ghostty/config cannot decide it.
+        let homeConfigPaths = ["~/.config/ghostty/config", "~/.config/ghostty/config.ghostty"]
+        XCTAssertEqual(Array(paths.prefix(homeConfigPaths.count)), homeConfigPaths)
+        let fixturePaths = Array(paths.dropFirst(homeConfigPaths.count))
+        XCTAssertTrue(fixturePaths.allSatisfy { $0.hasPrefix(appSupport.path + "/") }, "\(fixturePaths)")
+        XCTAssertTrue(GhosttyApp.shouldApplyManagedDefaultAppearance(configPaths: fixturePaths))
     }
 
     // MARK: shouldApplyManagedDefaultAppearance
