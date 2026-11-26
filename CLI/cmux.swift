@@ -1766,6 +1766,8 @@ final class SocketClient {
     private let path: String
     private var socketFD: Int32 = -1
     private var lastConfiguredReceiveTimeout: TimeInterval?
+    /// errno of the last failed SO_RCVTIMEO update, nil after a successful one.
+    private var lastReceiveTimeoutErrno: Int32?
     private var lastOperationTelemetry: CLISocketOperationTelemetry.State?
     private static let defaultResponseTimeoutSeconds: TimeInterval = 15.0
     private static let multilineResponseIdleTimeoutSeconds: TimeInterval = 0.12
@@ -1952,7 +1954,14 @@ final class SocketClient {
             operation.timeout = currentTimeout
             recordOperation(operation)
             if lastConfiguredReceiveTimeout != currentTimeout {
-                try configureReceiveTimeout(currentTimeout)
+                do {
+                    try configureReceiveTimeout(currentTimeout)
+                } catch where sawNewline && lastReceiveTimeoutErrno == EINVAL {
+                    // macOS rejects SO_RCVTIMEO with EINVAL once the peer has shut the
+                    // socket down. After a full line that means the server closed right
+                    // after replying: the reply is already buffered, and the reads below
+                    // return it and then EOF without needing the idle timeout.
+                }
             }
 
             var buffer = [UInt8](repeating: 0, count: 8192)
@@ -2454,9 +2463,11 @@ final class SocketClient {
         }
         guard result == 0 else {
             let errorCode = errno
+            lastReceiveTimeoutErrno = errorCode
             let reason = String(cString: strerror(errorCode))
             throw CLIError(message: "Failed to configure socket receive timeout (\(reason), errno \(errorCode))")
         }
+        lastReceiveTimeoutErrno = nil
         lastConfiguredReceiveTimeout = timeout
     }
 
