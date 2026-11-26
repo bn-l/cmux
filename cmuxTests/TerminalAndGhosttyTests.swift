@@ -2700,6 +2700,11 @@ final class TerminalNotificationDirectInteractionTests: XCTestCase {
             return
         }
 
+        // Let the runtime surface come up and the workspace's startup focus pass run
+        // first, so only the interaction below can clear the notification (as in
+        // upstream's version of this test).
+        waitForRuntimeSurface(terminalPanel.surface)
+        drainMainQueue()
         GhosttySurfaceScrollView.resetFlashCounts()
         AppFocusState.overrideIsFocused = true
         XCTAssertTrue(window.makeFirstResponder(surfaceView))
@@ -2794,6 +2799,8 @@ final class TerminalNotificationDirectInteractionTests: XCTestCase {
         hostedView.frame = contentView.bounds
         hostedView.autoresizingMask = [.width, .height]
         contentView.addSubview(hostedView)
+        hostedView.setVisibleInUI(true)
+        hostedView.setActive(true)
 
         let otherResponder = FocusProbeView(frame: NSRect(x: 0, y: 0, width: 40, height: 40))
         contentView.addSubview(otherResponder)
@@ -2818,7 +2825,12 @@ final class TerminalNotificationDirectInteractionTests: XCTestCase {
         )
         XCTAssertTrue(window.makeFirstResponder(surfaceView))
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-        XCTAssertTrue(surface.debugDesiredFocusState(), "Focused terminal should start with desired Ghostty focus")
+        // First-responder focus reaches the surface through the deferred main-actor
+        // scheduler; wait for it rather than sampling after a fixed spin (upstream).
+        XCTAssertTrue(
+            waitUntil(timeout: 2.0) { surface.debugDesiredFocusState() },
+            "Focused terminal should start with desired Ghostty focus"
+        )
 
         surface.releaseSurfaceForTesting()
         XCTAssertNil(surface.surface, "Expected runtime surface to be released for the regression setup")
