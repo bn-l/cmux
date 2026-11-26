@@ -101,6 +101,7 @@ final class SettingsBrowserBehaviorUITests: SettingsUITestCase {
             #"{"browserName":"Helium","profiles":["You","austin"]}"#
         app.launchEnvironment["CMUX_UI_TEST_BROWSER_IMPORT_DESTINATIONS"] = #"["Default"]"#
         app.launchEnvironment["CMUX_UI_TEST_BROWSER_IMPORT_MODE"] = "capture-only"
+        useIsolatedHome(for: app)
         launchAndActivate(app)
         XCTAssertTrue(
             waitForWindowCount(atLeast: 1, app: app, timeout: 8.0),
