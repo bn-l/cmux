@@ -171,6 +171,14 @@ struct GhosttyPhysicalInputFocusReassertionTests {
         hostedView.setVisibleInUI(true)
         hostedView.setActive(true)
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        // Runtime creation waits on the Claude command shim install (a detached
+        // utility task plus a main-actor hop); focus only reaches Ghostty once the
+        // runtime surface exists, so wait for it instead of one fixed 50 ms turn.
+        let deadline = ProcessInfo.processInfo.systemUptime + 5.0
+        while !surface.hasLiveSurface, ProcessInfo.processInfo.systemUptime < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        try #require(surface.hasLiveSurface, "Hosted terminal never created its runtime surface")
 
         return HostedTerminal(
             surface: surface,

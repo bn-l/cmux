@@ -303,19 +303,36 @@ struct TitlebarControlsSizingPolicyTests {
 
     @Test
     func testTitlebarControlsUseDeterministicContentSize() {
+        // The width is the larger of two requirements: the button row (pure geometry,
+        // pinned exactly below) and the rightmost shortcut-hint pill, which is measured
+        // with the system font. Those font metrics differ between macOS releases (this
+        // test used to pin 152/139; macOS 26 measures 149/136), so the hint side is taken
+        // from the hint planner and the reservation must equal the larger requirement
+        // exactly: no clipping on either side and no extra slack.
+        func hintRequirement(_ config: TitlebarControlsStyleConfig) -> CGFloat {
+            TitlebarControlsLayoutMetrics.hintLeadingPadding
+                + titlebarHintLayoutRightmostExtent(config: config)
+                + TitlebarControlsLayoutMetrics.hintShadowMargin
+        }
+
         let classicConfig = TitlebarControlsStyle.classic.config
         let classic = TitlebarControlsLayoutMetrics.contentSize(config: classicConfig)
         let classicRepeat = TitlebarControlsLayoutMetrics.contentSize(config: classicConfig)
         checkEqual(classic, classicRepeat)
-        checkEqual(classic.width, 152, accuracy: 0.001)
+        // 4 pt leading pad + 135 pt button row (ends at x=139) + 8 pt trailing hint inset.
+        checkEqual(TitlebarControlsHitRegions.buttonXRanges(config: classicConfig).last?.upperBound, 139)
+        checkEqual(classic.width, max(147, hintRequirement(classicConfig)), accuracy: 0.001)
         checkEqual(classic.height, WindowChromeMetrics.appTitlebarHeight, accuracy: 0.001)
 
         let compactConfig = TitlebarControlsStyle.compact.config
         let compact = TitlebarControlsLayoutMetrics.contentSize(config: compactConfig)
         let compactRepeat = TitlebarControlsLayoutMetrics.contentSize(config: compactConfig)
         checkEqual(compact, compactRepeat)
-        checkEqual(compact.width, 139, accuracy: 0.001)
+        // 4 pt leading pad + 121 pt button row (ends at x=125) + 8 pt trailing hint inset.
+        checkEqual(TitlebarControlsHitRegions.buttonXRanges(config: compactConfig).last?.upperBound, 125)
+        checkEqual(compact.width, max(133, hintRequirement(compactConfig)), accuracy: 0.001)
         checkEqual(compact.height, WindowChromeMetrics.appTitlebarHeight, accuracy: 0.001)
+        checkTrue(classic.width > compact.width, "classic controls must reserve more room than compact")
     }
 
     @Test
