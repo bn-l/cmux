@@ -591,7 +591,7 @@ final class SplitCloseRightBlankRegressionUITests: XCTestCase {
         }
 
         if let setupError = data["setupError"], !setupError.isEmpty {
-            XCTFail("Test setup failed: \(setupError)")
+            XCTFail("Test setup failed: \(setupError) data=\(data)")
             return
         }
 
@@ -647,7 +647,7 @@ final class SplitCloseRightBlankRegressionUITests: XCTestCase {
             return
         }
         if let setupError = data["setupError"], !setupError.isEmpty {
-            XCTFail("Test setup failed: \(setupError)")
+            XCTFail("Test setup failed: \(setupError) data=\(data)")
             return
         }
 
@@ -690,7 +690,7 @@ final class SplitCloseRightBlankRegressionUITests: XCTestCase {
             return
         }
         if let setupError = data["setupError"], !setupError.isEmpty {
-            XCTFail("Test setup failed: \(setupError)")
+            XCTFail("Test setup failed: \(setupError) data=\(data)")
             return
         }
 
@@ -728,7 +728,7 @@ final class SplitCloseRightBlankRegressionUITests: XCTestCase {
             return
         }
         if let setupError = data["setupError"], !setupError.isEmpty {
-            XCTFail("Test setup failed: \(setupError)")
+            XCTFail("Test setup failed: \(setupError) data=\(data)")
             return
         }
 
@@ -772,7 +772,7 @@ final class SplitCloseRightBlankRegressionUITests: XCTestCase {
             return
         }
         if let setupError = data["setupError"], !setupError.isEmpty {
-            XCTFail("Test setup failed: \(setupError)")
+            XCTFail("Test setup failed: \(setupError) data=\(data)")
             return
         }
 
@@ -817,7 +817,7 @@ final class SplitCloseRightBlankRegressionUITests: XCTestCase {
             return
         }
         if let setupError = data["setupError"], !setupError.isEmpty {
-            XCTFail("Test setup failed: \(setupError)")
+            XCTFail("Test setup failed: \(setupError) data=\(data)")
             return
         }
 
@@ -860,7 +860,7 @@ final class SplitCloseRightBlankRegressionUITests: XCTestCase {
             return
         }
         if let setupError = data["setupError"], !setupError.isEmpty {
-            XCTFail("Test setup failed: \(setupError)")
+            XCTFail("Test setup failed: \(setupError) data=\(data)")
             return
         }
 

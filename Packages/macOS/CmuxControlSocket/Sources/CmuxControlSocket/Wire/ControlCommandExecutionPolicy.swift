@@ -113,7 +113,7 @@ public enum ControlCommandExecutionPolicy: Sendable, Equatable {
         "remote.tmux.attach",
         "remote.tmux.detach",
         "remote.tmux.state",
-        "remote.tmux.mirror", "remote.tmux.window", "remote.tmux.pane_grids",
+        "remote.tmux.mirror", "remote.tmux.pane_grids",
         "sidebar.custom.validate",
         "sidebar.custom.reload",
         "sidebar.custom.select",
