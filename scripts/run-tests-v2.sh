@@ -11,6 +11,9 @@ set -euo pipefail
 # other socket, and it scrubs every inherited CMUX_*/CLAUDE*/GHOSTTY_* variable so
 # a run started from inside a cmux terminal cannot reach the outer app.
 #
+# SSH tests: the docker ones start their own sshd container; the rest need a host in
+# CMUX_SSH_TEST_HOST (with CMUX_SSH_TEST_PORT/_IDENTITY/_OPTIONS), which is passed through.
+#
 # Usage: ./scripts/run-tests-v2.sh [--suite tests_v2|tests] [--tag <tag>] [--derived-data <path>] [--no-build] [test files ...]
 #   --suite <dir>           Suite whose cmux.py client bootstraps the app and whose
 #                           test_*.py run by default (default: tests_v2).
@@ -47,7 +50,7 @@ while [ "$#" -gt 0 ]; do
       shift 2
       ;;
     -h|--help)
-      sed -n '2,22p' "$0"
+      sed -n '2,25p' "$0"
       exit 0
       ;;
     *)
@@ -80,10 +83,12 @@ BUNDLE_ID="com.cmuxterm.app.debug.${TAG_ID}"
 APP_LOG="/tmp/cmux-tests-v2-${TAG_SLUG}.log"
 
 # Remove every inherited cmux/Claude/Ghostty variable from the app and test environments.
+# CMUX_SSH_TEST_* stay: they are inputs the caller sets for the SSH tests (the host to
+# connect to), never context inherited from a cmux terminal.
 SCRUB=()
 while IFS= read -r name; do
   SCRUB+=(-u "$name")
-done < <(env | grep -E -o '^(CMUX|CLAUDE|GHOSTTY)[A-Za-z0-9_]*=' | sed 's/=$//')
+done < <(env | grep -E -o '^(CMUX|CLAUDE|GHOSTTY)[A-Za-z0-9_]*=' | grep -v '^CMUX_SSH_TEST_' | sed 's/=$//')
 scrubbed() {
   env ${SCRUB[@]+"${SCRUB[@]}"} "$@"
 }
@@ -98,6 +103,18 @@ if [ ! -x "$EXE" ]; then
 fi
 
 APP_PID=""
+
+# A tagged build launched by reload.sh or `open` gets the dev-only environment from its
+# Info.plist LSEnvironment; this script execs the binary directly, so it passes the part
+# the tests need itself. Without CMUX_REMOTE_DAEMON_ALLOW_LOCAL_BUILD a Debug build has no
+# cmuxd-remote for the remote host ("does not include a verified cmuxd-remote manifest"),
+# so every SSH test that needs the remote daemon fails. The app's throwaway HOME would
+# give that `go build` an empty module and build cache on every launch, so the build
+# reads the developer's Go module cache and keeps its build cache in a runner-owned dir.
+APP_DEV_ENV=(CMUX_REMOTE_DAEMON_ALLOW_LOCAL_BUILD=1 CMUXTERM_REPO_ROOT="$PWD")
+if command -v go >/dev/null 2>&1; then
+  APP_DEV_ENV+=(GOMODCACHE="$(go env GOMODCACHE)" GOCACHE="${TMPDIR:-/tmp}/cmux-tests-v2-gocache")
+fi
 
 # PIDs of this tag's app executable, matched by its full path (never by process name).
 own_app_pids() {
@@ -147,6 +164,7 @@ launch_and_wait() {
   TEST_HOME="$(mktemp -d /tmp/cmux-tests-v2-home.XXXXXX)"
   HOME="$TEST_HOME" CFFIXED_USER_HOME="$TEST_HOME" XDG_CONFIG_HOME="$TEST_HOME/.config" \
     ZDOTDIR="$TEST_ZDOTDIR" scrubbed CMUX_TAG="$TAG_SLUG" CMUX_UI_TEST_MODE=1 \
+    ${APP_DEV_ENV[@]+"${APP_DEV_ENV[@]}"} \
     "$EXE" -socketControlMode full >"$APP_LOG" 2>&1 &
   APP_PID=$!
 
