@@ -716,28 +716,32 @@ def main() -> int:
                 "up": "down",
                 "down": "up",
             }[resize_direction]
-            expected_sign_by_direction = {
-                resize_direction: +1,
-                opposite_direction: -1,
-            }
+            # pane.resize moves the border on the named side of the given pane, so the target
+            # pane can only grow through its shared border (`resize_direction`); a pane has no
+            # border on its outer side ("Pane has no adjacent border in direction ..."). The
+            # target shrinks when the neighbouring pane grows through the same border.
+            other_pane_ids = [pid for pid in pane_ids if pid != pane_id]
+            _must(len(other_pane_ids) == 1, f"expected exactly one neighbouring pane after cmd+d: {pane_ids}")
+            neighbour_pane_id = other_pane_ids[0]
 
-            resize_sequence = [resize_direction, opposite_direction] * 8
+            # (pane to resize, direction, expected sign of the target pane's extent change)
+            resize_sequence = [(pane_id, resize_direction, +1), (neighbour_pane_id, opposite_direction, -1)] * 8
             current_extent = _pane_extent(client, pane_id, resize_axis)
-            for index, direction in enumerate(resize_sequence, start=1):
+            for index, (resized_pane_id, direction, expected_sign) in enumerate(resize_sequence, start=1):
                 resize_result = client._call(
                     "pane.resize",
                     {
                         "workspace_id": workspace_id,
-                        "pane_id": pane_id,
+                        "pane_id": resized_pane_id,
                         "direction": direction,
                         "amount": 80,
                     },
                 ) or {}
                 _must(
-                    str(resize_result.get("pane_id") or "") == pane_id,
+                    str(resize_result.get("pane_id") or "") == resized_pane_id,
                     f"pane.resize response missing expected pane_id: {resize_result}",
                 )
-                if expected_sign_by_direction[direction] > 0:
+                if expected_sign > 0:
                     _wait_for(lambda: _pane_extent(client, pane_id, resize_axis) > current_extent + 1.0, timeout_s=5.0)
                 else:
                     _wait_for(lambda: _pane_extent(client, pane_id, resize_axis) < current_extent - 1.0, timeout_s=5.0)
