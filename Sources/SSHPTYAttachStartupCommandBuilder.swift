@@ -99,7 +99,10 @@ nonisolated enum SSHPTYAttachStartupCommandBuilder {
     }
 
     private static func sshForegroundAuthCommand(_ auth: ForegroundAuth) -> String {
-        var arguments = ["ssh"]
+        // -n: this hop only runs `true`. Without it ssh forwards the terminal's stdin to
+        // `true` and swallows whatever the user types before ssh-pty-attach takes over
+        // (password, host-key and MFA prompts read /dev/tty, not stdin).
+        var arguments = ["ssh", "-n"]
         let options = sshOptionsWithRestoreControlDefaults(auth.sshOptions)
         if !hasSSHOptionKey(options, key: "ConnectTimeout") {
             arguments += ["-o", "ConnectTimeout=6"]

@@ -238,10 +238,10 @@ def main() -> int:
                 and "export CMUX_SSH_PTY_SESSION_ID CMUX_SSH_PTY_LIFECYCLE_ID" in startup_lines,
                 f"cmux ssh startup script should derive the PTY session id from the terminal's workspace and surface: {ssh_startup_script[:2000]!r}",
             )
-            auth_lines = [line.strip() for line in startup_lines if line.strip().startswith("command ssh -o RemoteCommand=none ")]
+            auth_lines = [line.strip() for line in startup_lines if line.strip().startswith("command ssh -n -o RemoteCommand=none ")]
             _must(
-                len(auth_lines) == 1 and auth_lines[0].endswith(" -T 127.0.0.1 true <&0"),
-                f"cmux ssh startup script should authenticate once in the foreground with a non-interactive `true`: {auth_lines!r}",
+                len(auth_lines) == 1 and auth_lines[0].endswith(" -T 127.0.0.1 true"),
+                f"cmux ssh startup script should authenticate once in the foreground with a non-interactive `true` that does not read the terminal (-n): {auth_lines!r}",
             )
             auth_line = auth_lines[0]
             _must(

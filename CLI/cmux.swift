@@ -9223,13 +9223,17 @@ struct CMUXCLI {
         controlPathPreflightShellFunction: String?
     ) -> String {
         var authArguments = sshArgumentsOverridingHostRemoteCommand(baseSSHArguments(options, localCommandScript: localCommandScript))
+        // -n: this hop only runs `true`. Without it ssh forwards the terminal's stdin to
+        // `true` and swallows whatever the user types before ssh-pty-attach takes over
+        // (password, host-key and MFA prompts read /dev/tty, not stdin).
+        authArguments.insert("-n", at: 1)
         authArguments += ["-T", options.destination, "true"]
         let authCommand = authArguments.map(shellQuote).joined(separator: " ")
         let attachScript = buildSSHPTYAttachScriptBody(
             remoteShellCommand: remoteShellCommand
         )
         let scriptBody = [
-            "command \(authCommand) <&0",
+            "command \(authCommand)",
             "cmux_auth_status=$?",
             "if [ \"$cmux_auth_status\" -ne 0 ]; then exit \"$cmux_auth_status\"; fi",
             attachScript,
