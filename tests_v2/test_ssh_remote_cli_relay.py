@@ -3,10 +3,13 @@
 
 from __future__ import annotations
 
+import base64
 import glob
 import json
 import os
+import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import sys
@@ -27,6 +30,23 @@ REMOTE_HTTP_PORT = int(os.environ.get("CMUX_SSH_TEST_REMOTE_HTTP_PORT", "81"))
 def _must(cond: bool, msg: str) -> None:
     if not cond:
         raise cmuxError(msg)
+
+
+def _remote_bootstrap(startup_cmd: str) -> str:
+    """The remote bootstrap that `cmux ssh` hands to `cmux ssh-pty-attach --command-b64`.
+
+    The startup command is a /bin/sh -c wrapper around a base64-embedded startup script,
+    and that script execs ssh-pty-attach with the bootstrap as base64, so the bootstrap's
+    text is not in the startup command itself.
+    """
+    script_match = re.search(r"printf %s '?([A-Za-z0-9+/=]+)'? \| base64 -d", startup_cmd)
+    _must(script_match is not None, f"ssh startup command should embed the startup script as base64: {startup_cmd[:2000]!r}")
+    script = base64.b64decode(script_match.group(1)).decode("utf-8")
+    attach_lines = [line for line in script.splitlines() if line.startswith("exec ") and " ssh-pty-attach " in line]
+    _must(len(attach_lines) == 1, f"ssh startup script should exec ssh-pty-attach exactly once: {script[:4000]!r}")
+    tokens = shlex.split(attach_lines[0])
+    _must("--command-b64" in tokens[:-1], f"ssh-pty-attach should carry the remote bootstrap: {tokens[:14]!r}")
+    return base64.b64decode(tokens[tokens.index("--command-b64") + 1], validate=True).decode("utf-8")
 
 
 def _find_cli_binary() -> str:
@@ -209,14 +229,14 @@ def main() -> int:
             remote_relay_port = int(remote_relay_port)
             _must(1 <= remote_relay_port <= 65535, f"remote_relay_port should be a valid TCP port: {remote_relay_port}")
             remote_socket_addr = f"127.0.0.1:{remote_relay_port}"
-            startup_cmd = str(payload.get("ssh_startup_command") or "")
+            remote_bootstrap = _remote_bootstrap(str(payload.get("ssh_startup_command") or ""))
             _must(
-                'PATH="$HOME/.cmux/bin:$PATH"' in startup_cmd,
-                f"ssh startup command should prepend ~/.cmux/bin for remote cmux CLI: {startup_cmd!r}",
+                'export PATH="$HOME/.cmux/bin:$PATH"' in remote_bootstrap,
+                f"remote bootstrap should prepend ~/.cmux/bin for remote cmux CLI: {remote_bootstrap[:4000]!r}",
             )
             _must(
-                f"CMUX_SOCKET_PATH={remote_socket_addr}" in startup_cmd,
-                f"ssh startup command should pin CMUX_SOCKET_PATH to workspace relay: {startup_cmd!r}",
+                f"export CMUX_SOCKET_PATH={remote_socket_addr}" in remote_bootstrap,
+                f"remote bootstrap should pin CMUX_SOCKET_PATH to workspace relay: {remote_bootstrap[:4000]!r}",
             )
             workspace_window_id = payload.get("window_id")
             current_params = {"window_id": workspace_window_id} if isinstance(workspace_window_id, str) and workspace_window_id else {}
@@ -294,10 +314,10 @@ def main() -> int:
                 f"relay ports should differ per workspace: {remote_relay_port_2} vs {remote_relay_port}",
             )
             remote_socket_addr_2 = f"127.0.0.1:{remote_relay_port_2}"
-            startup_cmd_2 = str(payload_2.get("ssh_startup_command") or "")
+            remote_bootstrap_2 = _remote_bootstrap(str(payload_2.get("ssh_startup_command") or ""))
             _must(
-                f"CMUX_SOCKET_PATH={remote_socket_addr_2}" in startup_cmd_2,
-                f"second ssh startup command should pin CMUX_SOCKET_PATH to second relay: {startup_cmd_2!r}",
+                f"export CMUX_SOCKET_PATH={remote_socket_addr_2}" in remote_bootstrap_2,
+                f"second remote bootstrap should pin CMUX_SOCKET_PATH to second relay: {remote_bootstrap_2[:4000]!r}",
             )
             _ = _wait_for_remote_ready(client, workspace_id_2)
 
