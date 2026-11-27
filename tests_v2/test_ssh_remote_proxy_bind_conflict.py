@@ -192,7 +192,11 @@ def main() -> int:
         conflict_listener.listen(1)
 
         with cmux(SOCKET_PATH) as client:
-            created = client._call("workspace.create", {"initial_command": "echo ssh-proxy-conflict"})
+            # The terminal must outlive the test: since #4513 a remote workspace whose only terminal's
+            # process exits is demoted ("Remote terminal session disconnected"), and an `echo`
+            # initial command exits at once. One plain command: Ghostty runs it as `exec -l <command>`,
+            # so anything after a `;` never runs.
+            created = client._call("workspace.create", {"initial_command": "sleep 600"})
             workspace_id = str((created or {}).get("workspace_id") or "")
             _must(bool(workspace_id), f"workspace.create did not return workspace_id: {created}")
 
