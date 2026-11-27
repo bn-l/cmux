@@ -18,6 +18,9 @@ from cmux import cmux, cmuxError
 
 SOCKET_PATH = os.environ.get("CMUX_SOCKET_PATH", "/tmp/cmux-debug.sock")
 SSH_HOST = os.environ.get("CMUX_SSH_TEST_HOST", "").strip()
+SSH_PORT = os.environ.get("CMUX_SSH_TEST_PORT", "").strip()
+SSH_IDENTITY = os.environ.get("CMUX_SSH_TEST_IDENTITY", "").strip()
+SSH_OPTIONS_RAW = os.environ.get("CMUX_SSH_TEST_OPTIONS", "").strip()
 
 
 def _must(cond: bool, msg: str) -> None:
@@ -169,6 +172,19 @@ def _run_remote_shell_command(client: cmux, surface_id: str, command: str, timeo
     return int(status_raw), output, text
 
 
+def _ssh_args() -> list[str]:
+    """`cmux ssh` arguments for the test host, read like the other CMUX_SSH_TEST_HOST tests."""
+    args = ["ssh", SSH_HOST]
+    if SSH_PORT:
+        args.extend(["--port", SSH_PORT])
+    if SSH_IDENTITY:
+        args.extend(["--identity", SSH_IDENTITY])
+    for option in SSH_OPTIONS_RAW.split(","):
+        if option.strip():
+            args.extend(["--ssh-option", option.strip()])
+    return args
+
+
 def main() -> int:
     if not SSH_HOST:
         print("FAIL: set CMUX_SSH_TEST_HOST to run interactive ssh cmux command regression")
@@ -178,7 +194,7 @@ def main() -> int:
     workspace_ids: list[str] = []
     try:
         with cmux(SOCKET_PATH) as client:
-            payload = _run_cli_json(cli, ["ssh", SSH_HOST])
+            payload = _run_cli_json(cli, _ssh_args())
             workspace_id = _workspace_id_from_payload(client, payload)
             _must(bool(workspace_id), f"cmux ssh output missing workspace_id: {payload}")
             workspace_ids.append(workspace_id)
