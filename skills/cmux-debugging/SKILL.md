@@ -17,7 +17,7 @@ tail -f "$(cat /tmp/cmux-last-debug-log-path 2>/dev/null || echo /tmp/cmux-debug
 - Tagged Debug app (`./scripts/reload.sh --tag <tag>`): `/tmp/cmux-debug-<tag>.log`
 - `reload.sh` writes the current path to `/tmp/cmux-last-debug-log-path`
 - `reload.sh` writes the selected dev CLI path to `/tmp/cmux-last-cli-path`
-- `reload.sh` updates `/tmp/cmux-cli` and `$HOME/.local/bin/cmux-dev` to that CLI
+- `reload.sh` updates the `/tmp/cmux-cli` symlink to that CLI; it never writes `cmux` or `cmux-dev` shims into PATH directories
 - Implementation: `Packages/macOS/CMUXDebugLog/Sources/CMUXDebugLog/DebugEventLog.swift`
 - App shim: `Sources/App/DebugLogging.swift`
 - Free function `cmuxDebugLog("message")` logs with timestamp and appends to file in real time from cmux code

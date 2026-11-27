@@ -43,118 +43,6 @@ should_skip_ghostty_cli_helper_zig_build() {
   return 1
 }
 
-write_dev_cli_shim() {
-  local target="$1"
-  local fallback_bin="$2"
-  mkdir -p "$(dirname "$target")"
-  cat > "$target" <<EOF
-#!/usr/bin/env bash
-# cmux dev shim (managed by scripts/reload.sh)
-set -euo pipefail
-
-CLI_PATH_FILE="/tmp/cmux-last-cli-path"
-SOCKET_ARG=""
-EXPECT_SOCKET_VALUE=0
-for arg in "\$@"; do
-  if [[ "\$EXPECT_SOCKET_VALUE" == "1" ]]; then
-    SOCKET_ARG="\$arg"
-    EXPECT_SOCKET_VALUE=0
-    continue
-  fi
-  case "\$arg" in
-    --socket)
-      EXPECT_SOCKET_VALUE=1
-      ;;
-    --socket=*)
-      SOCKET_ARG="\${arg#--socket=}"
-      ;;
-  esac
-done
-if [[ -n "\$SOCKET_ARG" ]]; then
-  SOCKET_NAME="\$(basename "\$SOCKET_ARG")"
-  if [[ "\$SOCKET_NAME" == cmux-debug-*.sock ]]; then
-    TAG="\${SOCKET_NAME#cmux-debug-}"
-    TAG="\${TAG%.sock}"
-    if [[ "\$TAG" =~ ^[A-Za-z0-9_-]+$ ]]; then
-      TAG_CLI="\$HOME/Library/Developer/Xcode/DerivedData/cmux-\$TAG/Build/Products/Debug/cmux DEV \$TAG.app/Contents/Resources/bin/cmux"
-      if [[ -x "\$TAG_CLI" ]] && [[ "\$TAG_CLI" != "\$0" ]]; then
-        exec "\$TAG_CLI" "\$@"
-      fi
-    fi
-  fi
-fi
-if [[ -n "\${CMUX_BUNDLED_CLI_PATH:-}" ]] && [[ -f "\$CMUX_BUNDLED_CLI_PATH" ]] && [[ -x "\$CMUX_BUNDLED_CLI_PATH" ]] && [[ "\$CMUX_BUNDLED_CLI_PATH" != "\$0" ]]; then
-  exec "\$CMUX_BUNDLED_CLI_PATH" "\$@"
-fi
-
-CLI_PATH_OWNER="\$(stat -f '%u' "\$CLI_PATH_FILE" 2>/dev/null || stat -c '%u' "\$CLI_PATH_FILE" 2>/dev/null || echo -1)"
-if [[ -r "\$CLI_PATH_FILE" ]] && [[ ! -L "\$CLI_PATH_FILE" ]] && [[ "\$CLI_PATH_OWNER" == "\$(id -u)" ]]; then
-  CLI_PATH="\$(cat "\$CLI_PATH_FILE")"
-  if [[ -x "\$CLI_PATH" ]]; then
-    exec "\$CLI_PATH" "\$@"
-  fi
-fi
-
-if [[ -x "$fallback_bin" ]]; then
-  exec "$fallback_bin" "\$@"
-fi
-
-echo "error: no reload-selected dev cmux CLI found. Run ./scripts/reload.sh --tag <name> first." >&2
-exit 1
-EOF
-  chmod +x "$target"
-}
-
-select_cmux_shim_target() {
-  local app_cli_dir="/Applications/cmux.app/Contents/Resources/bin"
-  local marker="cmux dev shim (managed by scripts/reload.sh)"
-  local target=""
-  local path_entry=""
-  local candidate=""
-
-  IFS=':' read -r -a path_entries <<< "${PATH:-}"
-  for path_entry in "${path_entries[@]}"; do
-    [[ -z "$path_entry" ]] && continue
-    if [[ "$path_entry" == "~/"* ]]; then
-      path_entry="$HOME/${path_entry#~/}"
-    fi
-    if [[ "$path_entry" == "$app_cli_dir" ]]; then
-      break
-    fi
-    [[ -d "$path_entry" && -w "$path_entry" ]] || continue
-    candidate="$path_entry/cmux"
-    if [[ ! -e "$candidate" ]]; then
-      target="$candidate"
-      break
-    fi
-    if [[ -f "$candidate" ]] && grep -q "$marker" "$candidate" 2>/dev/null; then
-      target="$candidate"
-      break
-    fi
-  done
-
-  if [[ -n "$target" ]]; then
-    echo "$target"
-    return 0
-  fi
-
-  # Fallback for PATH layouts where app CLI isn't listed or no earlier entries were writable.
-  for path_entry in /opt/homebrew/bin /usr/local/bin "$HOME/.local/bin" "$HOME/bin"; do
-    [[ -d "$path_entry" && -w "$path_entry" ]] || continue
-    candidate="$path_entry/cmux"
-    if [[ ! -e "$candidate" ]]; then
-      echo "$candidate"
-      return 0
-    fi
-    if [[ -f "$candidate" ]] && grep -q "$marker" "$candidate" 2>/dev/null; then
-      echo "$candidate"
-      return 0
-    fi
-  done
-
-  return 1
-}
-
 publish_reload_cli_path() {
   local cli_path="$1"
   if [[ ! -x "$cli_path" ]]; then
@@ -164,17 +52,10 @@ publish_reload_cli_path() {
     return 0
   fi
 
+  # Only /tmp markers for test helpers. Never write a cmux or cmux-dev shim into
+  # PATH directories: a dev build must never replace the installed cmux CLI.
   (umask 077; printf '%s\n' "$cli_path" > /tmp/cmux-last-cli-path) || true
   ln -sfn "$cli_path" /tmp/cmux-cli || true
-
-  # Stable shim that always follows the last reload-selected dev CLI.
-  DEV_CLI_SHIM="$HOME/.local/bin/cmux-dev"
-  write_dev_cli_shim "$DEV_CLI_SHIM" "/Applications/cmux.app/Contents/Resources/bin/cmux"
-
-  CMUX_SHIM_TARGET="$(select_cmux_shim_target || true)"
-  if [[ -n "${CMUX_SHIM_TARGET:-}" ]]; then
-    write_dev_cli_shim "$CMUX_SHIM_TARGET" "/Applications/cmux.app/Contents/Resources/bin/cmux"
-  fi
 }
 
 write_last_socket_path() {
@@ -256,8 +137,9 @@ Options:
   --name <app name>      Override app display/bundle name.
   --bundle-id <id>       Override bundle identifier.
   --derived-data <path>  Override derived data path.
-  --no-global-cli-links  Do not update /tmp/cmux-cli, /tmp/cmux-last-cli-path,
-                         or PATH cmux-dev shims. Useful for isolated dogfood.
+  --no-global-cli-links  Do not update /tmp/cmux-cli or /tmp/cmux-last-cli-path.
+                         Useful for isolated dogfood. (reload.sh never writes
+                         cmux shims into PATH directories.)
   --swift-frontend-workaround
                          Work around Swift arm64 frontend spins for this reload
                          only by disabling batch mode, debug symbol emission,
@@ -632,11 +514,6 @@ reload_finalize() {
       echo "  preserved existing global cmux CLI links (--no-global-cli-links)"
     else
       echo "  /tmp/cmux-cli ..."
-      echo "  $HOME/.local/bin/cmux-dev ..."
-      if [[ -n "${CMUX_SHIM_TARGET:-}" ]]; then
-        echo "  $CMUX_SHIM_TARGET ..."
-      fi
-      echo "If your shell still resolves the old cmux, run: rehash"
     fi
   fi
   if [[ "${SWIFT_FRONTEND_WORKAROUND_EFFECTIVE:-0}" -eq 1 ]]; then
