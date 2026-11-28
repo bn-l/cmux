@@ -2,78 +2,28 @@ import Testing
 
 @testable import CmuxMobileWorkspace
 
-/// Truth-table tests for ``MobileSetupGuidancePolicy``, the pure classifier that
-/// names which pre-pairing setup gate the user is stuck behind.
+/// Truth-table tests for ``MobileSetupGuidancePolicy``, which names the setup
+/// step the phone is stuck on.
 @Suite struct MobileSetupGuidancePolicyTests {
-    /// Fresh install, no session: nothing can be attempted until sign-in.
-    @Test func notSignedInWhenNoSession() {
-        #expect(
-            MobileSetupGuidancePolicy.state(
-                isSignedIn: false,
-                hasKnownPairedMac: false,
-                hasAccountMismatch: false
-            ) == .notSignedIn
-        )
+    @Test func aPhoneThatNeverPairedIsGuidedToPair() {
+        #expect(MobileSetupGuidancePolicy.state(hasKnownPairedMac: false, wasRefused: false) == .neverPaired)
     }
 
-    /// Signed in but never paired and nothing on record: guide to install/run the
-    /// Mac app and pair.
-    @Test func neverPairedWhenSignedInWithNoMac() {
-        #expect(
-            MobileSetupGuidancePolicy.state(
-                isSignedIn: true,
-                hasKnownPairedMac: false,
-                hasAccountMismatch: false
-            ) == .signedInNeverPaired
-        )
+    @Test func aKnownMacThatDoesNotAnswerIsUnreachable() {
+        #expect(MobileSetupGuidancePolicy.state(hasKnownPairedMac: true, wasRefused: false) == .macUnreachable)
     }
 
-    /// Signed in with a known Mac that is currently unreachable: guide to wake the
-    /// Mac and reconnect.
-    @Test func unreachableWhenSignedInWithKnownMac() {
-        #expect(
-            MobileSetupGuidancePolicy.state(
-                isSignedIn: true,
-                hasKnownPairedMac: true,
-                hasAccountMismatch: false
-            ) == .macUnreachable
-        )
+    /// A refusal is the most specific failure: reconnecting cannot fix it.
+    @Test func aRefusalWinsWhetherOrNotAMacIsKnown() {
+        #expect(MobileSetupGuidancePolicy.state(hasKnownPairedMac: true, wasRefused: true) == .notAccepted)
+        #expect(MobileSetupGuidancePolicy.state(hasKnownPairedMac: false, wasRefused: true) == .notAccepted)
     }
 
-    /// An account mismatch is the most specific, actionable failure, so it wins
-    /// even when signed in with a known Mac.
-    @Test func accountMismatchWinsOverEverythingElse() {
-        #expect(
-            MobileSetupGuidancePolicy.state(
-                isSignedIn: true,
-                hasKnownPairedMac: true,
-                hasAccountMismatch: true
-            ) == .accountMismatch
-        )
-        #expect(
-            MobileSetupGuidancePolicy.state(
-                isSignedIn: false,
-                hasKnownPairedMac: false,
-                hasAccountMismatch: true
-            ) == .accountMismatch
-        )
-    }
-
-    /// Every state is reachable through the classifier, so the help screen never
-    /// has a gate it cannot land on.
     @Test func everyStateIsReachable() {
         var seen = Set<MobileSetupGuidanceState>()
-        for isSignedIn in [false, true] {
-            for hasKnownPairedMac in [false, true] {
-                for hasAccountMismatch in [false, true] {
-                    seen.insert(
-                        MobileSetupGuidancePolicy.state(
-                            isSignedIn: isSignedIn,
-                            hasKnownPairedMac: hasKnownPairedMac,
-                            hasAccountMismatch: hasAccountMismatch
-                        )
-                    )
-                }
+        for hasKnownPairedMac in [false, true] {
+            for wasRefused in [false, true] {
+                seen.insert(MobileSetupGuidancePolicy.state(hasKnownPairedMac: hasKnownPairedMac, wasRefused: wasRefused))
             }
         }
         #expect(seen == Set(MobileSetupGuidanceState.allCases))

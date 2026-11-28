@@ -11,7 +11,6 @@ import AppKit
 
 struct WorkspaceShellView: View {
     @Bindable var store: CMUXMobileShellStore
-    let signOut: () -> Void
     var isInitialConnectionLoading = false
     var initialConnectionTimedOut = false
     var retryInitialConnection: (() -> Void)?
@@ -129,7 +128,7 @@ struct WorkspaceShellView: View {
                 cancelMacSwitch: cancelMacSwitchFromWorkspacePicker,
                 refresh: refreshWorkspacesClosure,
                 rescanQR: { store.disconnectAndForgetActiveMac() },
-                signOut: signOut,
+                pairAgain: showAddDevice,
                 reconnect: reconnectClosure,
                 showAddDevice: showAddDevice,
                 store: store,
@@ -232,7 +231,7 @@ struct WorkspaceShellView: View {
                 cancelMacSwitch: cancelMacSwitchFromWorkspacePicker,
                 refresh: refreshWorkspacesClosure,
                 rescanQR: { store.disconnectAndForgetActiveMac() },
-                signOut: signOut,
+                pairAgain: showAddDevice,
                 reconnect: reconnectClosure,
                 showAddDevice: showAddDevice,
                 store: store,
@@ -393,7 +392,7 @@ struct WorkspaceShellView: View {
             closeWorkspace: closeWorkspaceClosure,
             safeAreaContext: safeAreaContext,
             backButtonConfiguration: backButtonConfiguration,
-            signOut: signOut
+            pairAgain: showAddDevice
         )
     }
 }

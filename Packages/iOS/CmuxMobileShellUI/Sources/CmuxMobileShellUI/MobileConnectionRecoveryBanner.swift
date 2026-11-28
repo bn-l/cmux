@@ -11,10 +11,10 @@ struct MobileConnectionRecoveryBanner: View {
     var isRecoveringConnection: Bool
     var connectionError: String?
     var retry: (() -> Void)?
-    /// Sign the user out so they can re-authenticate into the account that owns
-    /// the Mac. Shown only for the account-mismatch / authorization-failure
-    /// state, where Retry cannot help.
-    var signOut: (() -> Void)?
+    /// Open the pairing sheet. Shown only when the Mac refused this phone (it
+    /// was removed on the Mac, or the host is not the paired Mac), where Retry
+    /// cannot help.
+    var pairAgain: (() -> Void)?
     var rendersInline = false
 
     var body: some View {
@@ -22,8 +22,8 @@ struct MobileConnectionRecoveryBanner: View {
             if connectionRequiresReauth {
                 authBanner(
                     text: connectionError ?? L10n.string(
-                        "mobile.recovery.accountMismatch",
-                        defaultValue: "This computer is signed in to a different cmux account. Sign out and sign back in with that account."
+                        "mobile.recovery.notPaired",
+                        defaultValue: "This Mac no longer accepts this iPhone. Pair again from the Mac's pairing window."
                     )
                 )
             } else if connectionRecoveryFailed {
@@ -56,14 +56,14 @@ struct MobileConnectionRecoveryBanner: View {
         .animation(.default, value: connectionRequiresReauth)
     }
 
-    /// An authorization failure (wrong account / unverifiable token). Retrying
-    /// cannot fix it, so this surfaces the reason plus a Sign Out action.
+    /// The Mac refused this phone. Retrying cannot fix it, so this surfaces the
+    /// reason plus a Pair Again action.
     @ViewBuilder
     private func authBanner(text: String) -> some View {
         if rendersInline {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: "person.crop.circle.badge.exclamationmark")
+                    Image(systemName: "lock.trianglebadge.exclamationmark")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(.orange)
                         .frame(width: 24)
@@ -72,15 +72,15 @@ struct MobileConnectionRecoveryBanner: View {
                         .foregroundStyle(.primary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if let signOut {
+                if let pairAgain {
                     Button {
-                        signOut()
+                        pairAgain()
                     } label: {
-                        Text(L10n.string("mobile.recovery.switchAccount", defaultValue: "Sign Out & Switch Account"))
+                        Text(L10n.string("mobile.recovery.pairAgain", defaultValue: "Pair Again"))
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
-                    .accessibilityIdentifier("MobileConnectionReauthSignOut")
+                    .accessibilityIdentifier("MobileConnectionReauthPairAgain")
                 }
             }
             .padding(.vertical, 8)
@@ -88,7 +88,7 @@ struct MobileConnectionRecoveryBanner: View {
         } else {
             VStack(spacing: 10) {
                 HStack(spacing: 8) {
-                    Image(systemName: "person.crop.circle.badge.exclamationmark")
+                    Image(systemName: "lock.trianglebadge.exclamationmark")
                         .foregroundStyle(.white)
                     Text(text)
                         .font(.subheadline.weight(.semibold))
@@ -96,11 +96,11 @@ struct MobileConnectionRecoveryBanner: View {
                         .multilineTextAlignment(.leading)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if let signOut {
+                if let pairAgain {
                     Button {
-                        signOut()
+                        pairAgain()
                     } label: {
-                        Text(L10n.string("mobile.recovery.switchAccount", defaultValue: "Sign Out & Switch Account"))
+                        Text(L10n.string("mobile.recovery.pairAgain", defaultValue: "Pair Again"))
                             .font(.subheadline.weight(.semibold))
                             .frame(maxWidth: .infinity)
                     }
@@ -108,7 +108,7 @@ struct MobileConnectionRecoveryBanner: View {
                     .controlSize(.small)
                     .tint(.white)
                     .foregroundStyle(.black)
-                    .accessibilityIdentifier("MobileConnectionReauthSignOut")
+                    .accessibilityIdentifier("MobileConnectionReauthPairAgain")
                 }
             }
             .padding(.horizontal, 16)

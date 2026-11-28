@@ -1,28 +1,24 @@
 #if os(iOS)
-import CmuxAuthRuntime
 import CmuxMobileShell
 import CmuxMobileSupport
 import CmuxMobileWorkspace
 import SwiftUI
 
-/// The mobile app's settings page. Surfaces the signed-in account (so the user
-/// can confirm which cmux account this device uses — the account must match the
-/// Mac it pairs with), plus terminal shortcuts, agent notifications, and the
-/// paired Mac. Presented as a sheet from the workspace list.
+/// The mobile app's settings page: terminal shortcuts, display, agent
+/// notifications, and the paired Macs. Presented as a sheet from the
+/// workspace list.
 struct MobileSettingsView: View {
-    @Environment(AuthCoordinator.self) private var authManager
-    @Environment(MobilePushCoordinator.self) private var pushCoordinator
+    @Environment(MobileNotificationCoordinator.self) private var notificationCoordinator
     @Environment(MobileDisplaySettings.self) private var displaySettings
     let connectedHostName: String
     let rescanQR: (() -> Void)?
-    let signOut: (() -> Void)?
     /// The shell store, used to drive the multi-Mac switcher. `nil` in previews,
     /// where the "Switch Mac" entry is hidden.
     var store: CMUXMobileShellStore?
 
     @Environment(\.dismiss) private var dismiss
     @State private var showingShortcuts = false
-    /// Mirrors ``MobilePushCoordinator/isEnabled`` so the toggle's label/icon
+    /// Mirrors ``MobileNotificationCoordinator/isEnabled`` so the toggle's label/icon
     /// update after the async enable/disable. The coordinator exposes
     /// `isEnabled` as a non-observable `UserDefaults` read, so reading it
     /// directly in `body` would not re-render when it flips.
@@ -39,39 +35,6 @@ struct MobileSettingsView: View {
         @Bindable var displaySettings = displaySettings
         return NavigationStack {
             Form {
-                MobileSettingsAccountSection(signOut: signOut)
-
-                // Stack team switcher. Only shown when the user belongs to more than
-                // one team. Rendered as an INLINE picker — each team is a row with a
-                // checkmark on the current one — so every team is visible at a glance
-                // and one tap switches (clearer than a menu/navigation push for a
-                // small set). Selecting a team writes `selectedTeamID`, which the root
-                // view observes to re-scope the team-bound surfaces (paired Macs,
-                // presence, backup) to that team without dropping the live terminal.
-                if authManager.availableTeams.count > 1 {
-                    Section {
-                        Picker(selection: teamSelection) {
-                            ForEach(authManager.availableTeams) { team in
-                                Text(team.displayName).tag(team.id as String?)
-                            }
-                        } label: {
-                            EmptyView()
-                        }
-                        .pickerStyle(.inline)
-                        .accessibilityIdentifier("MobileSettingsTeamPicker")
-                    } header: {
-                        Label(
-                            L10n.string("mobile.settings.team", defaultValue: "Team"),
-                            systemImage: "person.2"
-                        )
-                    } footer: {
-                        Text(L10n.string(
-                            "mobile.settings.teamFooter",
-                            defaultValue: "Switches which Stack team's computers and devices this app shows."
-                        ))
-                    }
-                }
-
                 // Hidden entirely when there is nothing to show (no connected
                 // Mac, no store to switch with, no rescan), so the no-devices
                 // screen's reuse of this sheet does not render an empty header.
@@ -219,10 +182,10 @@ struct MobileSettingsView: View {
                     Button {
                         Task {
                             if notificationsEnabled {
-                                await pushCoordinator.disable()
+                                notificationCoordinator.disable()
                                 notificationsEnabled = false
                             } else {
-                                notificationsEnabled = await pushCoordinator.enable()
+                                notificationsEnabled = await notificationCoordinator.enable()
                             }
                         }
                     } label: {
@@ -235,8 +198,6 @@ struct MobileSettingsView: View {
                     }
                     .accessibilityIdentifier("MobileSettingsNotifications")
                 }
-
-                MobileSettingsLegalSupportSection()
 
                 Section(L10n.string("mobile.settings.about", defaultValue: "About")) {
                     LabeledContent {
@@ -252,7 +213,7 @@ struct MobileSettingsView: View {
                     .accessibilityIdentifier("MobileSettingsVersionRow")
                 }
             }
-            .onAppear { notificationsEnabled = pushCoordinator.isEnabled }
+            .onAppear { notificationsEnabled = notificationCoordinator.isEnabled }
             .navigationTitle(L10n.string("mobile.workspaces.settings", defaultValue: "Settings"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -313,21 +274,6 @@ struct MobileSettingsView: View {
     /// switch with, and no rescan action, so the section is omitted entirely.
     private var hasConnectionSection: Bool {
         !connectedHostName.isEmpty || store != nil || rescanQR != nil
-    }
-
-    /// Drives the team Picker. Reads the EFFECTIVE current team (`resolvedTeamID`,
-    /// which falls back to the first team when nothing is explicitly selected) so
-    /// the picker always shows a concrete selection, and writes the user's choice
-    /// to `selectedTeamID` (persisted; observed by the root for the lazy re-scope).
-    private var teamSelection: Binding<String?> {
-        Binding(
-            get: { authManager.resolvedTeamID },
-            set: { newValue in
-                if let newValue, newValue != authManager.selectedTeamID {
-                    authManager.selectedTeamID = newValue
-                }
-            }
-        )
     }
 
     #if DEBUG

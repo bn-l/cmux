@@ -35,7 +35,6 @@ struct WorkspaceDetailCreateDelayedTerminalPreviewView: View {
     var body: some View {
         WorkspaceShellView(
             store: store,
-            signOut: {},
             showAddDevice: nil
         )
         .environment(browserStore)

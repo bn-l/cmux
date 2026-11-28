@@ -16,12 +16,11 @@ struct DisconnectedWorkspaceShellView: View {
     /// user gets the pairing-flavored callout in the auto-presented sheet).
     let hasKnownPairedMac: Bool
     let showAddDevice: () -> Void
-    let signOut: () -> Void
     /// The setup gate to highlight in the "Trouble connecting?" help (iOS only).
     /// The root passes `.macUnreachable` for a returning device whose stored Mac
-    /// just failed to reconnect, and `.signedInNeverPaired` for a device that has
+    /// just failed to reconnect, and `.neverPaired` for a device that has
     /// never paired, so the help marks the user's real recovery step.
-    var setupHelpHighlight: MobileSetupGuidanceState = .signedInNeverPaired
+    var setupHelpHighlight: MobileSetupGuidanceState = .neverPaired
     /// The shell store, forwarded to the reused Settings sheet so the user can
     /// still switch to another paired Mac from the no-devices/offline state
     /// (this screen is the terminal not-connected state, reached after a stored
@@ -108,11 +107,10 @@ struct DisconnectedWorkspaceShellView: View {
             // 3-dots menu so the no-devices screen's chrome matches. There is no
             // connected host or QR to rescan here, but the store is forwarded so
             // a user whose active Mac went offline can still switch to another
-            // paired Mac; the sheet also surfaces the account + Sign Out.
+            // paired Mac.
             MobileSettingsView(
                 connectedHostName: "",
                 rescanQR: nil,
-                signOut: signOut,
                 store: store
             )
         }
@@ -358,8 +356,7 @@ struct DisconnectedWorkspaceShellView: View {
 
     /// The top-left 3-dots overflow, matching ``WorkspaceListView``'s
     /// `settingsMenu` so switching between the connected and no-devices screens
-    /// is not jarring. On iOS it opens the full Settings sheet (which holds Sign
-    /// Out); on macOS it is an inline menu with Sign Out as an item.
+    /// is not jarring. On iOS it opens the full Settings sheet.
     private var settingsMenu: some View {
         #if os(iOS)
         Button {
@@ -370,21 +367,7 @@ struct DisconnectedWorkspaceShellView: View {
         .accessibilityLabel(L10n.string("mobile.workspaces.settings", defaultValue: "Settings"))
         .accessibilityIdentifier("MobileWorkspaceSettingsMenu")
         #else
-        Menu {
-            Button(role: .destructive) {
-                signOut()
-            } label: {
-                Label(
-                    L10n.string("mobile.signOut", defaultValue: "Sign Out"),
-                    systemImage: "rectangle.portrait.and.arrow.right"
-                )
-            }
-            .accessibilityIdentifier("MobileWorkspaceSignOutMenuItem")
-        } label: {
-            Image(systemName: "ellipsis.circle")
-        }
-        .accessibilityLabel(L10n.string("mobile.workspaces.settings", defaultValue: "Settings"))
-        .accessibilityIdentifier("MobileWorkspaceSettingsMenu")
+        EmptyView()
         #endif
     }
 

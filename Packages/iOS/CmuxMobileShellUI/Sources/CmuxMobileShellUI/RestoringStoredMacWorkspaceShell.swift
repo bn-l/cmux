@@ -1,4 +1,3 @@
-import CmuxAuthRuntime
 import CmuxMobileShell
 import SwiftUI
 
@@ -6,18 +5,15 @@ struct RestoringStoredMacWorkspaceShell: View {
     private static let loadingTimeout: Duration = .seconds(10)
 
     @Bindable var store: CMUXMobileShellStore
-    let signOut: () -> Void
     let showAddDevice: (() -> Void)?
     let reconnectStoredMac: () -> Void
 
-    @Environment(AuthCoordinator.self) private var authManager
     @State private var loadingTimedOut = false
     @State private var retryGeneration = 0
 
     var body: some View {
         WorkspaceShellView(
             store: store,
-            signOut: signOut,
             isInitialConnectionLoading: !loadingTimedOut,
             initialConnectionTimedOut: loadingTimedOut,
             retryInitialConnection: retry,
@@ -47,9 +43,6 @@ struct RestoringStoredMacWorkspaceShell: View {
         loadingTimedOut = false
         retryGeneration &+= 1
         store.resumeForegroundRefresh()
-        Task {
-            await authManager.revalidateSession()
-            reconnectStoredMac()
-        }
+        reconnectStoredMac()
     }
 }

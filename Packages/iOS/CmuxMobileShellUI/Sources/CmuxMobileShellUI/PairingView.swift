@@ -1,9 +1,7 @@
 import CMUXMobileCore
-import CmuxAuthRuntime
 import CmuxMobileShellModel
 import CmuxMobileSupport
 import Foundation
-import StackAuth
 import SwiftUI
 #if os(iOS)
 @preconcurrency import UIKit
@@ -18,10 +16,9 @@ struct PairingView: View {
     /// (for example "Check that both devices are on the same Tailscale"). `nil`
     /// when the headline is already the full instruction.
     let connectionErrorGuidance: String?
-    let versionWarning: String?
     let connectPairingCode: () async -> Void
-    let acceptVersionWarning: () async -> Void
-    let connectManualHost: (String, String, Int) async -> Void
+    /// Pairs by hand: name, host, port and the Mac's one-time code.
+    let connectManualHost: (String, String, Int, String) async -> Void
     let cancelPairing: () -> Void
     let cancel: () -> Void
 
@@ -30,8 +27,7 @@ struct PairingView: View {
         ?? L10n.string("mobile.addDevice.namePlaceholder", defaultValue: "Work Mac")
     @State private var host = UITestConfig.addDeviceHost ?? ""
     @State private var port = UITestConfig.addDevicePort ?? "\(CmxMobileDefaults.defaultHostPort)"
-    @Environment(AuthCoordinator.self) private var authManager
-    @Environment(\.analytics) private var analytics
+    @State private var code = ""
     @Environment(\.tailscaleStatusMonitor) private var tailscaleStatusMonitor
     @State private var validationError: String?
     @State private var isPairing = false
@@ -61,7 +57,7 @@ struct PairingView: View {
                     .accessibilityIdentifier("MobileAddDeviceNameField")
 
                     TextField(
-                        L10n.string("mobile.addDevice.hostPlaceholder", defaultValue: "your-mac.tailnet.ts.net"),
+                        L10n.string("mobile.addDevice.hostPlaceholder.tailscaleIP", defaultValue: "Tailscale address, e.g. 100.64.0.1"),
                         text: $host
                     )
                     .focused($focusedField, equals: .host)
@@ -74,13 +70,22 @@ struct PairingView: View {
                         text: $port
                     )
                     .focused($focusedField, equals: .port)
-                    .submitLabel(.done)
+                    .submitLabel(.next)
                     .addDeviceInputBehavior(.number)
                     .accessibilityIdentifier("MobileAddDevicePortField")
+
+                    TextField(
+                        L10n.string("mobile.addDevice.codePlaceholder", defaultValue: "Pairing code, e.g. ABCD-EFGH-…"),
+                        text: $code
+                    )
+                    .focused($focusedField, equals: .code)
+                    .submitLabel(.done)
+                    .addDeviceInputBehavior(.code)
+                    .accessibilityIdentifier("MobileAddDeviceCodeField")
                 } header: {
                     Text(L10n.string("mobile.addDevice.title", defaultValue: "Add Computer"))
                 } footer: {
-                    Text(L10n.string("mobile.addDevice.help", defaultValue: "Enter a Tailscale, LAN, or local host and port. QR/link pairing from that computer is still the safest setup path."))
+                    Text(L10n.string("mobile.addDevice.help.local", defaultValue: "Scanning the QR code is quickest. To pair by hand, enter the Tailscale address, port and code shown in the Mac's pairing window (Settings > Mobile > Pair…)."))
                 }
                 .overlay(alignment: .topLeading) {
                     #if DEBUG
@@ -92,32 +97,6 @@ struct PairingView: View {
                             .accessibilityIdentifier("MobileAddDeviceForm")
                     }
                     #endif
-                }
-
-                Section {
-                    HStack(alignment: .top, spacing: 12) {
-                        Image(systemName: authManager.isAuthenticated ? "person.crop.circle.badge.checkmark" : "person.crop.circle.badge.exclamationmark")
-                            .font(.title3)
-                            .foregroundStyle(authManager.isAuthenticated ? .green : .orange)
-                            .frame(width: 28)
-
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(L10n.string("mobile.addDevice.accountTitle", defaultValue: "This device"))
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-
-                            Text(signedInAccountText)
-                                .font(.body)
-                                .foregroundStyle(.primary)
-                                .textSelection(.enabled)
-                                .accessibilityIdentifier("MobileAddDeviceSignedInAccount")
-
-                            Text(L10n.string("mobile.addDevice.accountHelp", defaultValue: "Manual pairing uses this account. If it does not match the Mac, scan a QR/link from the Mac."))
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .accessibilityElement(children: .contain)
                 }
 
                 #if os(iOS)
@@ -132,47 +111,6 @@ struct PairingView: View {
                 }
                 #endif
 
-                if let manualRouteWarningText {
-                    Section {
-                        Label {
-                            Text(manualRouteWarningText)
-                        } icon: {
-                            Image(systemName: "exclamationmark.triangle")
-                        }
-                        .foregroundStyle(.orange)
-                        .accessibilityIdentifier("MobileManualRouteWarning")
-                    }
-                }
-
-                if let versionWarning {
-                    Section {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Label {
-                                Text(L10n.string("mobile.pairing.versionWarningTitle", defaultValue: "Compatibility mismatch"))
-                            } icon: {
-                                Image(systemName: "exclamationmark.triangle.fill")
-                            }
-                            .font(.headline)
-                            .foregroundStyle(.orange)
-
-                            Text(versionWarning)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .accessibilityIdentifier("MobilePairingVersionWarning")
-
-                            Button(role: .destructive) {
-                                startPairingTask {
-                                    await acceptVersionWarning()
-                                }
-                            } label: {
-                                Text(L10n.string("mobile.pairing.versionWarningContinue", defaultValue: "Continue anyway"))
-                            }
-                            .disabled(isPairing)
-                            .accessibilityIdentifier("MobilePairingVersionWarningContinueButton")
-                        }
-                    }
-                }
-
                 if let errorText {
                     Section {
                         VStack(alignment: .leading, spacing: 8) {
@@ -185,11 +123,6 @@ struct PairingView: View {
                                     .foregroundStyle(.secondary)
                                     .accessibilityIdentifier("MobilePairingErrorGuidance")
                             }
-                            Text(signedInAccountText)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                                .accessibilityIdentifier("MobilePairingErrorSignedInAccount")
                         }
                     }
                 }
@@ -245,9 +178,6 @@ struct PairingView: View {
                 }
             }
         }
-        .onAppear {
-            analytics.capture("ios_pairing_screen_viewed", ["entry": .string("post_sign_in")])
-        }
         #endif
     }
 
@@ -276,40 +206,6 @@ struct PairingView: View {
         return connectionErrorGuidance
     }
 
-    private var manualRouteWarningText: String? {
-        let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedHost.isEmpty,
-              !CmxPairingURLScheme.hasPairingScheme(trimmedHost),
-              MobileShellRouteAuthPolicy.manualHostNeedsTrustWarning(trimmedHost) else {
-            return nil
-        }
-        return L10n.string(
-            "mobile.addDevice.manualRouteWarning",
-            defaultValue: "This will connect directly to that address. Use this only on a trusted LAN, VPN, or device you control."
-        )
-    }
-
-    private var signedInAccountText: String {
-        guard authManager.isAuthenticated else {
-            return L10n.string(
-                "mobile.addDevice.notSignedIn",
-                defaultValue: "Not signed in on this device."
-            )
-        }
-        guard let email = authManager.currentUser?.primaryEmail?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !email.isEmpty else {
-            return L10n.string(
-                "mobile.addDevice.signedInUnknown",
-                defaultValue: "Signed in, email unavailable."
-            )
-        }
-        let format = L10n.string(
-            "mobile.addDevice.signedInFormat",
-            defaultValue: "Signed in as %@"
-        )
-        return String(format: format, email)
-    }
-
     private func pair() {
         validationError = nil
         let trimmedHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -324,8 +220,11 @@ struct PairingView: View {
             }
             return
         }
-        guard MobileShellRouteAuthPolicy.normalizedManualHost(trimmedHost) != nil else {
-            validationError = L10n.string("mobile.addDevice.invalidHost", defaultValue: "Enter a host or IP address, without spaces or URL paths.")
+        guard CmxLocalPairingHost.isAcceptable(trimmedHost, allowLoopback: !Self.isPhysicalDevice) else {
+            validationError = L10n.string(
+                "mobile.addDevice.tailscaleHostRequired",
+                defaultValue: "Enter the Mac's Tailscale address (100.x.y.z). The Mac only accepts phones over Tailscale."
+            )
             return
         }
         guard let parsedPort = Int(port.trimmingCharacters(in: .whitespacesAndNewlines)),
@@ -334,9 +233,26 @@ struct PairingView: View {
             return
         }
 
-        startPairingTask {
-            await connectManualHost(deviceName, trimmedHost, parsedPort)
+        guard CmxLocalPairingCode.normalized(code) != nil else {
+            validationError = L10n.string(
+                "mobile.addDevice.invalidCode",
+                defaultValue: "Enter the 26-character code shown in the Mac's pairing window."
+            )
+            return
         }
+        let enteredCode = code
+        startPairingTask {
+            await connectManualHost(deviceName, trimmedHost, parsedPort, enteredCode)
+        }
+    }
+
+    /// Loopback names the Mac only in the simulator.
+    private static var isPhysicalDevice: Bool {
+        #if os(iOS) && !targetEnvironment(simulator)
+        true
+        #else
+        false
+        #endif
     }
 
     private func startPairingTask(_ operation: @escaping @MainActor () async -> Void) {
@@ -362,4 +278,5 @@ private enum AddDeviceField: Hashable {
     case name
     case host
     case port
+    case code
 }

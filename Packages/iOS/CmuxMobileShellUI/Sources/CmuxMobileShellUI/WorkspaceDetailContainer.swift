@@ -19,7 +19,7 @@ struct WorkspaceDetailContainer: View {
     let closeWorkspace: ((MobileWorkspacePreview.ID) -> Void)?
     let safeAreaContext: MobileTerminalSafeAreaContext
     let backButtonConfiguration: WorkspaceBackButtonConfiguration?
-    let signOut: (() -> Void)?
+    let pairAgain: (() -> Void)?
     @State private var routeWorkspaceSnapshot: MobileWorkspacePreview?
 
     private var workspace: MobileWorkspacePreview? {
@@ -53,7 +53,7 @@ struct WorkspaceDetailContainer: View {
                     sendTerminalInput: store.sendTerminalRawInput,
                     safeAreaContext: safeAreaContext,
                     backButtonConfiguration: backButtonConfiguration,
-                    signOut: signOut
+                    pairAgain: pairAgain
                 )
                 .onAppear {
                     rememberRouteWorkspace(workspace)

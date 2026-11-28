@@ -28,7 +28,7 @@ struct OnboardingFlowView: View {
     /// for a plain reference with no "You are here" marker. First-run onboarding
     /// defaults to the never-paired gate (the user has not paired yet); Settings
     /// re-entry passes `nil`, since reaching Settings means every gate is cleared.
-    var setupHelpHighlight: MobileSetupGuidanceState? = .signedInNeverPaired
+    var setupHelpHighlight: MobileSetupGuidanceState? = .neverPaired
 
     @State private var pageIndex = 0
     @State private var isShowingSetupHelp = false

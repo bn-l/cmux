@@ -1,5 +1,5 @@
 import Foundation
-import CmuxAuthRuntime
+import CMUXMobileCore
 import CmuxMobileShell
 import CmuxMobileShellModel
 import CmuxMobileSupport
@@ -11,12 +11,14 @@ import SwiftUI
 import AppKit
 #endif
 
+/// The app's root: onboarding once, then the pairing flow until a Mac is
+/// paired, then the workspace list. There is no account and no sign-in; the
+/// paired Macs are the only state (PLAN_ios_app_without_servers.md).
 struct CMUXMobileRootView: View {
     @Bindable var store: CMUXMobileShellStore
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(AuthCoordinator.self) private var authManager
     #if os(iOS)
-    @Environment(MobilePushCoordinator.self) private var pushCoordinator
+    @Environment(MobileNotificationCoordinator.self) private var notificationCoordinator
     /// The persisted first-run onboarding "seen" flag store. The one-time
     /// onboarding screen gates ahead of the never-paired add-device state.
     private let onboardingStore: MobileOnboardingStore
@@ -27,9 +29,7 @@ struct CMUXMobileRootView: View {
     /// never flashes onboarding for a returning user.
     @State private var hasSeenOnboarding: Bool
     #endif
-    @State private var pendingAttachURL: String?
     @State private var didConsumeUITestAttachURL = false
-    @State private var didAuthenticateWithAttachTicket = false
     @State private var isShowingAddDeviceSheet = false
     #if os(iOS)
     @State private var addDeviceSheetDetent: PresentationDetent = .large
@@ -107,19 +107,12 @@ struct CMUXMobileRootView: View {
         .sheet(isPresented: addDeviceSheetBinding) {
             pairingSheet
         }
-        .animation(.snappy(duration: 0.18), value: isAuthenticated)
         .animation(.snappy(duration: 0.18), value: store.phase)
         .onAppear {
-            syncShellAuthentication(isAuthenticated)
             store.resumeForegroundRefresh()
             #if os(iOS)
-            pushCoordinator.bind(store: store)
+            notificationCoordinator.bind(store: store)
             #endif
-            // If the view mounts already authenticated (cached session, or a
-            // mock/fixture launch), `onChange(of: isAuthenticated)` never fires,
-            // so kick off the stored-Mac reconnect here too. Without this the
-            // workspace list's initial-connection status could never resolve
-            // because nothing updates `didFinishStoredMacReconnectAttempt`.
             reconnectStoredMacIfNeeded()
         }
         #if os(iOS)
@@ -129,67 +122,27 @@ struct CMUXMobileRootView: View {
         // cheap change signal: it bumps on any workspace or terminal list
         // mutation without allocating ID arrays on every body evaluation.
         .onChange(of: store.workspaceTopologyVersion) { _, _ in
-            pushCoordinator.workspacesDidChange()
+            notificationCoordinator.workspacesDidChange()
         }
         #endif
-        .onChange(of: authManager.selectedTeamID) { _, _ in
-            // The user switched Stack teams (from the nav drawer). Lazily re-scope
-            // the team-bound state (presence, registry, paired-Mac backup,
-            // aggregation) to the new team without dropping the live terminal. The
-            // drawer only writes `selectedTeamID`; this is the single observation
-            // point, so every entrypoint that changes the team flows through here.
-            store.currentTeamDidChange()
-        }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { store.suspendForegroundRefresh(); return }
             store.resumeForegroundRefresh()
             // The user may have toggled Tailscale while we were backgrounded.
             tailscaleStatusMonitor?.refresh()
-            // Re-check the Stack session on resume so one that died while
-            // backgrounded routes to the sign-in page instead of waiting for a
-            // failed connect to surface a confusing host-side message.
-            Task { await authManager.revalidateSession() }
         }
         .onOpenURL { url in
-            let rawURL = url.absoluteString
-            if MobileRootAuthGate.isAttachURL(url) {
-                connectAttachURL(rawURL)
-                return
-            }
-
-            guard isAuthenticated else {
-                pendingAttachURL = rawURL
-                return
-            }
+            // The Camera app hands a scanned pairing QR to the app as a link.
+            guard CmxPairingURLScheme.isPairingScheme(url.scheme) else { return }
             Task {
-                await store.connectPairingURL(rawURL)
+                if await store.connectPairingURLResult(url.absoluteString) == .failed {
+                    showAddDevice()
+                }
             }
-        }
-        .onChange(of: isAuthenticated) { _, isAuthenticated in
-            syncShellAuthentication(isAuthenticated)
-            guard isAuthenticated else {
-                return
-            }
-            if consumePendingURLIfReady() {
-                return
-            }
-            reconnectStoredMacIfNeeded()
-        }
-        .onChange(of: authManager.isRestoringSession) { _, isRestoringSession in
-            syncShellAuthentication(isAuthenticated, isRestoringSession: isRestoringSession)
-            guard !isRestoringSession else { return }
-            _ = consumePendingURLIfReady()
         }
         .onChange(of: store.connectionState) { _, connectionState in
             if connectionState == .connected {
                 isShowingAddDeviceSheet = false
-            } else {
-                clearAttachTicketAuthenticationIfNeeded()
-            }
-        }
-        .onChange(of: store.hasActiveUnexpiredAttachTicket) { _, hasActiveUnexpiredAttachTicket in
-            if !hasActiveUnexpiredAttachTicket {
-                clearAttachTicketAuthenticationIfNeeded()
             }
         }
     }
@@ -206,12 +159,9 @@ struct CMUXMobileRootView: View {
             workspaceListLayoutPreview
         } else if shouldShowStreamingChatPreview {
             streamingChatPreview
-        } else if !isAuthenticated {
-            SignInView()
         } else if store.connectionState != .connected && shouldShowRestoringStoredMac {
             RestoringStoredMacWorkspaceShell(
                 store: store,
-                signOut: signOut,
                 showAddDevice: showAddDevice,
                 reconnectStoredMac: reconnectStoredMacIfNeeded
             )
@@ -226,7 +176,6 @@ struct CMUXMobileRootView: View {
             DisconnectedWorkspaceShellView(
                 hasKnownPairedMac: store.hasKnownPairedMac,
                 showAddDevice: showAddDevice,
-                signOut: signOut,
                 setupHelpHighlight: disconnectedSetupHelpHighlight,
                 store: store
             )
@@ -237,7 +186,7 @@ struct CMUXMobileRootView: View {
             // whatever workspaces have aggregated (foreground + live secondary
             // subscriptions); the foreground connection is established without any
             // tap. Opening a workspace attaches its Mac on demand.
-            WorkspaceShellView(store: store, signOut: signOut, showAddDevice: showAddDevice)
+            WorkspaceShellView(store: store, showAddDevice: showAddDevice)
         }
     }
 
@@ -248,7 +197,7 @@ struct CMUXMobileRootView: View {
                 if isPresented {
                     showAddDevice()
                 } else {
-                    dismissAddDeviceSheet()
+                    isShowingAddDeviceSheet = false
                 }
             }
         )
@@ -260,22 +209,14 @@ struct CMUXMobileRootView: View {
             pairingCode: $store.pairingCode,
             connectionError: store.connectionError,
             connectionErrorGuidance: store.connectionErrorGuidance,
-            versionWarning: store.pairingVersionWarning,
             connectPairingCode: {
                 await store.connectPairingInput()
             },
-            acceptVersionWarning: {
-                let result = await store.acceptPairingVersionWarning()
-                clearAttachTicketAuthentication(after: result)
-                if result == .connected {
-                    dismissAddDeviceSheet()
-                }
+            connectManualHost: { name, host, port, code in
+                await store.connectManualHost(name: name, host: host, port: port, pairingCode: code)
             },
-            connectManualHost: { name, host, port in
-                await store.connectManualHost(name: name, host: host, port: port)
-            },
-            cancelPairing: cancelPairing,
-            cancel: dismissAddDeviceSheet
+            cancelPairing: store.cancelPairing,
+            cancel: { isShowingAddDeviceSheet = false }
         )
         #if os(iOS)
         .presentationDetents([.medium, .large], selection: $addDeviceSheetDetent)
@@ -283,19 +224,14 @@ struct CMUXMobileRootView: View {
         #endif
     }
 
-    /// Which setup gate the disconnected screen's "Trouble connecting?" help marks
-    /// as the user's current step. When the host rejected this device on
-    /// authorization grounds (a different cmux account, or a token it could not
-    /// verify), the account gate wins, since retrying cannot fix it. Otherwise a
-    /// returning device whose stored Mac just failed to reconnect has a known
-    /// paired Mac, so its recovery path is "wake the Mac"; a device that has never
-    /// paired is guided to install and pair. `connectionRequiresReauth` is the
-    /// store's existing public signal for that auth rejection; this only reads it.
+    /// Which setup gate the disconnected screen's "Trouble connecting?" help
+    /// marks as the user's current step: a refusal by the Mac wins, since
+    /// retrying cannot fix it; otherwise a returning device needs to reach its
+    /// Mac, and a new one needs to pair.
     private var disconnectedSetupHelpHighlight: MobileSetupGuidanceState {
         MobileSetupGuidancePolicy.state(
-            isSignedIn: isAuthenticated,
             hasKnownPairedMac: store.hasKnownPairedMac,
-            hasAccountMismatch: store.connectionRequiresReauth
+            wasRefused: store.connectionRequiresReauth
         )
     }
 
@@ -330,16 +266,8 @@ struct CMUXMobileRootView: View {
     }
     #endif
 
-    private var isAuthenticated: Bool {
-        MobileRootAuthGate.isAuthenticated(
-            stackAuthenticated: authManager.isAuthenticated,
-            attachTicketAuthenticated: hasActiveAttachTicketAuthentication
-        )
-    }
-
     private var shouldShowRestoringStoredMac: Bool {
-        store.workspaceListConnectionStatus != .connected && MobileRootAuthGate.shouldShowRestoringStoredMac(
-            authenticated: isAuthenticated,
+        store.workspaceListConnectionStatus != .connected && MobileRootGate.shouldShowRestoringStoredMac(
             connectionState: store.connectionState,
             isReconnectingStoredMac: store.isReconnectingStoredMac,
             hasKnownPairedMac: store.hasKnownPairedMac,
@@ -348,38 +276,12 @@ struct CMUXMobileRootView: View {
         )
     }
 
-    private var hasActiveAttachTicketAuthentication: Bool {
-        didAuthenticateWithAttachTicket && store.hasActiveUnexpiredAttachTicket
-    }
-
-    private func syncShellAuthentication(
-        _ isAuthenticated: Bool,
-        isRestoringSession: Bool? = nil
-    ) {
-        MobileRootAuthGate.syncShellAuthentication(
-            stackAuthenticated: isAuthenticated,
-            isRestoringSession: isRestoringSession ?? authManager.isRestoringSession,
-            store: store
-        )
-    }
-
-    /// Starts the stored-Mac reconnect when authenticated, unless a UITest attach
-    /// URL took over. Called from both initial `onAppear` (covers a mount that is
-    /// already authenticated) and `onChange(of: isAuthenticated)` (covers a
-    /// sign-in that completes after mount) so the restoring gate always resolves
-    /// even when the auth state never transitions while this view is mounted.
+    /// Starts the stored-Mac reconnect, unless a UI-test attach URL took over.
+    /// Called on appear and from the restoring screen's retry.
     private func reconnectStoredMacIfNeeded() {
-        guard isAuthenticated else { return }
-        let startedUITestAttachURL = connectUITestAttachURLIfNeeded()
-        guard !startedUITestAttachURL,
-              MobileRootAuthGate.shouldReconnectStoredMac(
-                stackAuthenticated: authManager.isAuthenticated,
-                attachTicketAuthenticated: hasActiveAttachTicketAuthentication,
-                connectionState: store.connectionState
-              ) else { return }
-        let stackUserID = authManager.currentUser?.id
+        guard !connectUITestAttachURLIfNeeded(), store.connectionState != .connected else { return }
         Task {
-            await store.reconnectActiveMacIfAvailable(stackUserID: stackUserID)
+            await store.reconnectActiveMacIfAvailable(stackUserID: nil)
         }
     }
 
@@ -390,119 +292,14 @@ struct CMUXMobileRootView: View {
         isShowingAddDeviceSheet = true
     }
 
-    private func connectAttachURL(_ rawURL: String) {
-        guard !authManager.isRestoringSession else {
-            pendingAttachURL = rawURL
-            return
-        }
-        didAuthenticateWithAttachTicket = true
-        syncShellAuthentication(true)
-        Task {
-            let result = await store.connectPairingURLResult(rawURL)
-            if result == .needsUserApproval {
-                isShowingAddDeviceSheet = true
-            }
-            clearAttachTicketAuthentication(after: result)
-        }
-    }
-
-    @discardableResult
-    private func consumePendingURLIfReady() -> Bool {
-        guard let rawURL = pendingAttachURL else { return false }
-        if isRawAttachURL(rawURL) {
-            guard !authManager.isRestoringSession else { return false }
-            pendingAttachURL = nil
-            connectAttachURL(rawURL)
-            return true
-        }
-        guard isAuthenticated else { return false }
-        pendingAttachURL = nil
-        Task {
-            await store.connectPairingURL(rawURL)
-        }
-        return true
-    }
-
-    private func isRawAttachURL(_ rawURL: String) -> Bool {
-        guard let url = URL(string: rawURL) else { return false }
-        return MobileRootAuthGate.isAttachURL(url)
-    }
-
-    private func cancelPairing() {
-        store.cancelPairing()
-        clearAttachTicketAuthenticationIfNeeded()
-    }
-
-    private func dismissAddDeviceSheet() {
-        isShowingAddDeviceSheet = false
-        if store.pairingVersionWarning != nil {
-            cancelPairing()
-        } else {
-            clearAttachTicketAuthenticationIfNeeded()
-        }
-    }
-
-    private func clearAttachTicketAuthentication(after result: MobilePairingURLConnectionResult) {
-        guard MobileRootAuthGate.shouldClearAttachTicketAuthentication(
-            pairingResult: result,
-            connectionState: store.connectionState,
-            hasActiveUnexpiredTicket: store.hasActiveUnexpiredAttachTicket
-        ) else { return }
-        didAuthenticateWithAttachTicket = false
-        syncShellAuthentication(authManager.isAuthenticated)
-    }
-
-    private func clearAttachTicketAuthenticationIfNeeded() {
-        guard didAuthenticateWithAttachTicket,
-              store.connectionState != .connected || !store.hasActiveUnexpiredAttachTicket else {
-            return
-        }
-        didAuthenticateWithAttachTicket = false
-        syncShellAuthentication(authManager.isAuthenticated)
-    }
-
-    private func signOut() {
-        #if os(iOS)
-        // The hook receives the tokens captured before the local-first clear:
-        // by the time it runs, the live token store is already empty.
-        let pushCoordinator = pushCoordinator
-        let onSignedOut: @Sendable (String?, String?) async -> Void = { accessToken, refreshToken in
-            await pushCoordinator.unregisterFromServer(
-                accessToken: accessToken,
-                refreshToken: refreshToken
-            )
-        }
-        #else
-        let onSignedOut: @Sendable (String?, String?) async -> Void = { _, _ in }
-        #endif
-        Task {
-            // Local shell teardown first so the whole UI lands signed out
-            // immediately; authManager.signOut clears the local session up
-            // front and only then runs its bounded best-effort server teardown
-            // (push-token DELETE, Stack session revocation).
-            didAuthenticateWithAttachTicket = false
-            store.signOut()
-            await authManager.signOut(onSignedOut: onSignedOut)
-        }
-    }
-
     @discardableResult
     private func connectUITestAttachURLIfNeeded() -> Bool {
         #if DEBUG
-        // Auto-pair when an attach URL is supplied at launch. Two sources:
-        //   - CMUX_DOGFOOD_ATTACH_URL (UITestConfig.dogfoodAttachURL): NOT gated on
-        //     mock data, so it fires against the real backend. The dev-launch
-        //     tooling (scripts/mobile-dev-launch.sh, scripts/dev-setup.sh) signs in
-        //     for real (CMUX_UITEST_STACK_* with CMUX_UITEST_MOCK_DATA=0) and wants
-        //     the phone to auto-pair to the freshly built Mac dev app. With mock
-        //     off, UITestConfig.attachURL is always nil, so this dedicated accessor
-        //     is what un-breaks real-backend auto-pair.
-        //   - CMUX_UITEST_ATTACH_URL (UITestConfig.attachURL): gated on mock data,
-        //     kept intact for the XCUITest harness.
-        // No-op unless one of those env vars is set, so normal launches are
-        // unaffected.
+        // Auto-pair when a pairing URL is supplied at launch
+        // (CMUX_DOGFOOD_ATTACH_URL or, with mock data, CMUX_UITEST_ATTACH_URL):
+        // the simulator end-to-end tests launch the phone with the tagged Mac
+        // build's pairing offer. No-op unless one of them is set.
         guard !didConsumeUITestAttachURL,
-              isAuthenticated,
               let attachURL = UITestConfig.dogfoodAttachURL ?? UITestConfig.attachURL else {
             return false
         }

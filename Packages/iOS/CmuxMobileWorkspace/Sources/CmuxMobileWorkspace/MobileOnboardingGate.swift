@@ -4,7 +4,7 @@
 /// shown post-authentication and *in front of* the never-paired add-device state.
 /// The single decision — show it or fall through to pairing — uses only the
 /// persisted "seen" flag, so pairing state cannot defer onboarding until a later
-/// delete-all flow. It mirrors ``MobileRootAuthGate``.
+/// delete-all flow. It mirrors ``MobileRootGate``.
 public struct MobileOnboardingGate {
     private init() {}
 

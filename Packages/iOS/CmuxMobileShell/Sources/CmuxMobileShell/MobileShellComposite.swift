@@ -94,7 +94,6 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
     private static let workspaceMoveCapability = "workspace.move.v1"
     private static let workspaceGroupActionsCapability = "workspace.group_actions.v1"
     private static let workspaceCreateInGroupCapability = "workspace.create_in_group.v1"
-    private static let dogfoodFeedbackCapability = "dogfood.v1"
     private static let workspaceGroupsCapability = "workspace.groups.v1"
     private static let terminalOutputCapabilityTimeoutNanoseconds: UInt64 = 750_000_000
 
@@ -316,8 +315,6 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
     public var supportsWorkspaceGroupActions: Bool { supportedHostCapabilities.contains(Self.workspaceGroupActionsCapability) && allowsMacScopedWorkspaceMutations }
     /// Whether the Mac supports creating a workspace directly inside a group.
     public var supportsWorkspaceCreateInGroup: Bool { supportedHostCapabilities.contains(Self.workspaceCreateInGroupCapability) && allowsMacScopedWorkspaceMutations }
-    /// Whether the Mac supports dogfood feedback submission.
-    public var supportsDogfoodFeedback: Bool { supportedHostCapabilities.contains(Self.dogfoodFeedbackCapability) }
     /// Bumped whenever the applied terminal theme actually changes (a connect
     /// that reports a different theme than the one currently in
     /// ``TerminalThemeStore``). The mounted terminal representable observes this
@@ -605,14 +602,6 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
     private let multiMacAggregationDefaults: UserDefaults
     let forgottenMacStore: any PairedMacForgottenStoring
     let clientID: String
-    /// Delivers the email path of Send Feedback (`/api/feedback`). `nil` when the
-    /// web API base URL is unavailable; the email path then fails closed and the
-    /// UI surfaces an error rather than silently dropping the report.
-    private let feedbackEmailSubmitter: (any MobileFeedbackEmailSubmitting)?
-    /// Resolves the current build + device stamp. Injected from the app layer
-    /// (which can read `Bundle.main`/`UIDevice`); defaults to an empty stamp so
-    /// previews/tests need not provide one.
-    private let feedbackStampProvider: @MainActor () -> MobileFeedbackStamp
     /// The injected, fire-and-forget product-analytics emitter. Defaults to
     /// ``NoopAnalytics`` so previews/tests inject nothing.
     private let analytics: any AnalyticsEmitting
@@ -642,9 +631,7 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
     /// Recording is lock-free and `nonisolated`, so the connect/pair, liveness,
     /// and seq/byte-gap seams below dual-emit a compact ``DiagnosticEvent``
     /// alongside their existing ``MobileDebugLog/anchormux(_:)`` string line.
-    /// `nil` in previews/tests that do not exercise the round-trip. Exposed
-    /// `public` so the DEV feedback-submit affordance can ``DiagnosticLog/export()``
-    /// it.
+    /// `nil` in previews/tests that do not exercise the round-trip.
     public let diagnosticLog: DiagnosticLog?
     var remoteClient: MobileCoreRPCClient? {
         didSet {
@@ -896,8 +883,6 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
         forgottenMacStore: any PairedMacForgottenStoring = InMemoryPairedMacForgottenStore(),
         analytics: any AnalyticsEmitting = NoopAnalytics(),
         diagnosticLog: DiagnosticLog? = nil,
-        feedbackEmailSubmitter: (any MobileFeedbackEmailSubmitting)? = nil,
-        feedbackStampProvider: @escaping @MainActor () -> MobileFeedbackStamp = { MobileShellComposite.emptyFeedbackStamp },
         draftStore: (any TerminalDraftStoring)? = nil,
         groupCollapseStore: MobileWorkspaceGroupCollapseStore = MobileWorkspaceGroupCollapseStore()
     ) {
@@ -919,8 +904,6 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
         self.forgottenMacStore = forgottenMacStore
         self.analytics = analytics
         self.diagnosticLog = diagnosticLog
-        self.feedbackEmailSubmitter = feedbackEmailSubmitter
-        self.feedbackStampProvider = feedbackStampProvider
         // Distinguish "key absent" (an install that predates the hint and may
         // already have a paired Mac in SQLite) from "key present and false" (we
         // determined there is no paired Mac). didSet is not called for these
@@ -1250,132 +1233,12 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
         }
     }
 
-    // MARK: - Feedback routing
-
-    /// An all-empty stamp used when no app-layer provider is injected (previews /
-    /// tests). A real build always injects a populated provider at the
-    /// composition root.
-    public static let emptyFeedbackStamp = MobileFeedbackStamp(
-        buildType: .prod,
-        appVersion: "",
-        appBuild: "",
-        bundleIdentifier: "",
-        osVersion: "",
-        deviceModel: ""
-    )
-
-    /// The signed-in user's primary email, read through the identity seam.
-    ///
-    /// Used by the Send Feedback affordance to decide the route (privileged vs
-    /// email) and to prefill the reply-to address on the email path.
-    public var signedInUserEmail: String? {
-        identityProvider?.currentUserEmail
-    }
-
     /// Whether the device currently has an active mobile-host connection to a
-    /// paired Mac — the implementable "on the tailnet" proxy used by feedback
-    /// routing, since that transport runs over Tailscale.
+    /// paired Mac.
     public var hasActiveMacConnection: Bool {
         connectionState == .connected && remoteClient != nil
     }
 
-    /// Where a Send Feedback submission should be delivered right now.
-    ///
-    /// Pure decision over the current email + connection state; the privileged
-    /// direct-to-agent route is offered only to `@manaflow.ai` users on an
-    /// active connection, everyone else routes to the email inbox.
-    public var currentFeedbackRoute: MobileFeedbackRoute {
-        MobileFeedbackRoute.resolve(
-            email: signedInUserEmail,
-            hasActiveMacConnection: hasActiveMacConnection,
-            hostSupportsAgentSink: supportsDogfoodFeedback
-        )
-    }
-
-    /// The current build + device stamp, resolved through the injected provider.
-    public var currentFeedbackStamp: MobileFeedbackStamp {
-        feedbackStampProvider()
-    }
-
-    /// Outcome of a Send Feedback submission, including which route was taken so
-    /// the UI can word its confirmation ("sent to the agent" vs "emailed").
-    public enum FeedbackSubmissionOutcome: Equatable, Sendable {
-        /// The rich diagnostic bundle was delivered to the paired Mac.
-        case sentToAgent
-        /// The message was emailed to the feedback inbox.
-        case emailed
-        /// Delivery failed; the UI should surface an error and let the user retry.
-        case failed
-    }
-
-    /// The single Send Feedback entrypoint. Routes the submission to the
-    /// privileged direct-to-agent bundle or the email inbox per
-    /// ``currentFeedbackRoute``, stamping the build + device on both paths.
-    ///
-    /// One mutation path so every surface (the menu affordance, and any future
-    /// entrypoint) shares the same routing, stamping, and delivery rather than
-    /// duplicating it.
-    ///
-    /// - Parameters:
-    ///   - message: The freeform feedback body.
-    ///   - emailOverride: The reply-to email when the user edited it on the email
-    ///     path; defaults to the signed-in email.
-    ///   - debugLogText: The string debug-log snapshot, used only on the agent
-    ///     path.
-    ///   - terminalText: The visible terminal text, used only on the agent path.
-    /// - Returns: The outcome (which route succeeded, or `.failed`).
-    @discardableResult
-    public func submitFeedback(
-        message: String,
-        emailOverride: String? = nil,
-        debugLogText: String,
-        terminalText: String
-    ) async -> FeedbackSubmissionOutcome {
-        let stamp = currentFeedbackStamp
-        switch currentFeedbackRoute {
-        case .privilegedAgent:
-            let ok = await submitPrivilegedAgentFeedback(
-                text: message,
-                debugLogText: debugLogText,
-                terminalText: terminalText,
-                buildStamp: stamp.agentBuildStamp
-            )
-            if ok {
-                return .sentToAgent
-            }
-            // The agent sink failed (e.g. the Mac rejected the privileged sink,
-            // or the RPC could not be delivered). Fall back to the email inbox
-            // rather than dead-ending, so the report is still delivered. Any
-            // valid reply-to works; we have the signed-in email here.
-            mobileShellLog.error("privileged agent feedback failed; falling back to email")
-            return await submitFeedbackEmail(message: message, emailOverride: emailOverride, stamp: stamp)
-        case .email:
-            return await submitFeedbackEmail(message: message, emailOverride: emailOverride, stamp: stamp)
-        }
-    }
-
-    /// Email the feedback inbox, returning `.emailed` on success and `.failed`
-    /// when the submitter is unavailable or the POST fails. Shared by the email
-    /// route and the privileged-agent fallback so both deliver identically.
-    private func submitFeedbackEmail(
-        message: String,
-        emailOverride: String?,
-        stamp: MobileFeedbackStamp
-    ) async -> FeedbackSubmissionOutcome {
-        guard let submitter = feedbackEmailSubmitter else {
-            mobileShellLog.error("feedback email submitter unavailable")
-            return .failed
-        }
-        let email = (emailOverride ?? signedInUserEmail ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        do {
-            try await submitter.submit(email: email, message: message, stamp: stamp)
-            return .emailed
-        } catch {
-            mobileShellLog.error("feedback email submit failed error=\(String(describing: error), privacy: .public)")
-            return .failed
-        }
-    }
 
     // MARK: - Network recovery
 

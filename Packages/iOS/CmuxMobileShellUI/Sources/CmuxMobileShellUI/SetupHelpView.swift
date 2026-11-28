@@ -13,13 +13,11 @@ import SwiftUI
 ///   connecting?"), where a stuck user reaches it without first pairing.
 ///
 /// The view is pairing-ignorant: it never starts a connect attempt and never
-/// inspects an in-flight pairing. It only reads durable signals (signed in,
-/// known paired Mac) to pick which gate to highlight, and renders static
-/// guidance for each of the four setup gates classified by
-/// ``MobileSetupGuidancePolicy``. The honest network section states the real
-/// constraint: QR pairing needs Tailscale on the Mac, and same-Wi-Fi without
-/// Tailscale only works by typing the Mac's local address by hand over an
-/// unencrypted link.
+/// inspects an in-flight pairing. It only reads durable signals (a known
+/// paired Mac, a refusal) to pick which gate to highlight, and renders static
+/// guidance for each setup gate classified by ``MobileSetupGuidancePolicy``.
+/// The network section states the real constraint: the Mac accepts phones
+/// only over Tailscale.
 struct SetupHelpView: View {
     /// The gate to emphasize, or `nil` when the user has no current blocker (for
     /// example Settings opened while connected). When set, that gate floats to the
@@ -59,12 +57,12 @@ struct SetupHelpView: View {
         }
     }
 
-    /// All four gates in setup order. When a blocker is highlighted it floats to
+    /// All gates in setup order. When a blocker is highlighted it floats to
     /// the top so the user sees their next step first without losing the full
     /// path; with no blocker the natural setup order is kept.
     private var orderedGates: [MobileSetupGuidanceState] {
         let order: [MobileSetupGuidanceState] = [
-            .notSignedIn, .signedInNeverPaired, .macUnreachable, .accountMismatch,
+            .neverPaired, .macUnreachable, .notAccepted,
         ]
         guard let highlight else { return order }
         return [highlight] + order.filter { $0 != highlight }
@@ -74,12 +72,12 @@ struct SetupHelpView: View {
         Section {
             Text(highlight == nil
                 ? L10n.string(
-                    "mobile.setupHelp.introReference",
-                    defaultValue: "To see your computer's terminals here, four things have to line up."
+                    "mobile.setupHelp.introReference.local",
+                    defaultValue: "To see your computer's terminals here, the phone and the Mac must both be on Tailscale, and this phone must be paired with the Mac."
                 )
                 : L10n.string(
-                    "mobile.setupHelp.intro",
-                    defaultValue: "To see your computer's terminals here, four things have to line up. The step you are on is marked below."
+                    "mobile.setupHelp.intro.local",
+                    defaultValue: "To see your computer's terminals here, the phone and the Mac must both be on Tailscale, and this phone must be paired with the Mac. The step you are on is marked below."
                 ))
             .font(.subheadline)
             .foregroundStyle(.secondary)
@@ -125,8 +123,8 @@ struct SetupHelpView: View {
         Section {
             VStack(alignment: .leading, spacing: 8) {
                 Text(L10n.string(
-                    "mobile.setupHelp.networkBody",
-                    defaultValue: "Scanning the computer's QR code needs Tailscale: the computer only shows a code when it has a Tailscale address your phone can reach. Install Tailscale on both, sign both in to the same tailnet, and the code appears."
+                    "mobile.setupHelp.networkBody.tailscaleOnly",
+                    defaultValue: "The Mac only accepts this phone over Tailscale, and only shows a pairing code when it has a Tailscale address. Install Tailscale on both devices and sign both in to the same tailnet."
                 ))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -149,15 +147,6 @@ struct SetupHelpView: View {
                     .font(.callout.weight(.medium))
                 }
                 .accessibilityIdentifier("MobileSetupHelpTailscaleMacLink")
-
-                Text(L10n.string(
-                    "mobile.setupHelp.lanBody",
-                    defaultValue: "No Tailscale? On the same Wi-Fi you can still connect by typing the computer's local address and port by hand in Add Computer. That link is unencrypted, so only use it on a network you trust."
-                ))
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 4)
             }
             .padding(.vertical, 2)
         } header: {
@@ -166,11 +155,6 @@ struct SetupHelpView: View {
                     .foregroundStyle(.tint)
                 Text(L10n.string("mobile.setupHelp.networkTitle", defaultValue: "Get them on the same network"))
             }
-        } footer: {
-            Text(L10n.string(
-                "mobile.setupHelp.sameAccountFooter",
-                defaultValue: "The computer and this phone must be signed in to the same cmux account, and on the same tailnet (or the same Wi-Fi for a manual local connection)."
-            ))
         }
         .accessibilityIdentifier("MobileSetupHelpNetworkSection")
     }

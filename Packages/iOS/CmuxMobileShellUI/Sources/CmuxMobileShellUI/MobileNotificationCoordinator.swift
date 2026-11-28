@@ -1,6 +1,5 @@
 #if os(iOS)
 import CMUXMobileCore
-import CmuxAuthRuntime
 import CmuxMobileShell
 import CmuxMobileShellModel
 import Foundation
@@ -8,25 +7,20 @@ import Observation
 import UIKit
 import UserNotifications
 
-/// Bridges APNs push between the app-target `AppDelegate` and the mobile shell
-/// store: drives opt-in registration, hands device tokens to the injected
-/// ``CmuxAuthRuntime/PushRegistrationService``, and routes foreground
-/// presentation + taps to the active ``CMUXMobileShellStore`` for "mirror macOS"
-/// suppression and deep-link.
+/// Bridges local notifications between the app-target `AppDelegate` and the
+/// mobile shell store: drives the opt-in, and routes foreground presentation,
+/// taps and dismissals to the active ``CMUXMobileShellStore`` for "mirror
+/// macOS" suppression, deep links, and dismiss sync with the Mac. There is no
+/// remote push: notifications come from the paired Mac over its own connection
+/// (PLAN_ios_app_without_servers.md).
 ///
 /// The coordinator is the seam between the `UIApplicationDelegate` (which must
 /// own `UNUserNotificationCenterDelegate`) and the per-scene store. Constructed
-/// once at the composition root with an injected push-registration service and
-/// injected into the SwiftUI environment + the app delegate; no singleton.
+/// once at the composition root and injected into the SwiftUI environment and
+/// the app delegate; no singleton.
 @MainActor
 @Observable
-public final class MobilePushCoordinator {
-    private let registration: any PushRegistering
-    private let analytics: any AnalyticsEmitting
-    /// The system-notification surface used by the cold dismiss lane. Owned here
-    /// (not via the store) because a silent dismiss push can wake the app in the
-    /// background before any scene — and therefore any store — exists.
-    private let deliveredNotificationClearer: any DeliveredNotificationClearing
+public final class MobileNotificationCoordinator {
     /// Durable phone→Mac dismiss outbox for swipes that arrive before any shell
     /// store exists (a background launch from Notification Center). Backed by
     /// the same `UserDefaults` key the store's own queue uses, so the store's
@@ -37,12 +31,11 @@ public final class MobilePushCoordinator {
     private nonisolated(unsafe) let defaults: UserDefaults
     private static let enabledKey = "cmux.notifications.pushEnabled"
 
-    /// APNs `aps.category` the web sets on every cmux terminal push (see
-    /// `CMUX_APNS_CATEGORY` in `web/services/apns/payload.ts`). The matching
+    /// The category every cmux terminal notification uses. The matching
     /// ``UNNotificationCategory`` registered below carries
     /// `.customDismissAction`, so a swipe/clear delivers
     /// `UNNotificationDismissActionIdentifier` to the app and we can forward the
-    /// dismiss to the Mac. Keep these two ids in sync.
+    /// dismiss to the Mac.
     public static let dismissSyncCategoryIdentifier = "cmux.terminal"
 
     @ObservationIgnored private weak var store: CMUXMobileShellStore?
@@ -63,37 +56,24 @@ public final class MobilePushCoordinator {
     @ObservationIgnored private var pendingDeeplink: PendingDeeplink?
     /// Bounded so a tap from long ago cannot yank the user out of whatever
     /// they navigated to in the meantime, but generous enough to cover cold
-    /// launch plus sign-in plus a slow attach.
+    /// launch plus a slow attach.
     private static let pendingDeeplinkLifetime: TimeInterval = 120
     @ObservationIgnored private let now: () -> Date
 
-    /// Creates a push coordinator.
+    /// Creates a notification coordinator.
     /// - Parameters:
-    ///   - registration: The injected push-registration service.
-    ///   - analytics: The injected fire-and-forget analytics emitter. Defaults to
-    ///     ``NoopAnalytics`` for previews/tests.
-    ///   - defaults: The store backing the opt-in flag (must match the suite the
-    ///     registration service uses). Defaults to `.standard`.
-    ///   - deliveredNotificationClearer: The system-notification seam used to
-    ///     remove banners for a background dismiss push. Defaults to the real
-    ///     `UNUserNotificationCenter`-backed conformance.
+    ///   - defaults: The store backing the opt-in flag. Defaults to `.standard`.
     ///   - pendingDismissQueue: The durable phone→Mac dismiss outbox shared (via
     ///     `UserDefaults`) with the shell store, used when a swipe arrives before
     ///     any store exists. Defaults to the standard-defaults-backed queue.
     ///   - now: Clock seam for the pending-deeplink expiry. Defaults to
     ///     `Date.init`.
     public init(
-        registration: any PushRegistering,
-        analytics: any AnalyticsEmitting = NoopAnalytics(),
         defaults: UserDefaults = .standard,
-        deliveredNotificationClearer: any DeliveredNotificationClearing = SystemDeliveredNotificationClearer(),
         pendingDismissQueue: PendingNotificationDismissQueue = PendingNotificationDismissQueue(),
         now: @escaping () -> Date = Date.init
     ) {
-        self.registration = registration
-        self.analytics = analytics
         self.defaults = defaults
-        self.deliveredNotificationClearer = deliveredNotificationClearer
         self.pendingDismissQueue = pendingDismissQueue
         self.now = now
     }
@@ -114,10 +94,8 @@ public final class MobilePushCoordinator {
         applyPendingDeeplinkIfReady()
     }
 
-    /// Install the notification-center delegate, register the dismiss-sync
-    /// notification category, and, if already opted in, re-assert remote
-    /// registration so a rotated token re-uploads. Call once at launch from the
-    /// AppDelegate.
+    /// Install the notification-center delegate and register the dismiss-sync
+    /// notification category. Call once at launch from the AppDelegate.
     public func configure(delegate: any UNUserNotificationCenterDelegate) {
         let center = UNUserNotificationCenter.current()
         center.delegate = delegate
@@ -131,62 +109,21 @@ public final class MobilePushCoordinator {
             options: [.customDismissAction]
         )
         center.setNotificationCategories([dismissSyncCategory])
-        if isEnabled {
-            UIApplication.shared.registerForRemoteNotifications()
-        }
     }
 
-    /// Opt in: request system authorization, register for remote notifications,
-    /// and persist the flag. Returns whether authorization was granted.
+    /// Opt in: request system authorization and persist the flag. Returns
+    /// whether authorization was granted.
     @discardableResult
     public func enable() async -> Bool {
-        let priorStatus = await UNUserNotificationCenter.current()
-            .notificationSettings().authorizationStatus
-        // Only an undetermined status produces a real OS prompt; gate the
-        // "shown" event on it so a re-toggle of an already-decided status does
-        // not log a phantom prompt.
-        if priorStatus == .notDetermined {
-            analytics.capture("ios_push_optin_prompt_shown", [
-                "trigger": .string("settings_toggle"),
-                "prior_authorization_status": .string("not_determined"),
-            ])
-        }
         let granted = (try? await UNUserNotificationCenter.current()
             .requestAuthorization(options: [.alert, .sound, .badge])) ?? false
-        guard granted else {
-            analytics.capture("ios_push_optin_declined", [
-                "trigger": .string("settings_toggle"),
-                "was_os_level_predenied": .bool(priorStatus == .denied),
-            ])
-            return false
-        }
-        analytics.capture("ios_push_optin_granted", ["trigger": .string("settings_toggle")])
-        await registration.setEnabled(true)
-        UIApplication.shared.registerForRemoteNotifications()
-        return true
+        defaults.set(granted, forKey: Self.enabledKey)
+        return granted
     }
 
-    /// Opt out: stop receiving pushes and remove the token server-side.
-    public func disable() async {
-        await registration.setEnabled(false)
-        UIApplication.shared.unregisterForRemoteNotifications()
-    }
-
-    /// Hand a freshly-registered APNs token to the network layer.
-    public func handleDeviceToken(_ token: Data) async {
-        await registration.register(deviceToken: token)
-    }
-
-    /// Re-upload the cached token when possible (e.g. after sign-in).
-    public func syncTokenIfPossible() async {
-        await registration.syncTokenIfPossible()
-    }
-
-    /// Remove the cached token from the server (on sign-out), authenticating
-    /// with the credentials captured before the local-first sign-out cleared
-    /// the live token store.
-    public func unregisterFromServer(accessToken: String?, refreshToken: String?) async {
-        await registration.unregisterFromServer(accessToken: accessToken, refreshToken: refreshToken)
+    /// Opt out of agent notifications.
+    public func disable() {
+        defaults.set(false, forKey: Self.enabledKey)
     }
 
     /// Whether to show a banner while the app is foreground. Suppressed when the
@@ -238,7 +175,6 @@ public final class MobilePushCoordinator {
         guard let pending = pendingDeeplink else { return }
         guard now().timeIntervalSince(pending.createdAt) < Self.pendingDeeplinkLifetime else {
             pendingDeeplink = nil
-            analytics.capture("ios_push_deeplink_failed", ["reason": .string("expired")])
             return
         }
         guard let store else { return }
@@ -286,10 +222,6 @@ public final class MobilePushCoordinator {
             store.selectTerminal(MobileTerminalPreview.ID(rawValue: surfaceId))
         }
         pendingDeeplink = nil
-        analytics.capture("ios_push_deeplink_resolved", [
-            "resolved_workspace": .bool(pending.workspaceId != nil),
-            "resolved_surface": .bool(pending.surfaceId != nil),
-        ])
     }
 
     /// Forward a phone-side notification dismissal to the paired Mac so it marks
@@ -302,11 +234,10 @@ public final class MobilePushCoordinator {
     /// on its next successful (re)subscribe. With a store, the store's own
     /// enqueue-first send provides the same guarantee for a down channel.
     /// - Parameters:
-    ///   - notificationId: The stable id of the dismissed notification. For a
-    ///     remote push this is `request.identifier` (the `apns-collapse-id`),
-    ///     with `cmux.notificationId` as a fallback.
+    ///   - notificationId: The stable id of the dismissed notification
+    ///     (`request.identifier`, with `cmux.notificationId` as a fallback).
     ///   - macDeviceId: The Mac that owns the notification, from the `cmux`
-    ///     payload. Missing older payloads route through the foreground Mac.
+    ///     user info. Without it the dismiss routes through the foreground Mac.
     public func handleDismiss(notificationId: String?, macDeviceId: String?) async {
         guard let notificationId else { return }
         let trimmed = notificationId.trimmingCharacters(in: .whitespaces)
@@ -317,21 +248,6 @@ public final class MobilePushCoordinator {
             return
         }
         await store.dismissNotification(ids: [trimmed], macDeviceID: mac?.isEmpty == false ? mac : nil)
-    }
-
-    /// Handle a silent Mac→iOS dismiss push (the cold lane, fanned out to every
-    /// registered device after a Mac-side clear). Removes the matching
-    /// delivered banners directly through the system-notification seam — the
-    /// store may not exist yet on a background wake — while the badge was
-    /// already applied by the system from the push's `aps.badge`.
-    /// - Parameter ids: The dismissed stable notification ids from
-    ///   `cmux.dismissedIds`.
-    public func handleRemoteDismiss(ids: [String]) async {
-        let trimmed = ids
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        guard !trimmed.isEmpty else { return }
-        await deliveredNotificationClearer.removeDelivered(ids: trimmed)
     }
 }
 #endif

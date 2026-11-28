@@ -61,6 +61,12 @@ extension View {
                 .keyboardType(.numberPad)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
+        case .code:
+            self
+                .keyboardType(.asciiCapable)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+                .fontDesign(.monospaced)
         }
         #else
         self

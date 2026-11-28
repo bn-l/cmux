@@ -52,7 +52,7 @@ struct WorkspaceListView: View {
     /// "Rescan QR" (disconnect + re-pair) and "Sign out". When nil (e.g.
     /// previews), the menu is hidden.
     var rescanQR: (() -> Void)?
-    var signOut: (() -> Void)?
+    var pairAgain: (() -> Void)?
     /// Manual reconnect for the offline status row. `nil` in previews.
     var reconnect: (() -> Void)?
     /// Present the add-device (pairing) flow from the Computers screen. `nil`
@@ -237,7 +237,7 @@ struct WorkspaceListView: View {
                             isRecoveringConnection: store.isRecoveringConnection,
                             connectionError: store.connectionError,
                             retry: { store.retryMobileConnection() },
-                            signOut: signOut,
+                            pairAgain: pairAgain,
                             rendersInline: true
                         )
                         .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
@@ -342,7 +342,6 @@ struct WorkspaceListView: View {
             MobileSettingsView(
                 connectedHostName: host,
                 rescanQR: rescanQR,
-                signOut: signOut,
                 store: store
             )
         }
@@ -600,8 +599,8 @@ struct WorkspaceListView: View {
 
     var settingsMenu: some View {
         #if os(iOS)
-        // Open the full Settings page (account, terminal shortcuts,
-        // notifications, paired Mac) rather than a transient menu.
+        // Open the full Settings page (terminal shortcuts, notifications,
+        // paired Macs) rather than a transient menu.
         Button {
             showingSettings = true
         } label: {
@@ -630,17 +629,6 @@ struct WorkspaceListView: View {
                     )
                 }
                 .accessibilityIdentifier("MobileWorkspaceRescanQRMenuItem")
-            }
-            if let signOut {
-                Button(role: .destructive) {
-                    signOut()
-                } label: {
-                    Label(
-                        L10n.string("mobile.signOut", defaultValue: "Sign Out"),
-                        systemImage: "rectangle.portrait.and.arrow.right"
-                    )
-                }
-                .accessibilityIdentifier("MobileWorkspaceSignOutMenuItem")
             }
         } label: {
             Image(systemName: "ellipsis.circle")

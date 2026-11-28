@@ -3,7 +3,7 @@ import SwiftUI
 
 private struct MobileConnectionRecoveryOverlay: ViewModifier {
     @Bindable var store: CMUXMobileShellStore
-    var signOut: (() -> Void)?
+    var pairAgain: (() -> Void)?
 
     func body(content: Content) -> some View {
         content.overlay(alignment: .top) {
@@ -13,7 +13,7 @@ private struct MobileConnectionRecoveryOverlay: ViewModifier {
                 isRecoveringConnection: store.isRecoveringConnection,
                 connectionError: store.connectionError,
                 retry: { store.retryMobileConnection() },
-                signOut: signOut
+                pairAgain: pairAgain
             )
         }
     }
@@ -22,8 +22,8 @@ private struct MobileConnectionRecoveryOverlay: ViewModifier {
 extension View {
     func mobileConnectionRecoveryOverlay(
         store: CMUXMobileShellStore,
-        signOut: (() -> Void)?
+        pairAgain: (() -> Void)?
     ) -> some View {
-        modifier(MobileConnectionRecoveryOverlay(store: store, signOut: signOut))
+        modifier(MobileConnectionRecoveryOverlay(store: store, pairAgain: pairAgain))
     }
 }
