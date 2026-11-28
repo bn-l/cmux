@@ -5,8 +5,9 @@ import Foundation
 /// Controls the built-in markdown viewer that `cmux markdown open` and the file
 /// explorer use. The viewer renders into a WKWebView and scales with
 /// `WKWebView.pageZoom`, so ``fontSize`` is the body font size in points.
-/// ``fontFamily`` optionally overrides the prose font stack, and
-/// ``maxWidth`` caps the reading column width.
+/// ``fontFamily`` optionally overrides the prose font stack,
+/// ``maxWidth`` caps the reading column width, and ``theme`` picks the colour
+/// theme.
 public struct MarkdownCatalogSection: SettingCatalogSection {
     /// Default body font size, in points, for newly opened markdown viewers.
     ///
@@ -36,6 +37,16 @@ public struct MarkdownCatalogSection: SettingCatalogSection {
         id: "markdown.maxWidth",
         defaultValue: 980,
         userDefaultsKey: "markdown.maxWidth"
+    )
+
+    /// Default colour theme for newly opened markdown viewers: the built-in
+    /// `default`, or the id (file name without `.json`) of a theme in
+    /// `markdown-themes/` next to `cmux.json`. Per-invocation overrides come
+    /// from `cmux markdown open --theme <id>`.
+    public let theme = DefaultsKey<String>(
+        id: "markdown.theme",
+        defaultValue: "default",
+        userDefaultsKey: "markdown.theme"
     )
 
     /// Creates the markdown settings section with its default keys.

@@ -55,6 +55,11 @@ public enum ControlMarkdownOpenResolution: Sendable, Equatable {
     case invalidDirection
     /// The `font_size` param was present but non-numeric.
     case invalidFontSize
+    /// The `theme` param names no loaded theme, or a theme file with errors.
+    /// Carries the reason.
+    case invalidTheme(String)
+    /// The `mode` param is not `auto`, `light` or `dark`.
+    case invalidMode
     /// Markdown panel creation failed.
     case createFailed
     /// The split was created.

@@ -673,6 +673,18 @@ final class CmuxSettingsFileStore {
             logInvalid("markdown.fontFamily", sourcePath: sourcePath)
         }
 
+        if let value = jsonString(section["theme"]) {
+            // The theme file may not exist yet; viewers fall back to the
+            // default theme and say so until it does.
+            if MarkdownThemeParser.isValidID(value) {
+                snapshot.managedUserDefaults[MarkdownThemeSettings.key] = .string(value)
+            } else {
+                logInvalid("markdown.theme", sourcePath: sourcePath)
+            }
+        } else if section.keys.contains("theme") {
+            logInvalid("markdown.theme", sourcePath: sourcePath)
+        }
+
         if let value = jsonDouble(section["maxWidth"]) {
             if value >= MarkdownMaxWidthSettings.minimumCSSPixels,
                value <= MarkdownMaxWidthSettings.maximumCSSPixels {

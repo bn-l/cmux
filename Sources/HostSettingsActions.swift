@@ -108,6 +108,22 @@ final class HostSettingsActions: SettingsHostActions {
         TerminalNotificationStore.shared.sendSettingsTestNotification()
     }
 
+    func markdownThemeEntries() -> [MarkdownThemeEntry] {
+        MarkdownThemeStore.shared.entries
+    }
+
+    func openMarkdownThemesFolder() {
+        let folder = MarkdownThemeStore.shared.userDirectory
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        } catch {
+            hostSettingsLogger.error("could not create the Markdown themes folder \(folder.path, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            NSSound.beep()
+            return
+        }
+        NSWorkspace.shared.open(folder)
+    }
+
     func openSystemNotificationSettings() {
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.notifications") else { return }
         NSWorkspace.shared.open(url)

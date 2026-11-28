@@ -420,6 +420,7 @@ C0DE71B10000000000000001 /* AppDelegate+AgentChatNotifications.swift in Sources 
 		112080C00000000000000008 /* CMUXCLI+ConfigValidation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 112080A00000000000000008 /* CMUXCLI+ConfigValidation.swift */; };
 		C1A0E5C00000000000000029 /* CMUXCLI+Completion.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A0E5C0000000000000002A /* CMUXCLI+Completion.swift */; };
 		B9000035A1B2C3D4E5F60719 /* CMUXCLI+DocsSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9000031A1B2C3D4E5F60719 /* CMUXCLI+DocsSettings.swift */; };
+		6436B5E0C5F8DA4D0E50A68C /* CMUXCLI+MarkdownThemes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B28FA76B89711698E31B3B45 /* CMUXCLI+MarkdownThemes.swift */; };
 		BD72783085136E55D5FC3119 /* CMUXCLI+AgentSkills.swift in Sources */ = {isa = PBXBuildFile; fileRef = D77553C7571BC51D2C143D66 /* CMUXCLI+AgentSkills.swift */; };
 		931A5327DA35441109CB4824 /* CMUXCLI+BundledResources.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08702E6D1142B1ABB24FE870 /* CMUXCLI+BundledResources.swift */; };
 		B9000064A1B2C3D4E5F60719 /* CMUXCLI+Events.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9000065A1B2C3D4E5F60719 /* CMUXCLI+Events.swift */; };
@@ -822,6 +823,9 @@ C0DE71B10000000000000001 /* AppDelegate+AgentChatNotifications.swift in Sources 
 		A28B087F0000000000000003 /* MarkdownEditableFocusMessageHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = A28B087F0000000000000004 /* MarkdownEditableFocusMessageHandler.swift */; };
 		A5FD0002 /* MarkdownFindWebViewEvaluator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A5FD0001 /* MarkdownFindWebViewEvaluator.swift */; };
 		D9154002D9154002D9154002 /* MarkdownCodespanRenderingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9154001D9154001D9154001 /* MarkdownCodespanRenderingTests.swift */; };
+		97619A20C3B270281A49513D /* MarkdownThemeSelectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12515415658CBD7014EE560D /* MarkdownThemeSelectionTests.swift */; };
+		C7F6991220F51CBC8C54B5C2 /* MarkdownThemeRenderingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 938E5B7307D4CDDB5A61642A /* MarkdownThemeRenderingTests.swift */; };
+		9018381D8C2DDB371FEB7794 /* MarkdownThemeTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD85C58974998845D903E11A /* MarkdownThemeTestSupport.swift */; };
 		78AAA50D27F9559997D7828C /* MarkdownThemeDefaultLookGolden.swift in Sources */ = {isa = PBXBuildFile; fileRef = E800D19852C0CD92AE80FD2A /* MarkdownThemeDefaultLookGolden.swift */; };
 		A6124428AB3ACC42B778B72B /* MarkdownThemeDefaultLookTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 403E7C777225A2A3F2D2904E /* MarkdownThemeDefaultLookTests.swift */; };
 		F5168A040000000000000001 /* MarkdownFontFamily.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5168A040000000000000002 /* MarkdownFontFamily.swift */; };
@@ -2089,6 +2093,7 @@ C0DE71B10000000000000002 /* AppDelegate+AgentChatNotifications.swift */ = {isa =
 		112080A00000000000000008 /* CMUXCLI+ConfigValidation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CMUXCLI+ConfigValidation.swift"; sourceTree = "<group>"; };
 		C1A0E5C0000000000000002A /* CMUXCLI+Completion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CMUXCLI+Completion.swift"; sourceTree = "<group>"; };
 		B9000031A1B2C3D4E5F60719 /* CMUXCLI+DocsSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CMUXCLI+DocsSettings.swift"; sourceTree = "<group>"; };
+		B28FA76B89711698E31B3B45 /* CMUXCLI+MarkdownThemes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CMUXCLI+MarkdownThemes.swift"; sourceTree = "<group>"; };
 		D77553C7571BC51D2C143D66 /* CMUXCLI+AgentSkills.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CMUXCLI+AgentSkills.swift"; sourceTree = "<group>"; };
 		08702E6D1142B1ABB24FE870 /* CMUXCLI+BundledResources.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CMUXCLI+BundledResources.swift"; sourceTree = "<group>"; };
 		B9000065A1B2C3D4E5F60719 /* CMUXCLI+Events.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "CMUXCLI+Events.swift"; sourceTree = "<group>"; };
@@ -2448,6 +2453,9 @@ C0DE71B10000000000000002 /* AppDelegate+AgentChatNotifications.swift */ = {isa =
 		A28B087F0000000000000004 /* MarkdownEditableFocusMessageHandler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Panels/MarkdownEditableFocusMessageHandler.swift; sourceTree = "<group>"; };
 		A5FD0001 /* MarkdownFindWebViewEvaluator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Find/MarkdownFindWebViewEvaluator.swift; sourceTree = "<group>"; };
 		D9154001D9154001D9154001 /* MarkdownCodespanRenderingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownCodespanRenderingTests.swift; sourceTree = "<group>"; };
+		12515415658CBD7014EE560D /* MarkdownThemeSelectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownThemeSelectionTests.swift; sourceTree = "<group>"; };
+		938E5B7307D4CDDB5A61642A /* MarkdownThemeRenderingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownThemeRenderingTests.swift; sourceTree = "<group>"; };
+		DD85C58974998845D903E11A /* MarkdownThemeTestSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownThemeTestSupport.swift; sourceTree = "<group>"; };
 		E800D19852C0CD92AE80FD2A /* MarkdownThemeDefaultLookGolden.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownThemeDefaultLookGolden.swift; sourceTree = "<group>"; };
 		403E7C777225A2A3F2D2904E /* MarkdownThemeDefaultLookTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownThemeDefaultLookTests.swift; sourceTree = "<group>"; };
 		F5168A040000000000000002 /* MarkdownFontFamily.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Panels/MarkdownFontFamily.swift; sourceTree = "<group>"; };
@@ -4473,6 +4481,7 @@ C0DE71B10000000000000002 /* AppDelegate+AgentChatNotifications.swift */ = {isa =
 				C05555010000000000000008 /* CMUXCLI+PiExtensionSourcePart2.swift */,
 				B9000070A1B2C3D4E5F60719 /* CMUXCLI+Memory.swift */,
 				B9000031A1B2C3D4E5F60719 /* CMUXCLI+DocsSettings.swift */,
+				B28FA76B89711698E31B3B45 /* CMUXCLI+MarkdownThemes.swift */,
 				D77553C7571BC51D2C143D66 /* CMUXCLI+AgentSkills.swift */,
 				08702E6D1142B1ABB24FE870 /* CMUXCLI+BundledResources.swift */,
 				B900002DA1B2C3D4E5F60719 /* CMUXCLI+ThemeSupport.swift */,
@@ -4760,6 +4769,9 @@ C0DE71B10000000000000002 /* AppDelegate+AgentChatNotifications.swift */ = {isa =
 				C0DEFB300000000000000002 /* FocusSurfaceBroadcasterTests.swift */,
 				A5001435A5001435A5001435 /* FilePreviewPDFThumbnailSidebarTests.swift */,
 				D9154001D9154001D9154001 /* MarkdownCodespanRenderingTests.swift */,
+				12515415658CBD7014EE560D /* MarkdownThemeSelectionTests.swift */,
+				938E5B7307D4CDDB5A61642A /* MarkdownThemeRenderingTests.swift */,
+				DD85C58974998845D903E11A /* MarkdownThemeTestSupport.swift */,
 				E800D19852C0CD92AE80FD2A /* MarkdownThemeDefaultLookGolden.swift */,
 				403E7C777225A2A3F2D2904E /* MarkdownThemeDefaultLookTests.swift */,
 				D7470001D7470001D7470001 /* MarkdownLinkBoundaryRegressionTests.swift */,
@@ -6379,6 +6391,7 @@ C0DE71B10000000000000002 /* AppDelegate+AgentChatNotifications.swift */ = {isa =
 				112080C00000000000000008 /* CMUXCLI+ConfigValidation.swift in Sources */,
 				C1A0E5C00000000000000029 /* CMUXCLI+Completion.swift in Sources */,
 				B9000035A1B2C3D4E5F60719 /* CMUXCLI+DocsSettings.swift in Sources */,
+				6436B5E0C5F8DA4D0E50A68C /* CMUXCLI+MarkdownThemes.swift in Sources */,
 				BD72783085136E55D5FC3119 /* CMUXCLI+AgentSkills.swift in Sources */,
 				931A5327DA35441109CB4824 /* CMUXCLI+BundledResources.swift in Sources */,
 				B9000064A1B2C3D4E5F60719 /* CMUXCLI+Events.swift in Sources */,
@@ -6737,6 +6750,9 @@ C0DE71B10000000000000002 /* AppDelegate+AgentChatNotifications.swift */ = {isa =
 				A6D1F0100000000000000002 /* MainWindowVisibilityLifecycleTests.swift in Sources */,
 				730600000000000000000001 /* MainWindowVisibleFrameFitCoreTests.swift in Sources */,
 				D9154002D9154002D9154002 /* MarkdownCodespanRenderingTests.swift in Sources */,
+				97619A20C3B270281A49513D /* MarkdownThemeSelectionTests.swift in Sources */,
+				C7F6991220F51CBC8C54B5C2 /* MarkdownThemeRenderingTests.swift in Sources */,
+				9018381D8C2DDB371FEB7794 /* MarkdownThemeTestSupport.swift in Sources */,
 				78AAA50D27F9559997D7828C /* MarkdownThemeDefaultLookGolden.swift in Sources */,
 				A6124428AB3ACC42B778B72B /* MarkdownThemeDefaultLookTests.swift in Sources */,
 				D7470002D7470002D7470002 /* MarkdownLinkBoundaryRegressionTests.swift in Sources */,

@@ -15,10 +15,11 @@ and open the sample so the user can look at it.
 
 ## Steps
 
-1. Find the themes folder:
+1. Find the themes folder, and create it if it does not exist yet:
 
    ```bash
    cmux markdown theme path
+   mkdir -p "$(cmux markdown theme path)"
    ```
 
    Theme files live there as `<id>.json`. The id is the file name: lowercase

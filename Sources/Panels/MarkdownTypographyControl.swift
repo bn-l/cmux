@@ -248,7 +248,7 @@ struct MarkdownTypographyControl: View {
         let currentIsListed = usable.contains { $0.id == panel.themeID }
         return Picker(selection: themeBinding) {
             ForEach(usable, id: \.id) { entry in
-                Text(MarkdownThemeStore.displayName(entry)).tag(entry.id)
+                Text(entry.localizedDisplayName).tag(entry.id)
             }
             if !currentIsListed {
                 Text(panel.themeID).tag(panel.themeID)

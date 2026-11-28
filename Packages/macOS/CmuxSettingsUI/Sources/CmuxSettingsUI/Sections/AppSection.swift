@@ -43,6 +43,7 @@ public struct AppSection: View {
     @State private var markdownFontSize: DefaultsValueModel<Int>
     @State private var markdownFontFamily: DefaultsValueModel<String>
     @State private var markdownMaxWidth: DefaultsValueModel<Int>
+    @State private var markdownTheme: DefaultsValueModel<String>
     @State private var canvasPaneGap: DefaultsValueModel<Int>
     @State private var canvasSnapping: DefaultsValueModel<Bool>
     @State private var fileEditorWordWrap: DefaultsValueModel<Bool>
@@ -97,6 +98,7 @@ public struct AppSection: View {
         _markdownFontSize = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.markdown.fontSize))
         _markdownFontFamily = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.markdown.fontFamily))
         _markdownMaxWidth = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.markdown.maxWidth))
+        _markdownTheme = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.markdown.theme))
         _canvasPaneGap = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.canvas.paneGap))
         _canvasSnapping = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.canvas.snappingEnabled))
         _fileEditorWordWrap = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.fileEditor.wordWrap))
@@ -141,7 +143,7 @@ public struct AppSection: View {
             mainCard
         }
         .task {
-            startSettingsObservation([language, appearance, appIcon, placement, inheritDir, minimalMode, keepWorkspaceOpen, firstClick, equalizeSplitsOnCreate, equalizeSplitsOnDividerDoubleClick, paneResizeStep, fileDrop, preferredEditor, openSupported, openMarkdown, openClicksInExistingPane, globalFontMagnification, markdownFontSize, markdownFontFamily, markdownMaxWidth, canvasPaneGap, canvasSnapping, fileEditorWordWrap, reorder, dockBadge, menuBarOnly, showInMenuBar, paneRing, paneFlash, jumpShowsWorkspaceName, agentPermissionPrompt, agentTurnComplete, agentIdleReminder, soundName, soundCommand, customSoundFile, confirmQuit, warnCloseTab, warnCloseX, hideCloseButton, renameSelects, paletteAllSurfaces])
+            startSettingsObservation([language, appearance, appIcon, placement, inheritDir, minimalMode, keepWorkspaceOpen, firstClick, equalizeSplitsOnCreate, equalizeSplitsOnDividerDoubleClick, paneResizeStep, fileDrop, preferredEditor, openSupported, openMarkdown, openClicksInExistingPane, globalFontMagnification, markdownFontSize, markdownFontFamily, markdownMaxWidth, markdownTheme, canvasPaneGap, canvasSnapping, fileEditorWordWrap, reorder, dockBadge, menuBarOnly, showInMenuBar, paneRing, paneFlash, jumpShowsWorkspaceName, agentPermissionPrompt, agentTurnComplete, agentIdleReminder, soundName, soundCommand, customSoundFile, confirmQuit, warnCloseTab, warnCloseX, hideCloseButton, renameSelects, paletteAllSurfaces])
             if languageAtAppear == nil { languageAtAppear = language.current }
         }
     }
@@ -504,6 +506,10 @@ public struct AppSection: View {
                     String(localized: "settings.app.markdownMaxWidth", defaultValue: "Markdown Viewer Max Width")
                 )
             }
+            SettingsCardDivider()
+
+            // Markdown Viewer Theme
+            MarkdownThemeSettingsRow(model: markdownTheme, hostActions: hostActions)
             SettingsCardDivider()
 
             // Canvas Pane Gap

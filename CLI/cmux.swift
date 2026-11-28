@@ -3033,6 +3033,10 @@ struct CMUXCLI {
         if command == "help" { print(usage()); return }; if command == "remote-daemon-status" { try runRemoteDaemonStatus(commandArgs: commandArgs, jsonOutput: jsonOutput); return }
         if command == "docs" { try runDocsCommand(commandArgs: commandArgs, jsonOutput: jsonOutput); return }
         if command == "skills" { try runSkillsCommand(commandArgs: commandArgs, jsonOutput: jsonOutput); return }
+        if command == "markdown", commandArgs.first == "theme" {
+            try runMarkdownThemeCommand(commandArgs: Array(commandArgs.dropFirst()), jsonOutput: jsonOutput)
+            return
+        }
         if command == "completion" { try runCompletionCommand(commandArgs: commandArgs); return }
         if command == "welcome" { printWelcome(); return }
         if command == "sessions" || command == "session-debug" { try runSessionsCommand(commandArgs: command == "session-debug" ? ["debug"] + commandArgs : commandArgs, jsonOutput: jsonOutput, processEnv: processEnv); return }
@@ -4654,7 +4658,18 @@ struct CMUXCLI {
         let (directionOpt, argsAfterDirection) = parseOption(argsAfterSurface, name: "--direction")
         let (focusOpt, argsAfterFocus) = parseOption(argsAfterDirection, name: "--focus")
         let (fontSizeOpt, argsAfterFontSize) = parseOption(argsAfterFocus, name: "--font-size")
-        args = argsAfterFontSize
+        let (themeOpt, argsAfterTheme) = parseOption(argsAfterFontSize, name: "--theme")
+        let (modeOpt, argsAfterMode) = parseOption(argsAfterTheme, name: "--mode")
+        args = argsAfterMode
+        if let modeOpt, !["auto", "light", "dark"].contains(modeOpt) {
+            throw CLIError(
+                message: String(
+                    format: String(localized: "cli.markdown.invalidMode", defaultValue: "markdown open: --mode must be auto, light or dark (got '%@')"),
+                    modeOpt
+                ),
+                exitCode: 2
+            )
+        }
 
         let fontSize = try fontSizeOpt.map(parseMarkdownViewerFontSize)
 
@@ -4671,7 +4686,7 @@ struct CMUXCLI {
             if let first = args.first, first.hasPrefix("-") {
                 throw CLIError(
                     message:
-                        "markdown open: unknown flag '\(first)'. Usage: cmux markdown open <path> [--workspace <id|ref|index>] [--surface <id|ref|index>] [--window <id|ref|index>] [--direction right|down|left|up] [--focus <true|false>] [--font-size <points>]"
+                        "markdown open: unknown flag '\(first)'. Usage: cmux markdown open <path> [--workspace <id|ref|index>] [--surface <id|ref|index>] [--window <id|ref|index>] [--direction right|down|left|up] [--focus <true|false>] [--font-size <points>] [--theme <id>] [--mode auto|light|dark]"
                 )
             } else if let first = args.first, looksLikePath(first) || first.contains(".") {
                 subArgs = args
@@ -4689,13 +4704,13 @@ struct CMUXCLI {
         if let unknownFlag = trailingArgs.first(where: { $0.hasPrefix("-") }) {
             throw CLIError(
                 message:
-                    "markdown open: unknown flag '\(unknownFlag)'. Usage: cmux markdown open <path> [--workspace <id|ref|index>] [--surface <id|ref|index>] [--window <id|ref|index>] [--direction right|down|left|up] [--focus <true|false>] [--font-size <points>]"
+                    "markdown open: unknown flag '\(unknownFlag)'. Usage: cmux markdown open <path> [--workspace <id|ref|index>] [--surface <id|ref|index>] [--window <id|ref|index>] [--direction right|down|left|up] [--focus <true|false>] [--font-size <points>] [--theme <id>] [--mode auto|light|dark]"
             )
         }
         if let extraArg = trailingArgs.first {
             throw CLIError(
                 message:
-                    "markdown open: unexpected argument '\(extraArg)'. Usage: cmux markdown open <path> [--workspace <id|ref|index>] [--surface <id|ref|index>] [--window <id|ref|index>] [--direction right|down|left|up] [--focus <true|false>] [--font-size <points>]"
+                    "markdown open: unexpected argument '\(extraArg)'. Usage: cmux markdown open <path> [--workspace <id|ref|index>] [--surface <id|ref|index>] [--window <id|ref|index>] [--direction right|down|left|up] [--focus <true|false>] [--font-size <points>] [--theme <id>] [--mode auto|light|dark]"
             )
         }
 
@@ -4706,6 +4721,12 @@ struct CMUXCLI {
         var params: [String: Any] = ["path": absolutePath, "direction": direction]
         if let fontSize {
             params["font_size"] = fontSize
+        }
+        if let themeOpt {
+            params["theme"] = themeOpt
+        }
+        if let modeOpt {
+            params["mode"] = modeOpt
         }
         if let surfaceRaw = surfaceOpt {
             if let surface = try normalizeSurfaceHandle(surfaceRaw, client: client) {
@@ -14281,9 +14302,10 @@ struct CMUXCLI {
         case "open": return openSubcommandUsage()
         case "diff": return diffSubcommandUsage()
         case "markdown":
-            return """
+            return String(localized: "cli.markdown.usage", defaultValue: """
             Usage: cmux markdown open <path> [options]
                    cmux markdown <path>       (shorthand for 'open')
+                   cmux markdown theme <path|list|show <id>|validate [--strict] <file>>
 
             Open a markdown file in a formatted viewer panel with live file watching.
             The file is rendered with rich formatting (headings, code blocks, tables,
@@ -14295,13 +14317,29 @@ struct CMUXCLI {
               --window <id|ref|index>      Target window
               --direction <left|right|up|down>  Split direction (default: right)
               --focus <true|false>         Focus the markdown panel (default: false)
+              --font-size <points>         Body font size for this viewer
+              --theme <id>                 Colour theme for this viewer (default: markdown.theme)
+              --mode <auto|light|dark>     Theme version for this viewer (default: auto, from the
+                                           terminal background's brightness)
+
+            Subcommands:
+              open <path>                  Open a markdown viewer (default)
+              theme path                   Print the folder user themes live in
+              theme list                   List built-in and user themes and whether they load
+              theme show <id>              Print a theme file
+              theme validate <file>        Check a theme file; --strict also fails on contrast warnings
+
+            Themes: a theme is a JSON file in the themes folder with a light and a dark
+            version. To make one, run `cmux skills show markdown-themes` and follow it.
 
             Examples:
               cmux markdown open plan.md
               cmux markdown ~/project/CHANGELOG.md
               cmux markdown open ./docs/design.md --workspace 0
               cmux markdown open plan.md --direction down
-            """
+              cmux markdown open plan.md --theme my-theme --mode dark
+              cmux markdown theme validate --strict ~/.config/cmux/markdown-themes/my-theme.json
+            """)
         default:
             return nil
         }
@@ -29895,7 +29933,8 @@ export default CMUXSessionRestore;
           respawn-pane [--workspace <id|ref|index>] [--surface <id|ref|index>] [--window <id|ref|index>] [--command <cmd>]
           display-message [-p|--print] <text>
 
-          markdown [open] <path> [--focus <true|false>] (open markdown file in formatted viewer panel with live reload)
+          markdown [open] <path> [--focus <true|false>] [--theme <id>] [--mode auto|light|dark] (open markdown file in formatted viewer panel with live reload)
+          markdown theme <path|list|show <id>|validate [--strict] <file>>
           diff [patch-file|-] [--source <unstaged|staged|branch|last-turn>] [--cwd <path>] [--base <ref>] [--focus <true|false>] [--no-focus] [--title <text>] [--layout <split|unified>] [--font-size <points>] (open patch input or git source in a browser split)
 
           browser [--surface <id|ref|index> | <surface>] <subcommand> ...

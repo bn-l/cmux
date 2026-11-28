@@ -24,6 +24,12 @@ public struct MarkdownThemeEntry: Equatable, Sendable {
 
     /// The theme's name, or the id when the file did not load.
     public var displayName: String { theme?.name ?? id }
+
+    /// ``displayName``, with the built-in default's name localized.
+    public var localizedDisplayName: String {
+        guard source == .builtIn, id == MarkdownThemeCatalog.defaultThemeID else { return displayName }
+        return MarkdownThemeText.string("markdownTheme.builtIn.default", defaultValue: "Default")
+    }
 }
 
 /// Finds and loads Markdown theme files.
@@ -92,11 +98,13 @@ public enum MarkdownThemeCatalog {
         return try handle.read(upToCount: MarkdownThemeParser.maximumFileBytes + 1) ?? Data()
     }
 
-    /// Visible `*.json` entries that resolve to regular files.
+    /// Visible `*.json` entries that resolve to regular files. The directory
+    /// itself may be a symlink (a themes folder kept with dotfiles):
+    /// `contentsOfDirectory(at:)` does not follow one, so it is resolved first.
     private static func themeFiles(in directory: URL?) -> [URL] {
         guard let directory,
               let entries = try? FileManager.default.contentsOfDirectory(
-                  at: directory,
+                  at: directory.resolvingSymlinksInPath(),
                   includingPropertiesForKeys: [.isRegularFileKey],
                   options: [.skipsHiddenFiles]
               ) else { return [] }

@@ -1,6 +1,7 @@
 import AppKit
 import Bonsplit
 import CmuxControlSocket
+import CmuxFoundation
 import Foundation
 
 /// The project-domain witnesses: the byte-faithful bodies of the former
@@ -188,6 +189,8 @@ extension TerminalController: ControlProjectContext {
         directionRaw: String,
         fontSize: Double?,
         fontSizeInvalid: Bool,
+        themeID: String?,
+        modeRaw: String?,
         requestedFocus: Bool
     ) -> ControlMarkdownOpenResolution {
         guard let tabManager = resolveTabManager(routing: routing) else {
@@ -219,6 +222,12 @@ extension TerminalController: ControlProjectContext {
             return .invalidFontSize
         }
         let clampedFontSize = fontSize.map { MarkdownFontSizeSettings.clamp($0) }
+        guard let themeAppearance = modeRaw.map({ MarkdownThemeAppearance(rawValue: $0) }) ?? .auto else {
+            return .invalidMode
+        }
+        if let themeID, let reason = MarkdownThemeStore.shared.reasonThemeCannotOpen(themeID) {
+            return .invalidTheme(reason)
+        }
 
         let createdPanel = ws.newMarkdownSplit(
             from: sourceSurfaceId,
@@ -226,7 +235,9 @@ extension TerminalController: ControlProjectContext {
             insertFirst: insertFirst,
             filePath: filePath,
             focus: v2FocusAllowed(requested: requestedFocus),
-            fontSize: clampedFontSize
+            fontSize: clampedFontSize,
+            themeID: themeID,
+            themeAppearance: themeAppearance
         )
 
         guard let markdownPanelId = createdPanel?.id else {

@@ -121,10 +121,29 @@ final class MarkdownThemeStore {
         return MarkdownThemeLookup(theme: theme, problem: nil)
     }
 
-    /// The display name shown in pickers. The built-in default is localized.
-    static func displayName(_ entry: MarkdownThemeEntry) -> String {
-        guard entry.source == .builtIn, entry.id == MarkdownThemeCatalog.defaultThemeID else { return entry.displayName }
-        return String(localized: "markdown.theme.builtIn.default", defaultValue: "Default")
+    /// The canonical path of an existing file, with every symlink resolved.
+    private nonisolated static func realPath(_ path: String) -> String? {
+        guard let resolved = realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
+    /// Why `cmux markdown open --theme <id>` cannot use `id`, or `nil` when it
+    /// can: an unknown id, or a theme file with errors.
+    func reasonThemeCannotOpen(_ id: String) -> String? {
+        guard let entry = entries.first(where: { $0.id == id }) else {
+            return String(
+                format: String(localized: "markdown.theme.open.unknown", defaultValue: "Unknown Markdown theme '%@'. Available: %@"),
+                id,
+                entries.filter { $0.theme != nil }.map(\.id).joined(separator: ", ")
+            )
+        }
+        guard entry.theme == nil else { return nil }
+        return String(
+            format: String(localized: "markdown.theme.open.invalid", defaultValue: "The Markdown theme '%@' has errors: %@"),
+            id,
+            entry.issues.filter { $0.severity == .error }.map(\.description).joined(separator: "; ")
+        )
     }
 
     func stopWatching() async {
@@ -135,15 +154,26 @@ final class MarkdownThemeStore {
     }
 
     /// Watches the folder that holds the themes folder (so the themes folder
-    /// itself may be created or removed later) and reloads on changes inside it.
+    /// itself may be created or removed later) and reloads on changes inside
+    /// it. File events report resolved paths, so the filter matches the
+    /// resolved parent plus the folder name; a themes folder that is itself a
+    /// symlink (dotfiles) is also watched at its target.
     private func startWatching() {
         let parent = userDirectory.deletingLastPathComponent()
         guard FileManager.default.fileExists(atPath: parent.path) else {
             markdownThemeLogger.notice("not watching Markdown themes: \(parent.path, privacy: .public) does not exist")
             return
         }
-        let prefixes = Set([userDirectory.path, userDirectory.resolvingSymlinksInPath().path])
-        guard let watcher = RecursivePathWatcher(paths: [parent.path], eventFilter: { change in
+        // `realpath`, not `URL.resolvingSymlinksInPath()`: the latter strips
+        // `/private`, while file events report `/private/var/…`.
+        let resolvedParent = Self.realPath(parent.path) ?? parent.path
+        let target = Self.realPath(userDirectory.path)
+        let prefixes = Set([userDirectory.path, resolvedParent + "/" + userDirectory.lastPathComponent] + [target].compactMap { $0 })
+        var watchedPaths = [resolvedParent]
+        if let target, !target.hasPrefix(resolvedParent + "/") {
+            watchedPaths.append(target)
+        }
+        guard let watcher = RecursivePathWatcher(paths: watchedPaths, eventFilter: { change in
             change.requiresFullRescan || change.paths.contains { path in
                 prefixes.contains { path == $0 || path.hasPrefix($0 + "/") }
             }

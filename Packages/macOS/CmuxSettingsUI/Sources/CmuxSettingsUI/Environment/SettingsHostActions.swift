@@ -1,3 +1,4 @@
+import CmuxFoundation
 import CmuxSettings
 import Foundation
 
@@ -180,11 +181,25 @@ public protocol SettingsHostActions: AnyObject {
     /// Applies the host-side OS `AppleLanguages` override for a changed app
     /// language selection.
     func applyLanguageOverride(_ language: AppLanguage)
+
+    /// Built-in and user Markdown viewer themes, including files that failed
+    /// to load, for the Markdown Viewer Theme picker. The host keeps the list
+    /// current as theme files change.
+    func markdownThemeEntries() -> [MarkdownThemeEntry]
+
+    /// Opens the user Markdown themes folder in Finder, creating it first.
+    func openMarkdownThemesFolder()
 }
 
 public extension SettingsHostActions {
     /// Default no-op for hosts with no app-owned reset side effects.
     func resetAllSettingsSideEffects() {}
+
+    /// Default for previews and tests: no themes on disk.
+    func markdownThemeEntries() -> [MarkdownThemeEntry] { [] }
+
+    /// Default no-op for previews and tests.
+    func openMarkdownThemesFolder() {}
 
     /// Default no-op for package previews and tests without host layout editing.
     func customizeWorkspaceLayouts() {}

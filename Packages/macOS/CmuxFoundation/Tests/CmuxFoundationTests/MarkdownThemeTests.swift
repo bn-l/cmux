@@ -341,6 +341,20 @@ struct MarkdownThemeCatalogTests {
     }
 
     @Test
+    func userDirectoryThatIsASymlinkIsListed() throws {
+        let dirs = try makeDirectories()
+        defer { try? FileManager.default.removeItem(at: dirs.root) }
+        try write(validThemeObject(), to: dirs.user.appendingPathComponent("kept-in-dotfiles.json"))
+        let link = dirs.root.appendingPathComponent("markdown-themes")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: dirs.user)
+
+        let entries = MarkdownThemeCatalog.load(builtInDirectory: nil, userDirectory: link)
+
+        #expect(entries.map(\.id) == ["kept-in-dotfiles"])
+        #expect(entries.first?.theme != nil)
+    }
+
+    @Test
     func missingDirectoriesGiveNoEntries() {
         let missing = URL(fileURLWithPath: "/nonexistent-cmux-\(UUID().uuidString)")
         #expect(MarkdownThemeCatalog.load(builtInDirectory: missing, userDirectory: nil).isEmpty)

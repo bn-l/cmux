@@ -512,6 +512,7 @@ extension CmuxSettingsFileStore {
         "markdown.fontSize",
         "markdown.fontFamily",
         "markdown.maxWidth",
+        "markdown.theme",
         "fileEditor.wordWrap",
         "diffViewer.defaultLayout",
         "customSidebars.renderer",

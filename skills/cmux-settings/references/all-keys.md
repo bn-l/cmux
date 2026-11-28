@@ -212,6 +212,7 @@ Built-in markdown viewer settings.
 | `markdown.fontSize` | number | `15` | Default body font size, in points, for newly opened markdown viewers. Zoom a viewer live with Cmd-+ / Cmd-- / Cmd-0. |
 | `markdown.fontFamily` | string | `""` | Default body font family for newly opened markdown viewers. Leave empty for the system markdown font stack. |
 | `markdown.maxWidth` | number | `980` | Default maximum reading column width, in CSS pixels, for newly opened markdown viewers. |
+| `markdown.theme` | string | `"default"` | Default colour theme for newly opened markdown viewers: the built-in "default", or the id (file name without .json) of a theme in ~/.config/cmux/markdown-themes/. Each theme has a light and a dark version; viewers show the one matching the terminal background. Make a theme with `cmux skills show markdown-themes`. |
 
 ## fileEditor
 

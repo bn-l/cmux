@@ -36383,6 +36383,244 @@
         }
       }
     },
+    "cli.markdown.invalidMode": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "markdown open: --mode must be auto, light or dark (got '%@')"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "markdown open: --mode には auto、light、dark のいずれかを指定してください（指定値: '%@'）"
+          }
+        }
+      }
+    },
+    "cli.markdown.usage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usage: cmux markdown open <path> [options]\n       cmux markdown <path>       (shorthand for 'open')\n       cmux markdown theme <path|list|show <id>|validate [--strict] <file>>\n\nOpen a markdown file in a formatted viewer panel with live file watching.\nThe file is rendered with rich formatting (headings, code blocks, tables,\nlists, blockquotes) and automatically updates when the file changes on disk.\n\nOptions:\n  --workspace <id|ref|index>   Target workspace (default: $CMUX_WORKSPACE_ID)\n  --surface <id|ref|index>     Source surface to split from (default: focused surface)\n  --window <id|ref|index>      Target window\n  --direction <left|right|up|down>  Split direction (default: right)\n  --focus <true|false>         Focus the markdown panel (default: false)\n  --font-size <points>         Body font size for this viewer\n  --theme <id>                 Colour theme for this viewer (default: markdown.theme)\n  --mode <auto|light|dark>     Theme version for this viewer (default: auto, from the\n                               terminal background's brightness)\n\nSubcommands:\n  open <path>                  Open a markdown viewer (default)\n  theme path                   Print the folder user themes live in\n  theme list                   List built-in and user themes and whether they load\n  theme show <id>              Print a theme file\n  theme validate <file>        Check a theme file; --strict also fails on contrast warnings\n\nThemes: a theme is a JSON file in the themes folder with a light and a dark\nversion. To make one, run `cmux skills show markdown-themes` and follow it.\n\nExamples:\n  cmux markdown open plan.md\n  cmux markdown ~/project/CHANGELOG.md\n  cmux markdown open ./docs/design.md --workspace 0\n  cmux markdown open plan.md --direction down\n  cmux markdown open plan.md --theme my-theme --mode dark\n  cmux markdown theme validate --strict ~/.config/cmux/markdown-themes/my-theme.json"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使い方: cmux markdown open <path> [options]\n       cmux markdown <path>       ('open' の省略形)\n       cmux markdown theme <path|list|show <id>|validate [--strict] <file>>\n\nMarkdown ファイルを整形表示するビューアパネルで開き、ファイルの変更を監視します。\n見出し、コードブロック、表、リスト、引用などを整形して表示し、ディスク上の\nファイルが変わると自動で更新します。\n\nOptions:\n  --workspace <id|ref|index>   対象のワークスペース（既定: $CMUX_WORKSPACE_ID）\n  --surface <id|ref|index>     分割元のサーフェス（既定: フォーカス中のサーフェス）\n  --window <id|ref|index>      対象のウィンドウ\n  --direction <left|right|up|down>  分割の方向（既定: right）\n  --focus <true|false>         Markdown パネルにフォーカスする（既定: false）\n  --font-size <points>         このビューアの本文フォントサイズ\n  --theme <id>                 このビューアの配色テーマ（既定: markdown.theme）\n  --mode <auto|light|dark>     このビューアで使うテーマの版（既定: auto。ターミナルの\n                               背景の明るさで決まります）\n\nSubcommands:\n  open <path>                  Markdown ビューアを開く（既定）\n  theme path                   ユーザーテーマを置くフォルダを出力\n  theme list                   組み込みテーマとユーザーテーマ、読み込めるかを一覧表示\n  theme show <id>              テーマファイルを出力\n  theme validate <file>        テーマファイルを検査（--strict ではコントラストの警告でも失敗）\n\nテーマ: テーマはテーマフォルダ内の JSON ファイルで、ライト版とダーク版を持ちます。\n作成するには `cmux skills show markdown-themes` を実行し、その手順に従ってください。\n\n例:\n  cmux markdown open plan.md\n  cmux markdown ~/project/CHANGELOG.md\n  cmux markdown open ./docs/design.md --workspace 0\n  cmux markdown open plan.md --direction down\n  cmux markdown open plan.md --theme my-theme --mode dark\n  cmux markdown theme validate --strict ~/.config/cmux/markdown-themes/my-theme.json"
+          }
+        }
+      }
+    },
+    "cli.markdownTheme.source.builtIn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "built-in"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "組み込み"
+          }
+        }
+      }
+    },
+    "cli.markdownTheme.source.user": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "user"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ユーザー"
+          }
+        }
+      }
+    },
+    "cli.markdownTheme.status.errors": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "errors: %d"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "エラー: %d"
+          }
+        }
+      }
+    },
+    "cli.markdownTheme.status.ok": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ok"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OK"
+          }
+        }
+      }
+    },
+    "cli.markdownTheme.status.warnings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "warnings: %d"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "警告: %d"
+          }
+        }
+      }
+    },
+    "cli.markdownTheme.strictOnlyValidate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "--strict only applies to 'cmux markdown theme validate'."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "--strict は 'cmux markdown theme validate' でのみ使えます。"
+          }
+        }
+      }
+    },
+    "cli.markdownTheme.summary": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@: %d errors, %d warnings"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@: エラー %d 件、警告 %d 件"
+          }
+        }
+      }
+    },
+    "cli.markdownTheme.unknownSubcommand": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unknown 'markdown theme' subcommand '%@'. Run 'cmux markdown --help'."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "'markdown theme' のサブコマンド「%@」は不明です。'cmux markdown --help' を実行してください。"
+          }
+        }
+      }
+    },
+    "cli.markdownTheme.unknownTheme": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Markdown theme '%@'. Available: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Markdown テーマ「%@」はありません。利用可能: %@"
+          }
+        }
+      }
+    },
+    "cli.markdownTheme.unreadable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cannot read '%@'."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」を読み込めません。"
+          }
+        }
+      }
+    },
+    "cli.markdownTheme.usage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usage: cmux markdown theme <path|list|show <id>|validate [--strict] <file>>"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使い方: cmux markdown theme <path|list|show <id>|validate [--strict] <file>>"
+          }
+        }
+      }
+    },
+    "cli.markdownTheme.validateFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The theme did not pass validation."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "テーマは検証に合格しませんでした。"
+          }
+        }
+      }
+    },
     "cli.memory.error.diagnosticsUnsupported": {
       "extractionState": "manual",
       "localizations": {
@@ -40919,6 +41157,125 @@
         }
       }
     },
+    "cli.skills.directoryMissing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This cmux build has no bundled agent skills (Resources/agent-skills not found)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この cmux ビルドにはエージェントスキルが同梱されていません（Resources/agent-skills が見つかりません）。"
+          }
+        }
+      }
+    },
+    "cli.skills.showUsage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usage: cmux skills show <name> [<file>]"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使い方: cmux skills show <name> [<file>]"
+          }
+        }
+      }
+    },
+    "cli.skills.unknownFile": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skill '%@' has no file '%@'. Files: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スキル「%@」にファイル「%@」はありません。ファイル: %@"
+          }
+        }
+      }
+    },
+    "cli.skills.unknownSkill": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No bundled skill named '%@'. Available: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」という名前の同梱スキルはありません。利用可能: %@"
+          }
+        }
+      }
+    },
+    "cli.skills.unknownSubcommand": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unknown skills subcommand '%@'. Run 'cmux skills --help'."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "skills のサブコマンド「%@」は不明です。'cmux skills --help' を実行してください。"
+          }
+        }
+      }
+    },
+    "cli.skills.usage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usage: cmux skills [list] [--json]\n       cmux skills show <name> [<file>]\n       cmux skills files <name> [--json]\n\nPrint agent skills bundled with cmux. A skill is instructions an agent\nreads before doing a task, such as making a Markdown viewer theme. Pipe\nor redirect the output; files are printed exactly as stored.\n\nSubcommands:\n  list                List bundled skills with their descriptions (default)\n  show <name>         Print the skill's SKILL.md\n  show <name> <file>  Print another file from the skill, e.g. references/format.md\n  files <name>        List the files a skill contains\n\nExamples:\n  cmux skills\n  cmux skills show markdown-themes\n  cmux skills show markdown-themes sample.md > /tmp/theme-sample.md"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使い方: cmux skills [list] [--json]\n       cmux skills show <name> [<file>]\n       cmux skills files <name> [--json]\n\ncmux に同梱されたエージェントスキルを出力します。スキルとは、Markdown ビューアの\nテーマ作成などの作業の前にエージェントが読む手順書です。出力はパイプやリダイレクトで\n使えます。ファイルは保存されている内容のまま出力されます。\n\nSubcommands:\n  list                同梱スキルを説明付きで一覧表示（既定）\n  show <name>         スキルの SKILL.md を出力\n  show <name> <file>  スキル内の別のファイルを出力（例: references/format.md）\n  files <name>        スキルに含まれるファイルを一覧表示\n\n例:\n  cmux skills\n  cmux skills show markdown-themes\n  cmux skills show markdown-themes sample.md > /tmp/theme-sample.md"
+          }
+        }
+      }
+    },
+    "cli.skills.usageLine": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Usage: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使い方: %@"
+          }
+        }
+      }
+    },
     "cli.socket.error.conflictingEnvironment": {
       "extractionState": "manual",
       "localizations": {
@@ -42793,6 +43150,465 @@
         }
       }
     },
+    "markdown.theme.open.invalid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Markdown theme '%@' has errors: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Markdown テーマ「%@」にエラーがあります: %@"
+          }
+        }
+      }
+    },
+    "markdown.theme.open.unknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unknown Markdown theme '%@'. Available: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Markdown テーマ「%@」はありません。利用可能: %@"
+          }
+        }
+      }
+    },
+    "markdown.theme.problem.invalid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Markdown theme \"%@\" has errors, so the default theme is shown. %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Markdown テーマ「%@」にエラーがあるため、デフォルトのテーマを表示しています。%@"
+          }
+        }
+      }
+    },
+    "markdown.theme.problem.missing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Markdown theme \"%@\" was not found. Showing the default theme."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Markdown テーマ「%@」が見つかりません。デフォルトのテーマを表示しています。"
+          }
+        }
+      }
+    },
+    "markdown.typography.theme": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Theme"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "テーマ"
+          }
+        }
+      }
+    },
+    "markdownTheme.builtIn.default": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "デフォルト"
+          }
+        }
+      }
+    },
+    "markdownTheme.issue.backgroundNotOpaque": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The background must be opaque."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "背景は不透明にしてください。"
+          }
+        }
+      }
+    },
+    "markdownTheme.issue.diagramStyleExclusive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set exactly one of \"preset\" or \"%@\"."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\"preset\" と \"%@\" のどちらか一方だけを指定してください。"
+          }
+        }
+      }
+    },
+    "markdownTheme.issue.expectedBool": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expected true or false."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "true または false が必要です。"
+          }
+        }
+      }
+    },
+    "markdownTheme.issue.expectedObject": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expected an object."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オブジェクトが必要です。"
+          }
+        }
+      }
+    },
+    "markdownTheme.issue.fileTooLarge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file is larger than %d KB."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイルが %d KB を超えています。"
+          }
+        }
+      }
+    },
+    "markdownTheme.issue.forbiddenText": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Text containing url(, @import, expression( or :// is not allowed in a theme."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "テーマには url(、@import、expression(、:// を含む文字列を使用できません。"
+          }
+        }
+      }
+    },
+    "markdownTheme.issue.invalidColor": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\"%@\" is not a hex colour (#rgb, #rrggbb or #rrggbbaa)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」は 16 進カラー（#rgb、#rrggbb、#rrggbbaa）ではありません。"
+          }
+        }
+      }
+    },
+    "markdownTheme.issue.invalidID": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\"%@\" is not a valid theme id. Name the file with lowercase letters, digits and hyphens (up to 64, not starting with a hyphen), ending in .json."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@」は有効なテーマ ID ではありません。ファイル名は英小文字・数字・ハイフンで 64 文字以内（先頭はハイフン以外）にし、末尾を .json にしてください。"
+          }
+        }
+      }
+    },
+    "markdownTheme.issue.invalidJSON": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file is not valid JSON: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイルが有効な JSON ではありません: %@"
+          }
+        }
+      }
+    },
+    "markdownTheme.issue.invalidName": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The name must be text of 1 to %d characters with no control characters."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名前は制御文字を含まない 1〜%d 文字のテキストにしてください。"
+          }
+        }
+      }
+    },
+    "markdownTheme.issue.lowContrast": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contrast %.2f:1 against %@ is below %.1f:1."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%2$@ に対するコントラスト %1$.2f:1 が %3$.1f:1 を下回っています。"
+          }
+        }
+      }
+    },
+    "markdownTheme.issue.mermaidVariable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mermaid variables must be named with letters and digits and set to a hex colour or true/false."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mermaid の変数名は英字と数字で構成し、値は 16 進カラーまたは true/false にしてください。"
+          }
+        }
+      }
+    },
+    "markdownTheme.issue.missingKey": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Missing required key."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "必須のキーがありません。"
+          }
+        }
+      }
+    },
+    "markdownTheme.issue.reservedID": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A built-in theme already uses the id \"%@\". Rename the file."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ID「%@」は組み込みテーマで使われています。ファイル名を変更してください。"
+          }
+        }
+      }
+    },
+    "markdownTheme.issue.unknownKey": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unknown key."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不明なキーです。"
+          }
+        }
+      }
+    },
+    "markdownTheme.issue.unknownPreset": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unknown preset. Use one of: %@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不明なプリセットです。次のいずれかを使用してください: %@。"
+          }
+        }
+      }
+    },
+    "markdownTheme.issue.unreadable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file could not be read: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイルを読み込めませんでした: %@"
+          }
+        }
+      }
+    },
+    "markdownTheme.issue.vegaReference": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keys named url, href or src are not allowed in a Vega config."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vega の設定では url、href、src という名前のキーを使用できません。"
+          }
+        }
+      }
+    },
+    "markdownTheme.issue.vegaTooDeep": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Vega config is nested more than %d levels deep."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Vega の設定の入れ子が %d 階層を超えています。"
+          }
+        }
+      }
+    },
+    "markdownTheme.severity.error": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "error"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "エラー"
+          }
+        }
+      }
+    },
+    "markdownTheme.severity.warning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "warning"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "警告"
+          }
+        }
+      }
+    },
     "settings.app.loadingSpinnerPosition": {
       "extractionState": "manual",
       "localizations": {
@@ -43265,6 +44081,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "在工作區列的左側（與未讀標記共用位置）或右側顯示指示器。"
+          }
+        }
+      }
+    },
+    "settings.app.markdownTheme": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Markdown Viewer Theme"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Markdown ビューアのテーマ"
+          }
+        }
+      }
+    },
+    "settings.app.markdownTheme.missing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No theme file named \"%@.json\". The default theme is shown."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@.json」という名前のテーマファイルがありません。デフォルトのテーマを表示しています。"
+          }
+        }
+      }
+    },
+    "settings.app.markdownTheme.openFolder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Themes Folder"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "テーマフォルダを開く"
+          }
+        }
+      }
+    },
+    "settings.app.markdownTheme.subtitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Colours for newly opened markdown viewers. Add themes to the themes folder; an agent can make one with `cmux skills show markdown-themes`."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しく開く Markdown ビューアの配色です。テーマはテーマフォルダに追加します。エージェントは `cmux skills show markdown-themes` を使ってテーマを作成できます。"
           }
         }
       }
@@ -44110,6 +44994,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "sidebar.loadingSpinnerPosition loading spinner position left right leading trailing side workspace 載入 指示器 左 右 位置"
+          }
+        }
+      }
+    },
+    "settings.search.alias.setting.app.markdown-theme": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "markdown.theme md markdown viewer theme colours colors palette light dark syntax highlighting code mermaid vega"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "markdown.theme Markdown マークダウン ビューア テーマ 配色 カラー 色 ライト ダーク シンタックスハイライト コード mermaid vega"
           }
         }
       }
