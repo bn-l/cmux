@@ -226427,6 +226427,108 @@
           }
         }
       }
+    },
+    "settings.mobile.phoneNotifications": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notify iPhones"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone に通知"
+          }
+        }
+      }
+    },
+    "settings.mobile.phoneNotifications.subtitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sends cmux notifications to paired iPhones while their app is connected. \"When away\" means this Mac is locked, its display is asleep, or it has had no input for two minutes."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続中のペアリング済み iPhone に cmux の通知を送ります。「離席中のみ」は、この Mac がロックされているか、ディスプレイがスリープしているか、2 分間操作がない状態を指します。"
+          }
+        }
+      }
+    },
+    "settings.mobile.phoneNotifications.whenAway": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When away"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "離席中のみ"
+          }
+        }
+      }
+    },
+    "settings.mobile.phoneNotifications.always": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Always"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "常に"
+          }
+        }
+      }
+    },
+    "settings.mobile.phoneNotifications.never": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Never"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "送らない"
+          }
+        }
+      }
+    },
+    "settings.search.alias.setting.mobile.phoneNotifications": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mobile ios iphone phone notifications forward away idle locked alert"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "モバイル ios iphone 電話 通知 転送 離席 アイドル ロック アラート"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -410,6 +410,12 @@ final class MobileHostService {
         Self.emitEvent(topic: topic, payload: payload)
     }
 
+    /// Whether any connection subscribed to `topic`, so a caller can skip
+    /// building an expensive payload nobody would receive.
+    nonisolated static func hasSubscribers(topic: String) -> Bool {
+        MobileHostEventSubscriptionTracker.hasSubscribers(topic: topic)
+    }
+
     /// Static form for callers already on non-main queues or Sendable
     /// notification closures. This path only touches the connection registry,
     /// not actor-isolated listener state.

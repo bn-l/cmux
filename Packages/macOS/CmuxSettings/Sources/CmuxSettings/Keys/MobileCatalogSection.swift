@@ -44,6 +44,15 @@ public struct MobileCatalogSection: SettingCatalogSection {
         userDefaultsKey: "mobile.iOSPairingHost.displayName"
     )
 
+    /// When notifications are sent to paired iPhones. Defaults to only while
+    /// the user is away from this Mac, so a phone doesn't buzz for what the
+    /// user is already looking at.
+    public let phoneNotifications = DefaultsKey<PhoneNotificationForwarding>(
+        id: "mobile.phoneNotifications",
+        defaultValue: .whenAway,
+        userDefaultsKey: "mobile.phoneNotifications"
+    )
+
     /// Creates the Mobile settings catalog section.
     public init() {}
 }

@@ -184,6 +184,8 @@ final class TerminalNotificationStore: ObservableObject {
             refreshUnreadPresentation()
             logReadStateChanges(from: oldValue)
             if !suppressNotificationDiffPublishing { CmuxEventBus.shared.publishNotificationChanges(oldValue: oldValue, newValue: notifications) }
+            // Every change, clears included: a paired phone mirrors them all.
+            MobileNotificationRelay.shared.notificationsDidChange(from: oldValue, to: notifications, unreadCount: indexes.unreadCount)
         }
     }
     @Published private(set) var notificationMenuSnapshot = NotificationMenuSnapshotBuilder.make(notifications: [])
@@ -285,14 +287,15 @@ final class TerminalNotificationStore: ObservableObject {
     var unreadNotificationCount: Int { indexes.unreadCount }
 
     /// Which of a paired phone's delivered banner ids are handled on this Mac:
-    /// still in the store and read. Ids this Mac has never seen are not
+    /// still in the store and read, or recently read/removed here (the
+    /// relay's tombstones). An id that is currently unread is never handled,
+    /// even with an older tombstone. Ids this Mac has never seen are not
     /// reported, so the phone leaves banners from another Mac alone.
-    /// Notifications already removed from the store are not reported yet; the
-    /// dismiss tombstones for them come with phone notification sync
-    /// (PLAN_ios_app_without_servers.md, phase 5a).
     func reconcileHandledNotificationIDs(deliveredIDs: [UUID]) -> [String] {
-        let readIDs = Set(notifications.lazy.filter(\.isRead).map(\.id))
-        return deliveredIDs.filter(readIDs.contains).map(\.uuidString)
+        var isReadByID: [UUID: Bool] = [:]
+        for notification in notifications { isReadByID[notification.id] = notification.isRead }
+        let relay = MobileNotificationRelay.shared
+        return deliveredIDs.filter { isReadByID[$0] ?? relay.wasDismissed($0) }.map(\.uuidString)
     }
 
     private init(userNotificationCenter: UserNotificationCenterService) {

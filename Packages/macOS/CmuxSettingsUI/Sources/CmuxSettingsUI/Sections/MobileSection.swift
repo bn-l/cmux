@@ -11,6 +11,7 @@ public struct MobileSection: View {
     @State private var iOSPairingHost: DefaultsValueModel<Bool>
     @State private var port: DefaultsValueModel<Int>
     @State private var displayName: DefaultsValueModel<String>
+    @State private var phoneNotifications: DefaultsValueModel<PhoneNotificationForwarding>
     @State private var status: MobilePairingStatusModel
     @State private var pairedDevices: MobilePairedDevicesModel
     /// The device whose Remove button was clicked, pending confirmation.
@@ -48,6 +49,7 @@ public struct MobileSection: View {
         _iOSPairingHost = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.mobile.iOSPairingHost))
         _port = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.mobile.iOSPairingPort))
         _displayName = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.mobile.iOSPairingDisplayName))
+        _phoneNotifications = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.mobile.phoneNotifications))
         _status = State(initialValue: MobilePairingStatusModel(hostActions: hostActions))
         _pairedDevices = State(initialValue: MobilePairedDevicesModel(hostActions: hostActions))
         self.hostActions = hostActions
@@ -82,6 +84,8 @@ public struct MobileSection: View {
                 boundPortStatusRow
                 SettingsCardDivider()
                 displayNameRow
+                SettingsCardDivider()
+                phoneNotificationsRow
                 if iOSPairingHost.current {
                     SettingsCardDivider()
                     diagnostics
@@ -166,6 +170,7 @@ public struct MobileSection: View {
             iOSPairingHost,
             port,
             displayName,
+            phoneNotifications,
             status,
             pairedDevices,
         ]
@@ -322,6 +327,32 @@ public struct MobileSection: View {
                 systemImage: "checkmark.circle.fill"
             )
             .foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private var phoneNotificationsRow: some View {
+        SettingsCardRow(
+            configurationReview: .settingsOnly,
+            searchAnchorID: "setting:mobile:phoneNotifications",
+            String(localized: "settings.mobile.phoneNotifications", defaultValue: "Notify iPhones"),
+            subtitle: String(
+                localized: "settings.mobile.phoneNotifications.subtitle",
+                defaultValue: "Sends cmux notifications to paired iPhones while their app is connected. \"When away\" means this Mac is locked, its display is asleep, or it has had no input for two minutes."
+            ),
+            controlWidth: Self.columnWidth
+        ) {
+            Picker("", selection: Binding(get: { phoneNotifications.current }, set: { phoneNotifications.set($0) })) {
+                Text(String(localized: "settings.mobile.phoneNotifications.whenAway", defaultValue: "When away"))
+                    .tag(PhoneNotificationForwarding.whenAway)
+                Text(String(localized: "settings.mobile.phoneNotifications.always", defaultValue: "Always"))
+                    .tag(PhoneNotificationForwarding.always)
+                Text(String(localized: "settings.mobile.phoneNotifications.never", defaultValue: "Never"))
+                    .tag(PhoneNotificationForwarding.never)
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("SettingsMobilePhoneNotificationsPicker")
         }
     }
 
