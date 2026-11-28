@@ -603,6 +603,33 @@ final class SessionPersistenceTests: XCTestCase {
         XCTAssertEqual(contents, "line one\nline two\n")
     }
 
+    // cmux saves a terminal while it sits at its prompt, so the saved text
+    // ends on that prompt with no newline. Replaying it left the new shell's
+    // cursor mid-line: zsh marked the partial line with a reverse-video "%"
+    // and printed the new prompt after a stale copy of the old one.
+    func testScrollbackReplayEndsAtTheLastCompleteLine() throws {
+        // Arrange
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-scrollback-replay-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // Act
+        let environment = SessionScrollbackReplayStore.replayEnvironment(
+            for: "~ % make\nbuild ok\n~ % ",
+            tempDirectory: tempDir
+        )
+        let promptOnly = SessionScrollbackReplayStore.replayEnvironment(
+            for: "~ % ",
+            tempDirectory: tempDir
+        )
+
+        // Assert
+        let path = try XCTUnwrap(environment[SessionScrollbackReplayStore.environmentKey])
+        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "~ % make\nbuild ok\n")
+        XCTAssertTrue(promptOnly.isEmpty, "A saved prompt with no output has nothing to replay")
+    }
+
     func testScrollbackReplayEnvironmentSkipsWhitespaceOnlyContent() {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("cmux-scrollback-replay-\(UUID().uuidString)", isDirectory: true)
