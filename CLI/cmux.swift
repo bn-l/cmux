@@ -3032,6 +3032,7 @@ struct CMUXCLI {
 
         if command == "help" { print(usage()); return }; if command == "remote-daemon-status" { try runRemoteDaemonStatus(commandArgs: commandArgs, jsonOutput: jsonOutput); return }
         if command == "docs" { try runDocsCommand(commandArgs: commandArgs, jsonOutput: jsonOutput); return }
+        if command == "skills" { try runSkillsCommand(commandArgs: commandArgs, jsonOutput: jsonOutput); return }
         if command == "completion" { try runCompletionCommand(commandArgs: commandArgs); return }
         if command == "welcome" { printWelcome(); return }
         if command == "sessions" || command == "session-debug" { try runSessionsCommand(commandArgs: command == "session-debug" ? ["debug"] + commandArgs : commandArgs, jsonOutput: jsonOutput, processEnv: processEnv); return }
@@ -12503,6 +12504,8 @@ struct CMUXCLI {
             """
         case "docs":
             return docsUsage()
+        case "skills":
+            return skillsUsage()
         case "settings":
             return settingsUsage()
         case "config":
@@ -29768,6 +29771,7 @@ export default CMUXSessionRestore;
         Commands:
           welcome
           docs [settings|shortcuts|api|browser|agents|sidebars]
+          skills [list|show <name> [<file>]|files <name>]
           settings [open [target]|path|docs|<target>]
           config <doctor|check|validate|path|paths|docs|documentation|reload>
           shortcuts
