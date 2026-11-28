@@ -14,6 +14,18 @@ public struct UITestConfig {
         mockDataEnabled(from: ProcessInfo.processInfo.environment)
     }
 
+    /// Whether to forget every paired Mac at launch (`CMUX_UITEST_RESET_PAIRING=1`),
+    /// so a UI test can start from a phone that has never paired. DEBUG and
+    /// mock data only.
+    public static var resetPairingEnabled: Bool {
+        resetPairingEnabled(from: ProcessInfo.processInfo.environment)
+    }
+
+    /// ``resetPairingEnabled`` for an explicit environment.
+    public static func resetPairingEnabled(from env: [String: String]) -> Bool {
+        value(for: "CMUX_UITEST_RESET_PAIRING", env: env) == "1"
+    }
+
     /// The device name to prefill on the Add Device form, if injected.
     public static var addDeviceName: String? {
         value(for: "CMUX_UITEST_ADD_DEVICE_NAME")

@@ -1,4 +1,6 @@
 import CMUXMobileCore
+import CmuxMobilePairedMac
+import CmuxMobileShell
 import CmuxMobileShellModel
 import CmuxMobileSupport
 import CmuxMobileTransport
@@ -45,6 +47,12 @@ final class AppCompositionRoot {
         MobileDebugLog.shared.append("app launch · composition root initialized")
         #endif
 
+        #if DEBUG
+        if UITestConfig.resetPairingEnabled {
+            Self.forgetAllPairingsForUITests()
+        }
+        #endif
+
         self.runtime = runtime
         self.reachability = reachability
         self.notificationCoordinator = MobileNotificationCoordinator()
@@ -66,4 +74,25 @@ final class AppCompositionRoot {
         self.diagnosticLog = DiagnosticLog(buildStamp: MobileDebugLog.buildStamp)
         #endif
     }
+
+    #if DEBUG
+    /// Deletes the paired-Mac store, the pairing credentials and the
+    /// paired-before hint, before any of them is opened, so the app starts as a
+    /// phone that has never paired.
+    private static func forgetAllPairingsForUITests() {
+        var urls = [MobilePairingCredentialStore.defaultDirectory]
+        if let database = try? MobilePairedMacStore.defaultDatabaseURL() {
+            urls += ["", "-wal", "-shm"].map { URL(fileURLWithPath: database.path + $0) }
+        }
+        for url in urls where FileManager.default.fileExists(atPath: url.path) {
+            do {
+                try FileManager.default.removeItem(at: url)
+            } catch {
+                NSLog("cmux.uitest could not remove %@: %@", url.path, String(describing: error))
+            }
+        }
+        UserDefaults.standard.removeObject(forKey: CMUXMobileShellStore.hasKnownPairedMacDefaultsKey)
+        NSLog("cmux.uitest pairing state reset")
+    }
+    #endif
 }

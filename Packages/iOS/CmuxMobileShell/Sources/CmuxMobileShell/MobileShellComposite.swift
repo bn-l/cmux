@@ -74,7 +74,7 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
         }
     }
 
-    private static let hasKnownPairedMacDefaultsKey = "cmux.mobile.hasKnownPairedMac"
+    public static let hasKnownPairedMacDefaultsKey = "cmux.mobile.hasKnownPairedMac"
 
     /// Max seconds the launch reconnect may keep the restoring gate
     /// (``RestoringSessionView``) on screen before resolving to the

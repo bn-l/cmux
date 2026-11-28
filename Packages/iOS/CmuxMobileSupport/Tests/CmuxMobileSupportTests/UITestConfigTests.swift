@@ -36,6 +36,15 @@ import Testing
         #expect(UITestConfig.mockDataEnabled(from: [:]) == false)
     }
 
+    @Test func pairingResetNeedsBothTheFlagAndMockData() {
+        #expect(UITestConfig.resetPairingEnabled(from: ["CMUX_UITEST_MOCK_DATA": "1", "CMUX_UITEST_RESET_PAIRING": "1"]))
+        #expect(!UITestConfig.resetPairingEnabled(from: ["CMUX_UITEST_MOCK_DATA": "0", "CMUX_UITEST_RESET_PAIRING": "1"]),
+                "a real-backend dogfood launch must never wipe the phone's pairings")
+        #expect(!UITestConfig.resetPairingEnabled(from: ["CMUX_UITEST_MOCK_DATA": "1"]))
+        #expect(!UITestConfig.resetPairingEnabled(from: ["CMUX_UITEST_MOCK_DATA": "1", "CMUX_UITEST_RESET_PAIRING": "0"]))
+        #expect(!UITestConfig.resetPairingEnabled(from: ["CMUX_UITEST_RESET_PAIRING": "1"]))
+    }
+
     @Test func valueReturnsTrimmedNonEmptyWhenMockEnabled() {
         let env = [
             "CMUX_UITEST_MOCK_DATA": "1",
