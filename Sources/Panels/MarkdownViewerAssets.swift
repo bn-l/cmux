@@ -10,8 +10,8 @@ final class MarkdownViewerAssets {
 
     private let markedJS: String
     private let highlightJS: String
-    private let highlightLightCSS: String
-    private let highlightDarkCSS: String
+    private let markdownThemeCSS: String
+    private let markdownThemeJS: String
     private let githubMarkdownCSS: String
     private let viewerNavigationJS: String
     private let markdownSanitizerJS: String
@@ -23,8 +23,8 @@ final class MarkdownViewerAssets {
     private init() {
         markedJS = MarkdownViewerAssets.loadAsset(name: "marked.min", ext: "js")
         highlightJS = MarkdownViewerAssets.loadAsset(name: "highlight.min", ext: "js")
-        highlightLightCSS = MarkdownViewerAssets.loadAsset(name: "highlight-github", ext: "css")
-        highlightDarkCSS = MarkdownViewerAssets.loadAsset(name: "highlight-github-dark", ext: "css")
+        markdownThemeCSS = MarkdownViewerAssets.loadAsset(name: "markdown-theme", ext: "css")
+        markdownThemeJS = MarkdownViewerAssets.loadAsset(name: "markdown-theme", ext: "js")
         githubMarkdownCSS = MarkdownViewerAssets.loadAsset(name: "github-markdown", ext: "css")
         viewerNavigationJS = MarkdownViewerAssets.loadAsset(name: "viewer-navigation", ext: "js")
         markdownSanitizerJS = MarkdownViewerAssets.loadAsset(name: "markdown-sanitizer", ext: "js")
@@ -36,12 +36,12 @@ final class MarkdownViewerAssets {
         _ = isDark
         return shellTemplate
             .replacingOccurrences(of: "{{githubMarkdownCSS}}", with: githubMarkdownCSS)
-            .replacingOccurrences(of: "{{highlightLightCSS}}", with: highlightLightCSS)
-            .replacingOccurrences(of: "{{highlightDarkCSS}}", with: highlightDarkCSS)
+            .replacingOccurrences(of: "{{markdownThemeCSS}}", with: markdownThemeCSS)
             .replacingOccurrences(of: "{{markedJS}}", with: markedJS)
             .replacingOccurrences(of: "{{highlightJS}}", with: highlightJS)
             .replacingOccurrences(of: "{{viewerNavigationJS}}", with: viewerNavigationJS)
             .replacingOccurrences(of: "{{markdownSanitizerJS}}", with: markdownSanitizerJS)
+            .replacingOccurrences(of: "{{markdownThemeJS}}", with: markdownThemeJS)
             .replacingOccurrences(of: "{{localizedStringsJSON}}", with: localizedStringsJSON)
     }
 

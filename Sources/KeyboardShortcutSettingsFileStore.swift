@@ -74,6 +74,8 @@ final class CmuxSettingsFileStore {
     }
 
     private let primaryPath: String
+    /// The cmux.json this store reads. Markdown themes live next to it.
+    var primarySettingsFilePath: String { primaryPath }
     private let fallbackPaths: [String]
     private let fileManager: FileManager
     private let notificationCenter: NotificationCenter

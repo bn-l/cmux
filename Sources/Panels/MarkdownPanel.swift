@@ -70,6 +70,15 @@ final class MarkdownPanel: Panel, ObservableObject, FilePreviewTextEditingPanel 
     /// `MarkdownMaxWidthSettings`.
     @Published private(set) var maxContentWidth: Double
 
+    /// Id of the Markdown theme this viewer shows. Per-panel; the persistent
+    /// default lives in `MarkdownThemeSettings`. A missing or broken theme
+    /// falls back to the built-in default (see `MarkdownThemeStore.lookup`).
+    @Published private(set) var themeID: String
+
+    /// Which version of the theme to show. `.auto` follows the terminal
+    /// background's brightness; `cmux markdown open --mode` forces one.
+    @Published private(set) var themeAppearance: MarkdownThemeAppearance
+
     /// Stable markdown renderer state. Keep this panel-owned so split/tab
     /// layout churn does not recreate the WKWebView and flash existing content.
     let rendererSession = MarkdownRendererSession()
@@ -122,16 +131,28 @@ final class MarkdownPanel: Panel, ObservableObject, FilePreviewTextEditingPanel 
     private var followedFontSize: Double
     private var followedFontFamily: String
     private var followedMaxContentWidth: Double
+    private var followedThemeID: String
 
     // MARK: - Init
 
     /// - Parameter fontSize: Initial body font size in points. When `nil`, the
     ///   panel uses the persistent `markdown.fontSize` default. The value is
     ///   clamped to the supported range.
-    init(workspaceId: UUID, filePath: String, fontSize: Double? = nil) {
+    /// - Parameter themeID: Theme to show instead of the `markdown.theme`
+    ///   default (`cmux markdown open --theme`).
+    /// - Parameter themeAppearance: Version of the theme to show
+    ///   (`cmux markdown open --mode`).
+    init(
+        workspaceId: UUID,
+        filePath: String,
+        fontSize: Double? = nil,
+        themeID: String? = nil,
+        themeAppearance: MarkdownThemeAppearance = .auto
+    ) {
         let defaultSize = MarkdownFontSizeSettings.resolvedDefault()
         let defaultFamily = MarkdownFontFamily.resolvedDefault()
         let defaultMaxWidth = MarkdownMaxWidthSettings.resolvedDefault()
+        let defaultThemeID = MarkdownThemeSettings.resolvedDefault()
         self.id = UUID()
         self.workspaceId = workspaceId
         self.filePath = filePath
@@ -141,6 +162,9 @@ final class MarkdownPanel: Panel, ObservableObject, FilePreviewTextEditingPanel 
         self.followedFontSize = defaultSize
         self.followedFontFamily = defaultFamily
         self.followedMaxContentWidth = defaultMaxWidth
+        self.themeID = themeID ?? defaultThemeID
+        self.themeAppearance = themeAppearance
+        self.followedThemeID = defaultThemeID
         self.displayTitle = (filePath as NSString).lastPathComponent
 
         loadFileContent()
@@ -245,6 +269,12 @@ final class MarkdownPanel: Panel, ObservableObject, FilePreviewTextEditingPanel 
 
     private func adoptTypographyDefaultsIfFollowing() {
         guard !isClosed else { return }
+        // The theme follows its default independently of the typography.
+        if themeID == followedThemeID {
+            let newThemeID = MarkdownThemeSettings.resolvedDefault()
+            _ = setThemeID(newThemeID)
+            followedThemeID = newThemeID
+        }
         // Only viewers still tracking the default follow the change.
         guard abs(fontSize - followedFontSize) < 0.01,
               fontFamily == followedFontFamily,
@@ -313,9 +343,20 @@ final class MarkdownPanel: Panel, ObservableObject, FilePreviewTextEditingPanel 
         return true
     }
 
+    /// Shows the theme with `id` in this viewer. Returns `true` if changed.
+    @discardableResult
+    func setThemeID(_ id: String) -> Bool {
+        guard id != themeID else { return false }
+        themeID = id
+        return true
+    }
+
     /// Resets typography to the configured defaults. Used by the popover's
     /// "Reset to default" action.
     func resetTypography() {
+        let defaultThemeID = MarkdownThemeSettings.resolvedDefault()
+        _ = setThemeID(defaultThemeID)
+        followedThemeID = defaultThemeID
         let defaultSize = MarkdownFontSizeSettings.resolvedDefault()
         let defaultFamily = MarkdownFontFamily.resolvedDefault()
         let defaultMaxWidth = MarkdownMaxWidthSettings.resolvedDefault()
@@ -331,6 +372,8 @@ final class MarkdownPanel: Panel, ObservableObject, FilePreviewTextEditingPanel 
     /// the built-in app defaults.
     func resetTypographyToBuiltInDefaults() {
         MarkdownTypographyDefaults.resetToBuiltInDefaults()
+        _ = setThemeID(MarkdownThemeCatalog.defaultThemeID)
+        followedThemeID = MarkdownThemeCatalog.defaultThemeID
         _ = setFontSize(MarkdownFontSizeSettings.defaultPointSize)
         _ = setFontFamily(MarkdownFontFamily.systemDefault)
         _ = setMaxContentWidth(MarkdownMaxWidthSettings.defaultCSSPixels)
