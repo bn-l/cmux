@@ -18,6 +18,7 @@ final class MobilePairingWindowModel {
     private(set) var now = Date()
 
     @ObservationIgnored private var tickTask: Task<Void, Never>?
+    @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var devicesObserver: NSObjectProtocol?
     @ObservationIgnored private var deviceIDsBeforeOffer: Set<String> = []
 
@@ -42,8 +43,17 @@ final class MobilePairingWindowModel {
         }
     }
 
-    /// Issues a new code (New Code / Try Again).
+    /// Issues a new code (New Code / Try Again) once the listener is ready.
     func refresh() {
+        refreshTask?.cancel()
+        refreshTask = Task { [weak self] in
+            _ = await MobileHostService.shared.ensureListeningAndReady()
+            guard !Task.isCancelled else { return }
+            self?.showCurrentOffer()
+        }
+    }
+
+    private func showCurrentOffer() {
         let service = MobileHostService.shared
         if let reason = service.pairingUnavailableReason() {
             phase = .unavailable(reason)
@@ -62,6 +72,8 @@ final class MobilePairingWindowModel {
     func stop() {
         tickTask?.cancel()
         tickTask = nil
+        refreshTask?.cancel()
+        refreshTask = nil
         if let devicesObserver {
             NotificationCenter.default.removeObserver(devicesObserver)
         }

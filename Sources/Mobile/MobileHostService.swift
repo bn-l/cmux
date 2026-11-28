@@ -741,12 +741,21 @@ final class MobileHostService {
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> String? {
         #if DEBUG
+        if let override = debugBindHostOverrideForTesting {
+            return override
+        }
         if environment["CMUX_UI_TEST_MOBILE_LOOPBACK"] == "1" {
             return "127.0.0.1"
         }
         #endif
         return MobileRouteResolver.confirmedTailscaleBindAddress()
     }
+
+    #if DEBUG
+    /// Unit tests bind the real listener to loopback through this instead of
+    /// the process environment. DEBUG only; never set outside tests.
+    nonisolated(unsafe) static var debugBindHostOverrideForTesting: String?
+    #endif
 
     /// TCP listener parameters restricted to `bindHost`. The kernel then only
     /// accepts connections addressed to that address (verified in phase 0:

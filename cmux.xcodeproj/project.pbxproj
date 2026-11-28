@@ -879,6 +879,7 @@ C0DE71B10000000000000001 /* AppDelegate+AgentChatNotifications.swift in Sources 
 		C7A50B000000000000000020 /* MobileHostTerminalTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A50B000000000000000021 /* MobileHostTerminalTheme.swift */; };
 		536D32AD21A9AF4164F60629 /* MobilePairedDeviceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63A635EA02086676B51EF7BD /* MobilePairedDeviceStore.swift */; };
 		335F9C1D98A3E48EE0EB848F /* MobilePairingCodeIssuer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 208AEACEDA7C815E9B01C840 /* MobilePairingCodeIssuer.swift */; };
+		487BBFB5261A23E06B97E174 /* MobilePairingEndToEndTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 54D093B9FEA51F8A000E119C /* MobilePairingEndToEndTests.swift */; };
 		325AF8814443BDA97AC3CC98 /* MobilePairingQRImageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B76EC5E03C345BEAC25828A7 /* MobilePairingQRImageView.swift */; };
 		BA6900CA2587528445E3F414 /* MobilePairingStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8C4B8132AA8CB8622819161E /* MobilePairingStorage.swift */; };
 		B8BED555A185B0F5BD8085EB /* MobilePairingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFB37FE60E9065A7D7FFFEF8 /* MobilePairingView.swift */; };
@@ -2526,6 +2527,7 @@ C0DE71B10000000000000002 /* AppDelegate+AgentChatNotifications.swift */ = {isa =
 		C7A50B000000000000000021 /* MobileHostTerminalTheme.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobileHostTerminalTheme.swift; sourceTree = "<group>"; };
 		63A635EA02086676B51EF7BD /* MobilePairedDeviceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Pairing/MobilePairedDeviceStore.swift"; sourceTree = "<group>"; };
 		208AEACEDA7C815E9B01C840 /* MobilePairingCodeIssuer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Pairing/MobilePairingCodeIssuer.swift"; sourceTree = "<group>"; };
+		54D093B9FEA51F8A000E119C /* MobilePairingEndToEndTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobilePairingEndToEndTests.swift; sourceTree = "<group>"; };
 		B76EC5E03C345BEAC25828A7 /* MobilePairingQRImageView.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "Pairing/MobilePairingQRImageView.swift"; sourceTree = "<group>"; };
 		8C4B8132AA8CB8622819161E /* MobilePairingStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Pairing/MobilePairingStorage.swift"; sourceTree = "<group>"; };
 		DFB37FE60E9065A7D7FFFEF8 /* MobilePairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Pairing/MobilePairingView.swift"; sourceTree = "<group>"; };
@@ -4993,6 +4995,7 @@ C0DE71B10000000000000002 /* AppDelegate+AgentChatNotifications.swift */ = {isa =
 				07DB2FB4809697C47BBD0341 /* TextViewUndoRegistrationLifetimeTests.swift */,
 				E8375BEEC2F7B94313F17D13 /* MobileHostListenerSecurityTests.swift */,
 				B78537159F267738D11C97F7 /* MobileDeviceAuthenticatorTests.swift */,
+				54D093B9FEA51F8A000E119C /* MobilePairingEndToEndTests.swift */,
 			);
 			path = cmuxTests;
 			sourceTree = "<group>";
@@ -6841,6 +6844,7 @@ C0DE71B10000000000000002 /* AppDelegate+AgentChatNotifications.swift */ = {isa =
 					C0DE70520000000000000002 /* MenuBarProfilingLauncherTests.swift in Sources */,
 				31CDDFBA396BBB7A5B74AA48 /* MobileDeviceAuthenticatorTests.swift in Sources */,
 				5BDAE7AE6E036E1970A91AA2 /* MobileHostListenerSecurityTests.swift in Sources */,
+				487BBFB5261A23E06B97E174 /* MobilePairingEndToEndTests.swift in Sources */,
 				13AB1A2E5DA6AD02DCAE971D /* MockBridgeInputCapture.swift in Sources */,
 				596100000000000000000001 /* NativeNotificationFallbackCommandTests.swift in Sources */,
 				A5FB1400 /* NewWorkspaceMenuModelTests.swift in Sources */,
