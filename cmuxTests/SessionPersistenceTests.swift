@@ -6527,4 +6527,117 @@ extension SessionPersistenceTests {
         XCTAssertNil(MarkdownPanelFileLinkResolver.resolve(rawPath: "notes.txt", relativeToMarkdownFile: openedFile.path))
         XCTAssertNil(MarkdownPanelFileLinkResolver.resolve(rawPath: "https://example.com/notes.md", relativeToMarkdownFile: openedFile.path))
     }
+
+
+    // MARK: - Terminal output survives any exit (main9 Plan 3)
+
+    // The session file is rewritten right after a restore. That save must keep
+    // the output it just restored: otherwise any exit other than a normal quit
+    // (crash, force quit, power loss) brings the terminals back empty.
+    @MainActor
+    func testSaveAfterRestoreKeepsRestoredTerminalOutput() throws {
+        // Arrange
+        let source = Workspace()
+        var snapshot = source.sessionSnapshot(includeScrollback: false)
+        let panelIndex = try XCTUnwrap(snapshot.panels.indices.first)
+        let savedOutput = "$ ls\nREADME.md  Sources\n"
+        snapshot.panels[panelIndex].terminal?.scrollback = savedOutput
+
+        // Act
+        let restored = Workspace()
+        restored.restoreSessionSnapshot(snapshot)
+        let autosave = restored.sessionSnapshot(includeScrollback: false)
+
+        // Assert
+        XCTAssertEqual(
+            autosave.panels.first?.terminal?.scrollback,
+            savedOutput,
+            "The save after a restore dropped the restored output"
+        )
+    }
+
+    // Output captured while cmux runs is written by the 8-second autosave, so
+    // it survives an exit that never reaches the quit-time save.
+    @MainActor
+    func testIdleTerminalCaptureIsInAutosaveSnapshot() throws {
+        // Arrange
+        let workspace = Workspace()
+        let panelId = try XCTUnwrap(workspace.focusedPanelId)
+        workspace.sessionScrollbackReader = { _ in "$ make test\nall 12 tests passed\n" }
+        workspace.updatePanelShellActivityState(panelId: panelId, state: .promptIdle)
+
+        // Act
+        let stored = workspace.captureSessionScrollbackNow(panelId: panelId)
+        let autosave = workspace.sessionSnapshot(includeScrollback: false)
+
+        // Assert
+        XCTAssertTrue(stored, "A prompt-idle terminal with output must be captured")
+        XCTAssertEqual(
+            autosave.panels.first?.terminal?.scrollback,
+            "$ make test\nall 12 tests passed\n"
+        )
+    }
+
+    // Returning to the prompt schedules the capture; nothing else has to run.
+    @MainActor
+    func testReturningToPromptCapturesTerminalOutput() async throws {
+        // Arrange
+        let workspace = Workspace()
+        let panelId = try XCTUnwrap(workspace.focusedPanelId)
+        workspace.sessionScrollbackCaptureDelay = .milliseconds(10)
+        workspace.sessionScrollbackReader = { _ in "$ git status\nnothing to commit\n" }
+        workspace.updatePanelShellActivityState(panelId: panelId, state: .commandRunning)
+
+        // Act
+        workspace.updatePanelShellActivityState(panelId: panelId, state: .promptIdle)
+        let deadline = Date().addingTimeInterval(5)
+        while workspace.liveSessionScrollbackByPanelId[panelId] == nil, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        // Assert
+        XCTAssertEqual(
+            workspace.sessionSnapshot(includeScrollback: false).panels.first?.terminal?.scrollback,
+            "$ git status\nnothing to commit\n",
+            "Returning to the prompt never captured the terminal's output"
+        )
+    }
+
+    // A terminal running a command (a dev server, an agent) is not captured:
+    // its screen is the program's, not output to replay into a new shell.
+    @MainActor
+    func testTerminalRunningACommandIsNotCaptured() throws {
+        // Arrange
+        let workspace = Workspace()
+        let panelId = try XCTUnwrap(workspace.focusedPanelId)
+        workspace.sessionScrollbackReader = { _ in "vite dev server running\n" }
+        workspace.updatePanelShellActivityState(panelId: panelId, state: .commandRunning)
+
+        // Act
+        let stored = workspace.captureSessionScrollbackNow(panelId: panelId)
+
+        // Assert
+        XCTAssertFalse(stored)
+        XCTAssertNil(workspace.sessionSnapshot(includeScrollback: false).panels.first?.terminal?.scrollback)
+    }
+
+    // The autosave timer skips writes whose fingerprint is unchanged, so a new
+    // capture must change the fingerprint or it would only reach disk later.
+    @MainActor
+    func testCaptureChangesAutosaveFingerprint() throws {
+        // Arrange
+        let manager = TabManager()
+        let workspace = try XCTUnwrap(manager.selectedWorkspace)
+        let panelId = try XCTUnwrap(workspace.focusedPanelId)
+        workspace.sessionScrollbackReader = { _ in "$ date\nSat Nov 28\n" }
+        workspace.updatePanelShellActivityState(panelId: panelId, state: .promptIdle)
+        let before = manager.sessionAutosaveFingerprint()
+
+        // Act
+        let stored = workspace.captureSessionScrollbackNow(panelId: panelId)
+
+        // Assert
+        XCTAssertTrue(stored)
+        XCTAssertNotEqual(manager.sessionAutosaveFingerprint(), before)
+    }
 }

@@ -1036,6 +1036,13 @@ extension Workspace {
         )
     }
 
+    /// Captures a prompt-idle terminal's output into
+    /// `liveSessionScrollbackByPanelId`. Returns whether a capture was stored.
+    @discardableResult
+    func captureSessionScrollbackNow(panelId: UUID) -> Bool {
+        false
+    }
+
     private func terminalSnapshotScrollback(
         panelId: UUID,
         capturedScrollback: String?,
@@ -2337,6 +2344,24 @@ final class Workspace: Identifiable, ObservableObject {
     let sidebarAgentRuntimeObservation = WorkspaceSidebarAgentRuntimeObservationModel()
     let sidebarProcessTitleObservation: WorkspaceSidebarProcessTitleObservationModel
     var restoredTerminalScrollbackByPanelId: [UUID: String] = [:]
+    /// Output captured from terminals sitting at a prompt while cmux runs,
+    /// so the periodic autosave keeps it and any kind of exit (crash, force
+    /// quit, power loss) can restore it. Not `@Published`: no view reads it.
+    var liveSessionScrollbackByPanelId: [UUID: String] = [:]
+    /// Bumped on every stored capture so the autosave fingerprint changes.
+    var sessionScrollbackCaptureGeneration = 0
+    var pendingSessionScrollbackCaptures: [UUID: Task<Void, Never>] = [:]
+    /// How long a terminal must stay at its prompt before its output is
+    /// captured; coalesces bursts of short commands into one read.
+    var sessionScrollbackCaptureDelay: Duration = .seconds(2)
+    /// Reads a terminal's text for a capture. Tests substitute a fake.
+    var sessionScrollbackReader: @MainActor (TerminalPanel) -> String? = { terminalPanel in
+        TerminalController.shared.readTerminalTextForSnapshot(
+            terminalPanel: terminalPanel,
+            includeScrollback: true,
+            lineLimit: SessionPersistencePolicy.maxScrollbackLinesPerTerminal
+        )
+    }
 #if DEBUG
     var debugSessionSnapshotScrollbackFallbackPanelIds: Set<UUID> = []
     var debugSessionSnapshotSyntheticScrollbackByPanelId: [UUID: String] = [:]
