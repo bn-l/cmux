@@ -1,6 +1,7 @@
 import CmuxAppKitSupportUI
 import CmuxFoundation
 import Foundation
+import os
 import CmuxCore
 import CmuxRemoteDaemon
 import CmuxRemoteSession
@@ -163,6 +164,7 @@ extension Workspace {
         }
 
         restoredTerminalScrollbackByPanelId.removeAll(keepingCapacity: false)
+        discardAllSessionScrollbackCaptures()
 #if DEBUG
         debugSessionSnapshotScrollbackFallbackPanelIds.removeAll(keepingCapacity: false)
         debugSessionSnapshotSyntheticScrollbackByPanelId.removeAll(keepingCapacity: false)
@@ -534,13 +536,17 @@ extension Workspace {
                 // surface renderer mutex (#6381).
                 fallbackNeedsConfirmClose: terminalPanel.surface.snapshotNeedsConfirmClose()
             )
-            let shouldPersistScrollback = sessionRestorePolicy.shouldPersistSessionScrollback(
-                closeConfirmationRequired: closeConfirmationRequired
-            ) && sessionRestorePolicy.shouldReplaySessionScrollback(
+            let replaysSessionScrollback = sessionRestorePolicy.shouldReplaySessionScrollback(
                 hasRestorableAgent: effectiveRestorableAgent != nil,
                 tmuxStartCommand: restorableTmuxStartCommand,
                 hasResumeStartupWork: resumeStartupInput != nil
             )
+            let shouldPersistScrollback = sessionRestorePolicy.shouldPersistSessionScrollback(
+                closeConfirmationRequired: closeConfirmationRequired
+            ) && replaysSessionScrollback
+            // Output captured while this terminal sat at its prompt; agent and
+            // tmux terminals are never replayed, so their captures are not saved.
+            let liveCapture = replaysSessionScrollback ? liveSessionScrollbackByPanelId[panelId] : nil
 #if DEBUG
             let allowDebugFallbackScrollback = debugSessionSnapshotScrollbackFallbackPanelIds.contains(panelId)
 #else
@@ -558,7 +564,9 @@ extension Workspace {
                 panelId: panelId,
                 capturedScrollback: capturedScrollback,
                 includeScrollback: includeScrollback,
-                allowFallbackScrollback: shouldPersistScrollback || allowDebugFallbackScrollback || hasRestoredScrollbackFallback
+                allowFallbackScrollback: shouldPersistScrollback || allowDebugFallbackScrollback ||
+                    hasRestoredScrollbackFallback || liveCapture != nil,
+                liveCapture: liveCapture
             )
             terminalSnapshot = SessionTerminalPanelSnapshot(
                 workingDirectory: directory,
@@ -1040,16 +1048,67 @@ extension Workspace {
     /// `liveSessionScrollbackByPanelId`. Returns whether a capture was stored.
     @discardableResult
     func captureSessionScrollbackNow(panelId: UUID) -> Bool {
-        false
+        pendingSessionScrollbackCaptures.removeValue(forKey: panelId)?.cancel()
+        guard panelShellActivityStates[panelId] == .promptIdle,
+              let terminalPanel = terminalPanel(for: panelId),
+              !terminalPanel.isAgentHibernated else {
+            return false
+        }
+        guard let output = SessionPersistencePolicy.truncatedScrollback(sessionScrollbackReader(terminalPanel)) else {
+            sessionScrollbackLogger.notice(
+                "capture.empty workspace=\(self.id.uuidString.prefix(5), privacy: .public) panel=\(panelId.uuidString.prefix(5), privacy: .public)"
+            )
+            return false
+        }
+        guard liveSessionScrollbackByPanelId[panelId] != output else { return true }
+        liveSessionScrollbackByPanelId[panelId] = output
+        sessionScrollbackCaptureGeneration &+= 1
+        return true
+    }
+
+    /// Captures the terminal's output once it has sat at its prompt for
+    /// `sessionScrollbackCaptureDelay`; a newer prompt or a new command
+    /// replaces or cancels the pending capture.
+    func scheduleSessionScrollbackCapture(panelId: UUID) {
+        pendingSessionScrollbackCaptures.removeValue(forKey: panelId)?.cancel()
+        let delay = sessionScrollbackCaptureDelay
+        pendingSessionScrollbackCaptures[panelId] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            self.pendingSessionScrollbackCaptures.removeValue(forKey: panelId)
+            self.captureSessionScrollbackNow(panelId: panelId)
+        }
+    }
+
+    func discardSessionScrollbackCapture(panelId: UUID) {
+        pendingSessionScrollbackCaptures.removeValue(forKey: panelId)?.cancel()
+        liveSessionScrollbackByPanelId.removeValue(forKey: panelId)
+    }
+
+    func discardAllSessionScrollbackCaptures() {
+        pendingSessionScrollbackCaptures.values.forEach { $0.cancel() }
+        pendingSessionScrollbackCaptures.removeAll(keepingCapacity: false)
+        liveSessionScrollbackByPanelId.removeAll(keepingCapacity: false)
     }
 
     private func terminalSnapshotScrollback(
         panelId: UUID,
         capturedScrollback: String?,
         includeScrollback: Bool,
-        allowFallbackScrollback: Bool = true
+        allowFallbackScrollback: Bool = true,
+        liveCapture: String? = nil
     ) -> String? {
-        guard includeScrollback else { return nil }
+        // Saves without a fresh read (the 8-second autosave, the save right
+        // after a restore) still write the latest output cmux knows: the last
+        // prompt-idle capture, else what this terminal was restored with.
+        // Writing nil here meant any exit but a normal quit lost all output.
+        guard includeScrollback else {
+            return sessionRestorePolicy.resolvedSnapshotTerminalScrollback(
+                capturedScrollback: nil,
+                fallbackScrollback: liveCapture ?? restoredTerminalScrollbackByPanelId[panelId],
+                allowFallbackScrollback: allowFallbackScrollback
+            )
+        }
 #if DEBUG
         let debugFallback = debugSessionSnapshotScrollbackFallbackPanelIds.contains(panelId)
             ? debugSessionSnapshotSyntheticScrollbackByPanelId[panelId]
@@ -1058,7 +1117,7 @@ extension Workspace {
         let debugFallback: String? = nil
 #endif
         let fallback = allowFallbackScrollback
-            ? (debugFallback ?? restoredTerminalScrollbackByPanelId[panelId])
+            ? (debugFallback ?? liveCapture ?? restoredTerminalScrollbackByPanelId[panelId])
             : nil
         let resolved = sessionRestorePolicy.resolvedSnapshotTerminalScrollback(
             capturedScrollback: capturedScrollback,
@@ -1917,6 +1976,8 @@ extension Workspace {
 /// Lifted to `CmuxBrowser.ClosedBrowserPanelRestoreSnapshot` (Workspace
 /// decomposition, Wave 3). This typealias keeps call sites byte-identical.
 typealias ClosedBrowserPanelRestoreSnapshot = CmuxBrowser.ClosedBrowserPanelRestoreSnapshot
+
+nonisolated private let sessionScrollbackLogger = Logger(subsystem: "com.cmuxterm.app", category: "session")
 
 /// Workspace represents a sidebar tab.
 /// Each workspace contains one BonsplitController that manages split panes and nested surfaces.
@@ -4506,6 +4567,11 @@ final class Workspace: Identifiable, ObservableObject {
             updateBindingOnlyRestoredAgentResumeState(panelId: panelId, shellState: state)
         }
         if state == .promptIdle { _ = clearStaleAgentPIDs(panelId: panelId, refreshPorts: true) }
+        if state == .promptIdle {
+            scheduleSessionScrollbackCapture(panelId: panelId)
+        } else {
+            pendingSessionScrollbackCaptures.removeValue(forKey: panelId)?.cancel()
+        }
 #if DEBUG
         cmuxDebugLog(
             "surface.shellState workspace=\(id.uuidString.prefix(5)) " +
@@ -8441,6 +8507,7 @@ final class Workspace: Identifiable, ObservableObject {
         recomputeListeningPorts()
         clearRemoteConfigurationIfWorkspaceBecameLocal()
         restoredTerminalScrollbackByPanelId.removeAll(keepingCapacity: false)
+        discardAllSessionScrollbackCaptures()
 #if DEBUG
         debugSessionSnapshotScrollbackFallbackPanelIds.removeAll(keepingCapacity: false)
         debugSessionSnapshotSyntheticScrollbackByPanelId.removeAll(keepingCapacity: false)

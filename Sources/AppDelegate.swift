@@ -1,4 +1,5 @@
 import AppKit
+import os
 import CmuxAppKitSupportUI
 import CmuxAuthRuntime
 import CmuxBrowser
@@ -381,6 +382,8 @@ final class CmuxMainThreadTurnProfiler {
     }
 }
 #endif
+
+nonisolated private let sessionSaveLogger = Logger(subsystem: "com.cmuxterm.app", category: "session")
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate, NSMenuItemValidation, NSMenuDelegate, CmuxConfigStoreReloadEnvironment {
@@ -3611,7 +3614,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            // Save before returning: macOS can end the process soon after
+            // posting this, and a Task would only run on a later turn.
+            MainActor.assumeIsolated {
                 guard let self else { return }
                 self.isTerminatingApp = true
                 _ = self.saveSessionSnapshotIncludingProcessDetectedIndexes(includeScrollback: true, removeWhenEmpty: false)
@@ -3625,7 +3630,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self else { return }
                 if self.isTerminatingApp {
                     _ = self.saveSessionSnapshotIncludingProcessDetectedIndexes(includeScrollback: true, removeWhenEmpty: false)
@@ -3878,6 +3883,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 #if DEBUG
         debugLogSessionSaveSnapshot(snapshot, includeScrollback: includeScrollback)
 #endif
+        if includeScrollback {
+            let terminals = snapshot.windows
+                .flatMap(\.tabManager.workspaces)
+                .flatMap(\.panels)
+                .compactMap(\.terminal)
+            sessionSaveLogger.notice(
+                "save.withOutput terminating=\(self.isTerminatingApp, privacy: .public) terminals=\(terminals.count, privacy: .public) withOutput=\(terminals.filter { $0.scrollback?.isEmpty == false }.count, privacy: .public)"
+            )
+        }
         persistSessionSnapshot(
             snapshot,
             removeWhenEmpty: false,

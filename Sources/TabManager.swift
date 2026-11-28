@@ -5687,6 +5687,7 @@ extension TabManager {
             hasher.combine(workspace.customColor ?? "")
             hasher.combine(workspace.isPinned)
             hasher.combine(workspace.panels.count)
+            hasher.combine(workspace.sessionScrollbackCaptureGeneration)
             hasher.combine(workspace.statusEntries.count)
             hasher.combine(workspace.metadataBlocks.count)
             hasher.combine(workspace.logEntries.count)
