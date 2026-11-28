@@ -1,4 +1,5 @@
 import CMUXMobileCore
+import CryptoKit
 import Network
 import UIKit
 import XCTest
@@ -8,24 +9,9 @@ final class cmuxUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    @MainActor
-    func testStackAuthEntryUsesStableIdentifiers() throws {
-        let app = launchApp(mockData: false, clearAuth: true)
-
-        XCTAssertTrue(app.buttons["signin.apple"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["signin.google"].exists)
-
-        let emailField = app.textFields["Email"]
-        XCTAssertTrue(emailField.exists)
-
-        let emailCodeButton = app.buttons["signin.emailCode"]
-        XCTAssertTrue(emailCodeButton.exists)
-        XCTAssertFalse(emailCodeButton.isEnabled)
-
-        try typeText("dogfood@example.com", into: emailField, in: app)
-        XCTAssertTrue(emailCodeButton.isEnabled)
-    }
-
+    /// Manual pairing takes the Mac's host, port and one-time code, and only a
+    /// Tailscale IPv4 address (or, in the simulator, 127.0.0.1) is accepted.
+    /// Every refusal here happens before anything is dialled.
     @MainActor
     func testAddDeviceManualHostValidationUsesStableIdentifiers() throws {
         let invalidHostApp = launchAddDeviceApp(environment: [
@@ -36,8 +22,7 @@ final class cmuxUITests: XCTestCase {
         XCTAssertTrue(invalidHostApp.textFields["MobileAddDeviceNameField"].exists)
         XCTAssertTrue(invalidHostApp.textFields["MobileAddDeviceHostField"].exists)
         XCTAssertTrue(invalidHostApp.textFields["MobileAddDevicePortField"].exists)
-        XCTAssertTrue(invalidHostApp.staticTexts["MobileAddDeviceSignedInAccount"].exists)
-        XCTAssertTrue(invalidHostApp.staticTexts["MobileAddDeviceSignedInAccount"].label.contains("uitest@cmux.local"))
+        XCTAssertTrue(invalidHostApp.textFields["MobileAddDeviceCodeField"].exists)
         XCTAssertTrue(invalidHostApp.buttons["MobileScanQRCodeButton"].exists)
 
         let invalidHostPairButton = invalidHostApp.buttons["MobilePairButton"]
@@ -45,35 +30,84 @@ final class cmuxUITests: XCTestCase {
         XCTAssertTrue(invalidHostPairButton.isEnabled)
 
         tap(invalidHostPairButton, in: invalidHostApp)
-        assertPairingError(contains: "Enter a host or IP address", in: invalidHostApp)
+        assertPairingError(contains: "Enter the Mac's Tailscale address", in: invalidHostApp)
+
+        // A LAN address and a MagicDNS name are refused too: the phone only
+        // dials the Mac inside Tailscale's tunnel, by its numeric address.
+        let hostField = invalidHostApp.textFields["MobileAddDeviceHostField"]
+        for host in ["192.168.1.20", "work-mac.tail1234.ts.net"] {
+            try replaceText(host, in: hostField, app: invalidHostApp)
+            XCTAssertEqual(hostField.value as? String, host)
+            tap(invalidHostPairButton, in: invalidHostApp)
+            assertPairingError(contains: "Enter the Mac's Tailscale address", in: invalidHostApp)
+        }
         invalidHostApp.terminate()
 
         let invalidPortApp = launchAddDeviceApp(environment: [
             "CMUX_UITEST_ADD_DEVICE_HOST": "127.0.0.1",
             "CMUX_UITEST_ADD_DEVICE_PORT": "70000",
         ])
-        defer { invalidPortApp.terminate() }
         let invalidPortPairButton = invalidPortApp.buttons["MobilePairButton"]
         XCTAssertTrue(invalidPortPairButton.exists)
         XCTAssertTrue(invalidPortPairButton.isEnabled)
 
         tap(invalidPortPairButton, in: invalidPortApp)
         assertPairingError(contains: "Enter a port from 1 to 65535", in: invalidPortApp)
+        invalidPortApp.terminate()
+
+        // A Tailscale address passes the host check; pairing then needs the
+        // Mac's one-time code: missing, too short, or outside base32.
+        let missingCodeApp = launchAddDeviceApp(environment: [
+            "CMUX_UITEST_ADD_DEVICE_HOST": "100.64.0.1",
+        ])
+        defer { missingCodeApp.terminate() }
+        let missingCodePairButton = missingCodeApp.buttons["MobilePairButton"]
+        XCTAssertTrue(missingCodePairButton.isEnabled)
+
+        tap(missingCodePairButton, in: missingCodeApp)
+        assertPairingError(contains: "Enter the 26-character code", in: missingCodeApp)
+
+        let codeField = missingCodeApp.textFields["MobileAddDeviceCodeField"]
+        for code in ["ABCD-EFGH", "ABCD-EFGH-IJKL-MNOP-QRST-UVWX-01"] {
+            try replaceText(code, in: codeField, app: missingCodeApp)
+            XCTAssertEqual(codeField.value as? String, code)
+            tap(missingCodePairButton, in: missingCodeApp)
+            assertPairingError(contains: "Enter the 26-character code", in: missingCodeApp)
+        }
     }
 
+    /// Pairs by hand the way the Mac's pairing window tells the user to: its
+    /// address and port, and the one-time code typed in its grouped form. The
+    /// fake Mac only lets the phone in after the phone claimed that code and
+    /// then proved its key on a new connection.
     @MainActor
     func testManualHostConnectsAndNavigatesToWorkspace() async throws {
         let server = try MobileSyncMockHostServer()
         let port = try await server.start()
         defer { server.stop() }
 
-        let app = try launchConnectedApp(port: port)
+        let app = launchAddDeviceApp(environment: [
+            "CMUX_UITEST_ADD_DEVICE_NAME": "UI Test Mac",
+            "CMUX_UITEST_ADD_DEVICE_HOST": "127.0.0.1",
+            "CMUX_UITEST_ADD_DEVICE_PORT": String(port),
+        ])
+        try typeText(
+            CmxLocalPairingCode.grouped(server.pairingCode),
+            into: app.textFields["MobileAddDeviceCodeField"],
+            in: app
+        )
+        tap(app.buttons["MobilePairButton"], in: app)
+        waitForWorkspaceShell(in: app)
 
         try openSelectedWorkspaceIfNeeded(app)
         XCTAssertTrue(app.otherElements["MobileTerminalSurface"].waitForExistence(timeout: 6))
         assertTerminalRow(0, label: "$ cmux ios status", in: app)
         assertTerminalRow(1, label: "Mobile Core: connected", in: app)
         assertTerminalRow(2, label: "host: UI Test Mac", in: app)
+        let pairedDeviceCount = await server.pairedDeviceCount()
+        XCTAssertEqual(pairedDeviceCount, 1, "The phone must claim the typed code exactly once.")
+        let authenticatedConnectionCount = await server.authenticatedConnectionCount()
+        XCTAssertGreaterThan(authenticatedConnectionCount, 0, "The phone must prove its key before the Mac answers it.")
     }
 
     @MainActor
@@ -132,7 +166,7 @@ final class cmuxUITests: XCTestCase {
         let port = try await server.start()
         defer { server.stop() }
 
-        let app = try launchConnectedApp(port: port)
+        let app = try launchConnectedApp(server: server, port: port)
         let surface = app.otherElements["MobileTerminalSurface"]
         XCTAssertTrue(surface.waitForExistence(timeout: 8))
 
@@ -186,7 +220,7 @@ final class cmuxUITests: XCTestCase {
         let port = try await server.start()
         defer { server.stop() }
 
-        let app = try launchConnectedApp(port: port)
+        let app = try launchConnectedApp(server: server, port: port)
         let surface = app.otherElements["MobileTerminalSurface"]
         XCTAssertTrue(surface.waitForExistence(timeout: 8))
 
@@ -329,7 +363,7 @@ final class cmuxUITests: XCTestCase {
         let port = try await server.start()
         defer { server.stop() }
 
-        let app = try launchConnectedApp(port: port)
+        let app = try launchConnectedApp(server: server, port: port)
         try openSelectedWorkspaceIfNeeded(app)
         XCTAssertTrue(app.buttons["MobileWorkspaceBackButton"].waitForExistence(timeout: 4))
         XCTAssertTrue(app.buttons["MobileWorkspaceTitleMenu"].waitForExistence(timeout: 4))
@@ -512,7 +546,7 @@ final class cmuxUITests: XCTestCase {
         let port = try await server.start()
         defer { server.stop() }
 
-        let app = try launchConnectedApp(port: port)
+        let app = try launchConnectedApp(server: server, port: port)
         try openSelectedWorkspaceIfNeeded(app)
 
         tap(app.buttons["MobileTerminalDropdown"], in: app)
@@ -555,7 +589,7 @@ final class cmuxUITests: XCTestCase {
         let port = try await server.start()
         defer { server.stop() }
 
-        let app = try launchConnectedApp(port: port)
+        let app = try launchConnectedApp(server: server, port: port)
         try openSelectedWorkspaceIfNeeded(app)
 
         tap(app.buttons["MobileTerminalDropdown"], in: app)
@@ -574,7 +608,7 @@ final class cmuxUITests: XCTestCase {
         let port = try await server.start()
         defer { server.stop() }
 
-        let app = try launchConnectedApp(port: port)
+        let app = try launchConnectedApp(server: server, port: port)
         try openSelectedWorkspaceIfNeeded(app)
         try await switchToTUITerminal(in: app, server: server)
 
@@ -619,7 +653,7 @@ final class cmuxUITests: XCTestCase {
         let port = try await server.start()
         defer { server.stop() }
 
-        let app = try launchConnectedApp(port: port, assertStatusRows: false)
+        let app = try launchConnectedApp(server: server, port: port, assertStatusRows: false)
 
         let surface = app.otherElements["MobileTerminalSurface"]
         XCTAssertTrue(surface.waitForExistence(timeout: 8))
@@ -781,7 +815,7 @@ final class cmuxUITests: XCTestCase {
         let port = try await server.start()
         defer { server.stop() }
 
-        let app = try launchConnectedApp(port: port)
+        let app = try launchConnectedApp(server: server, port: port)
         try openSelectedWorkspaceIfNeeded(app)
 
         let surface = app.otherElements["MobileTerminalSurface"]
@@ -1868,11 +1902,17 @@ final class cmuxUITests: XCTestCase {
                              "Pair button should retain a tappable height when the keyboard is up")
     }
 
+    /// Launches the app with the fake Mac's pairing offer, as the simulator
+    /// end-to-end tests launch it with a real Mac's: the app claims the offer's
+    /// code, then authenticates a new connection and opens the workspace.
     @MainActor
-    private func launchConnectedApp(port: UInt16, assertStatusRows: Bool = true) throws -> XCUIApplication {
-        let attachURL = try attachURL(port: port)
+    private func launchConnectedApp(
+        server: MobileSyncMockHostServer,
+        port: UInt16,
+        assertStatusRows: Bool = true
+    ) throws -> XCUIApplication {
         let app = launchApp(mockData: true, environment: [
-            "CMUX_UITEST_ATTACH_URL": attachURL.absoluteString,
+            "CMUX_UITEST_ATTACH_URL": server.offerURL(port: port),
         ])
         waitForWorkspaceShell(in: app)
         try openSelectedWorkspaceIfNeeded(app)
@@ -1883,39 +1923,12 @@ final class cmuxUITests: XCTestCase {
         return app
     }
 
-    private func attachURL(port: UInt16) throws -> URL {
-        let route = try CmxAttachRoute(
-            id: "debug_loopback",
-            kind: .debugLoopback,
-            endpoint: .hostPort(host: "127.0.0.1", port: Int(port))
-        )
-        let ticket = try CmxAttachTicket(
-            workspaceID: "",
-            terminalID: nil,
-            macDeviceID: "ui-test-mac",
-            macDisplayName: "UI Test Mac",
-            routes: [route],
-            expiresAt: Date(timeIntervalSinceNow: 60 * 60),
-            authToken: "ui-test-ticket"
-        )
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        let payload = base64URLEncode(try encoder.encode(ticket))
-        guard let url = URL(string: "cmux-ios://attach?v=\(ticket.version)&payload=\(payload)") else {
-            throw URLError(.badURL)
-        }
-        return url
-    }
-
-    private func base64URLEncode(_ data: Data) -> String {
-        data.base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
-    }
-
     @MainActor
     private func launchAddDeviceApp(environment: [String: String] = [:]) -> XCUIApplication {
+        // Earlier tests leave the fake Mac paired; the add-device form only
+        // opens by itself on a phone that has never paired.
+        var environment = environment
+        environment["CMUX_UITEST_RESET_PAIRING"] = "1"
         let app = launchApp(mockData: true, environment: environment)
         XCTAssertTrue(app.otherElements["MobileAddDeviceForm"].waitForExistence(timeout: 8))
         return app
@@ -1992,7 +2005,6 @@ final class cmuxUITests: XCTestCase {
     @MainActor
     private func launchApp(
         mockData: Bool,
-        clearAuth: Bool = false,
         environment: [String: String] = [:]
     ) -> XCUIApplication {
         let app = XCUIApplication()
@@ -2000,9 +2012,6 @@ final class cmuxUITests: XCTestCase {
         app.launchEnvironment["CMUX_UITEST_MOCK_DATA"] = mockData ? "1" : "0"
         for (key, value) in environment {
             app.launchEnvironment[key] = value
-        }
-        if clearAuth {
-            app.launchEnvironment["CMUX_UITEST_CLEAR_AUTH"] = "1"
         }
         app.launch()
         return app
@@ -3823,7 +3832,7 @@ final class cmuxUITests: XCTestCase {
         let port = try await server.start()
         defer { server.stop() }
 
-        let app = try launchConnectedApp(port: port)
+        let app = try launchConnectedApp(server: server, port: port)
         XCTAssertTrue(app.otherElements["MobileTerminalSurface"].waitForExistence(timeout: 8))
 
         // Baseline: the composer is OPEN BY DEFAULT for the selected terminal
@@ -3901,7 +3910,7 @@ final class cmuxUITests: XCTestCase {
         let port = try await server.start()
         defer { server.stop() }
 
-        let app = try launchConnectedApp(port: port)
+        let app = try launchConnectedApp(server: server, port: port)
         let surface = app.otherElements["MobileTerminalSurface"]
         XCTAssertTrue(surface.waitForExistence(timeout: 8))
 
@@ -3975,7 +3984,7 @@ final class cmuxUITests: XCTestCase {
         let port = try await server.start()
         defer { server.stop() }
 
-        let app = try launchConnectedApp(port: port)
+        let app = try launchConnectedApp(server: server, port: port)
         XCTAssertTrue(app.otherElements["MobileTerminalSurface"].waitForExistence(timeout: 8))
 
         let composeButton = app.buttons[Composer.composeButton]
@@ -4006,7 +4015,7 @@ final class cmuxUITests: XCTestCase {
         let port = try await server.start()
         defer { server.stop() }
 
-        let app = try launchConnectedApp(port: port)
+        let app = try launchConnectedApp(server: server, port: port)
         XCTAssertTrue(app.otherElements["MobileTerminalSurface"].waitForExistence(timeout: 8))
         let composeButton = app.buttons[Composer.composeButton]
         XCTAssertTrue(composeButton.waitForExistence(timeout: 6))
@@ -4071,6 +4080,164 @@ private enum MockColorBands {
     }
 }
 
+// MARK: - The fake Mac's half of pairing
+
+// Adapted from `ios/cmuxPackage/Tests/cmuxFeatureTests/TestPairedMac.swift`
+// (test targets cannot share code). There the test owns the phone's device
+// key. Here the phone is the app under test, in its own process, so the fake
+// Mac learns the phone's key from its pairing claim and checks every later
+// proof against it, like the real Mac
+// (`Sources/Mobile/Pairing/MobileDeviceAuthenticator.swift`).
+
+/// The fake Mac's pairing state behind one pairing offer: a one-time code,
+/// consumed by the first correct claim as on the real Mac, and the phones
+/// that claimed it.
+private struct UITestPairingHost {
+    /// One host key for every fake Mac in every run. The app keys its
+    /// paired-Mac records by this key's fingerprint, so it keeps one record
+    /// for the UI-test Mac instead of gaining one per test.
+    static let hostKey: P256.Signing.PrivateKey = {
+        // A fixed test-only scalar; SHA-256 output is a valid P-256 scalar
+        // unless it is zero or above the group order (odds ~2^-32), and a bad
+        // one would fail every test at the first claim.
+        try! P256.Signing.PrivateKey(rawRepresentation: SHA256.hash(data: Data("cmux-ios-ui-test-mac".utf8)))
+    }()
+
+    /// The Mac's id on the phone (its host key fingerprint).
+    static var macDeviceID: String { CmxHostKeyFingerprint.of(hostKey.publicKey) }
+
+    let pairingCode: String
+    private(set) var isPairingCodeLive = true
+    private var devicePublicKeys: [String: P256.Signing.PublicKey] = [:]
+
+    init(pairingCode: String) {
+        self.pairingCode = pairingCode
+    }
+
+    var pairedDeviceCount: Int { devicePublicKeys.count }
+
+    func devicePublicKey(id: String) -> P256.Signing.PublicKey? {
+        devicePublicKeys[id]
+    }
+
+    /// Consumes the code and records the phone's key under a new device id.
+    mutating func pair(_ devicePublicKey: P256.Signing.PublicKey) -> String {
+        isPairingCodeLive = false
+        let deviceID = "ui-test-device-\(devicePublicKeys.count + 1)"
+        devicePublicKeys[deviceID] = devicePublicKey
+        return deviceID
+    }
+}
+
+/// The fake Mac's half of the handshake on one connection. Requests other
+/// than the handshake must wait for ``isAuthenticated``; the mock host answers
+/// them with `unauthorized` until then, like the real Mac.
+private struct UITestHandshakeResponder {
+    private var challenge: (deviceID: String, clientNonce: Data, serverNonce: Data)?
+    private(set) var isAuthenticated = false
+
+    /// The reply envelope for a handshake request, or `nil` when `request` is
+    /// not part of the handshake.
+    mutating func reply(to request: [String: Any], host: inout UITestPairingHost) -> [String: Any]? {
+        let id = request["id"] as? String
+        let params = request["params"] as? [String: Any] ?? [:]
+        switch request["method"] as? String {
+        case "mobile.pair.claim":
+            guard let code = params["code"] as? String,
+                  let clientNonce = Self.nonce(params["client_nonce"]),
+                  let devicePublicKey = (params["device_public_key"] as? String).flatMap(CmxDeviceAuthTranscript.publicKey(fromWire:)) else {
+                return Self.error(id: id, code: "invalid_params", message: "malformed claim")
+            }
+            guard host.isPairingCodeLive else {
+                return Self.error(id: id, code: "pairing_unavailable", message: "no live pairing code")
+            }
+            guard let candidate = CmxLocalPairingCode.normalized(code),
+                  CmxLocalPairingCode.constantTimeEquals(candidate, host.pairingCode) else {
+                return Self.error(id: id, code: "pairing_code_rejected", message: "pairing code rejected")
+            }
+            let deviceID = host.pair(devicePublicKey)
+            return Self.result(id: id, [
+                "device_id": deviceID,
+                "host_public_key": CmxDeviceAuthTranscript.wire(UITestPairingHost.hostKey.publicKey),
+                "host_signature": Self.sign(CmxDeviceAuthTranscript.pairClaim(
+                    clientNonce: clientNonce,
+                    devicePublicKey: devicePublicKey,
+                    deviceID: deviceID
+                )),
+            ])
+        case "mobile.auth.hello":
+            // A new hello replaces whatever this connection had proven.
+            challenge = nil
+            isAuthenticated = false
+            guard let deviceID = params["device_id"] as? String,
+                  let clientNonce = Self.nonce(params["client_nonce"]) else {
+                return Self.error(id: id, code: "invalid_params", message: "malformed hello")
+            }
+            guard host.devicePublicKey(id: deviceID) != nil else {
+                return Self.error(id: id, code: "unauthorized", message: "unknown device")
+            }
+            let serverNonce = CmxDeviceAuthTranscript.makeNonce()
+            challenge = (deviceID, clientNonce, serverNonce)
+            return Self.result(id: id, [
+                "server_nonce": CmxBase64URL.encode(serverNonce),
+                "host_signature": Self.sign(CmxDeviceAuthTranscript.hostHello(
+                    clientNonce: clientNonce,
+                    serverNonce: serverNonce,
+                    deviceID: deviceID
+                )),
+            ])
+        case "mobile.auth.prove":
+            guard let challenge else {
+                return Self.error(id: id, code: "unauthorized", message: "send mobile.auth.hello first")
+            }
+            // One attempt per challenge, like the real Mac.
+            self.challenge = nil
+            guard let signature = params["device_signature"] as? String,
+                  let devicePublicKey = host.devicePublicKey(id: challenge.deviceID),
+                  CmxDeviceAuthTranscript.isValid(
+                      signature: signature,
+                      of: CmxDeviceAuthTranscript.deviceProve(
+                          serverNonce: challenge.serverNonce,
+                          clientNonce: challenge.clientNonce,
+                          hostKeyFingerprint: UITestPairingHost.macDeviceID
+                      ),
+                      by: devicePublicKey
+                  ) else {
+                return Self.error(id: id, code: "unauthorized", message: "proof rejected")
+            }
+            isAuthenticated = true
+            return Self.result(id: id, ["device_id": challenge.deviceID])
+        default:
+            return nil
+        }
+    }
+
+    /// The `unauthorized` reply the Mac sends for a request on an
+    /// unauthenticated connection.
+    static func unauthorized(for request: [String: Any]) -> [String: Any] {
+        error(id: request["id"] as? String, code: "unauthorized", message: "connection is not authenticated")
+    }
+
+    private static func nonce(_ value: Any?) -> Data? {
+        guard let string = value as? String, let data = CmxBase64URL.decode(string),
+              data.count == CmxDeviceAuthTranscript.nonceByteCount else { return nil }
+        return data
+    }
+
+    private static func sign(_ message: Data) -> String {
+        // P-256 signing of an in-memory message cannot fail.
+        CmxBase64URL.encode(try! UITestPairingHost.hostKey.signature(for: message).derRepresentation)
+    }
+
+    private static func result(id: String?, _ result: [String: Any]) -> [String: Any] {
+        ["id": id ?? "", "ok": true, "result": result]
+    }
+
+    private static func error(id: String?, code: String, message: String) -> [String: Any] {
+        ["id": id ?? "", "ok": false, "error": ["code": code, "message": message]]
+    }
+}
+
 private final class MobileSyncMockHostServer: @unchecked Sendable {
     private struct Workspace {
         var id: String
@@ -4090,6 +4257,10 @@ private final class MobileSyncMockHostServer: @unchecked Sendable {
     private let listener: NWListener
     private let queue = DispatchQueue(label: "dev.cmux.ios-ui-tests.mobile-sync-server")
     private let createdWorkspaceTerminalDelay: TimeInterval?
+    /// The one-time code this fake Mac's pairing window would show.
+    let pairingCode: String
+    private var pairing: UITestPairingHost
+    private var handshakes: [ObjectIdentifier: UITestHandshakeResponder] = [:]
     private var readyContinuation: CheckedContinuation<UInt16, Error>?
     private var connections: [NWConnection] = []
     private var selectedWorkspaceID = "workspace-main"
@@ -4152,6 +4323,9 @@ private final class MobileSyncMockHostServer: @unchecked Sendable {
     ) throws {
         listener = try NWListener(using: .tcp, on: .any)
         self.createdWorkspaceTerminalDelay = createdWorkspaceTerminalDelay
+        let pairingCode = CmxLocalPairingCode.generate()
+        self.pairingCode = pairingCode
+        pairing = UITestPairingHost(pairingCode: pairingCode)
         appendMainTerminals(count: additionalMainTerminalCount)
         // Optionally replace the selected terminal's content (used by the
         // color-band render test so the bands stream on attach without a flaky
@@ -4177,6 +4351,36 @@ private final class MobileSyncMockHostServer: @unchecked Sendable {
                     ]
                 )
             )
+        }
+    }
+
+    /// The `cmux-benp://pair` offer the Mac's pairing window would show for
+    /// this listener: loopback (the simulator's Mac), its port, the one-time
+    /// code and the host key fingerprint.
+    func offerURL(port: UInt16) -> String {
+        CmxLocalPairingOffer(
+            host: "127.0.0.1",
+            port: Int(port),
+            code: pairingCode,
+            hostKeyFingerprint: UITestPairingHost.macDeviceID
+        ).urlString
+    }
+
+    /// How many phones claimed this Mac's pairing code.
+    func pairedDeviceCount() async -> Int {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: self.pairing.pairedDeviceCount)
+            }
+        }
+    }
+
+    /// How many connections proved a paired phone's key.
+    func authenticatedConnectionCount() async -> Int {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: self.handshakes.values.filter(\.isAuthenticated).count)
+            }
         }
     }
 
@@ -4303,6 +4507,15 @@ private final class MobileSyncMockHostServer: @unchecked Sendable {
     }
 
     private func receiveRequest(on connection: NWConnection, buffer: Data = Data()) {
+        // The phone sends requests back to back on one connection, so one read
+        // can carry several frames. Answer any frame already buffered before
+        // waiting for more bytes, or it waits for the phone's next request.
+        var bufferedFrames = buffer
+        if let payload = Self.nextFrame(from: &bufferedFrames) {
+            NSLog("MobileSyncMockHostServer: answering a request that arrived with the previous one")
+            respond(to: payload, on: connection, remainingBuffer: bufferedFrames)
+            return
+        }
         connection.receive(
             minimumIncompleteLength: 1,
             maximumLength: 64 * 1024
@@ -4332,7 +4545,7 @@ private final class MobileSyncMockHostServer: @unchecked Sendable {
 
     private func respond(to payload: Data, on connection: NWConnection, remainingBuffer: Data) {
         do {
-            let responseFrame = try makeResponseFrame(for: payload)
+            let responseFrame = try makeResponseFrame(for: payload, on: connection)
             connection.send(
                 content: responseFrame,
                 contentContext: .defaultMessage,
@@ -4352,10 +4565,27 @@ private final class MobileSyncMockHostServer: @unchecked Sendable {
         }
     }
 
-    private func makeResponseFrame(for payload: Data) throws -> Data {
+    private func makeResponseFrame(for payload: Data, on connection: NWConnection) throws -> Data {
         guard let request = try JSONSerialization.jsonObject(with: payload) as? [String: Any],
               let method = request["method"] as? String else {
             throw serverError("Invalid request.")
+        }
+
+        // The handshake first; anything else only on an authenticated
+        // connection, like the real Mac.
+        let connectionKey = ObjectIdentifier(connection)
+        var handshake = handshakes[connectionKey] ?? UITestHandshakeResponder()
+        let handshakeReply = handshake.reply(to: request, host: &pairing)
+        handshakes[connectionKey] = handshake
+        if let handshakeReply {
+            if let error = handshakeReply["error"] as? [String: Any] {
+                NSLog("MobileSyncMockHostServer: %@ refused: %@", method, error["code"] as? String ?? "?")
+            }
+            return Self.frame(try JSONSerialization.data(withJSONObject: handshakeReply))
+        }
+        guard handshake.isAuthenticated else {
+            NSLog("MobileSyncMockHostServer: refused %@ on an unauthenticated connection", method)
+            return Self.frame(try JSONSerialization.data(withJSONObject: UITestHandshakeResponder.unauthorized(for: request)))
         }
 
         let id = request["id"] as? String ?? ""
@@ -4393,8 +4623,12 @@ private final class MobileSyncMockHostServer: @unchecked Sendable {
         return Self.frame(responsePayload)
     }
 
+    /// The authenticated status reply: like the real Mac's, it names the Mac
+    /// and carries its id (the host key fingerprint the phone pinned).
     private func mobileHostStatusResult() -> [String: Any] {
         [
+            "mac_device_id": UITestPairingHost.macDeviceID,
+            "mac_display_name": "UI Test Mac",
             "routes": [],
             "terminal_fidelity": "render_grid",
             "capabilities": [
@@ -4536,7 +4770,8 @@ private final class MobileSyncMockHostServer: @unchecked Sendable {
             return
         }
         let frame = Self.frame(payload)
-        for connection in connections {
+        // Events only go to connections that proved a paired phone's key.
+        for connection in connections where handshakes[ObjectIdentifier(connection)]?.isAuthenticated == true {
             connection.send(
                 content: frame,
                 contentContext: .defaultMessage,
