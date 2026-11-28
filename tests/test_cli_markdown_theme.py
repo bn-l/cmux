@@ -137,6 +137,8 @@ def test_validate(cli: str) -> None:
     out = bad.stdout.decode()
     if bad.returncode != 1 or "dark.colors.link" not in out or "light.colors.text" not in out:
         fail(f"a theme with bad colours: exit {bad.returncode}\n{out}")
+    if "Contrast is not checked until the errors are fixed." not in out:
+        fail(f"validate does not say contrast was skipped because of errors:\n{out}")
 
     low = json.dumps(theme_with(light__colors__mutedText="#cccccc"))
     loose = validate("low.json", low)
@@ -156,7 +158,8 @@ def test_validate(cli: str) -> None:
     as_json = home.run(cli, "markdown", "theme", "validate", "--json", str(folder / "bad.json"))
     try:
         report = json.loads(as_json.stdout)
-        if report["valid"] is not False or {e["path"] for e in report["errors"]} != {"dark.colors.link", "light.colors.text"}:
+        if report["valid"] is not False or report["contrast_checked"] is not False \
+                or {e["path"] for e in report["errors"]} != {"dark.colors.link", "light.colors.text"}:
             fail(f"validate --json report is wrong: {report!r}")
     except (json.JSONDecodeError, KeyError):
         fail(f"validate --json printed {as_json.stdout[:300]!r}")

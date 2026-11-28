@@ -38,13 +38,19 @@ and open the sample so the user can look at it.
    cmux markdown theme show default > "$(cmux markdown theme path)/<id>.json"
    ```
 
-   Then change `name` and the colours. The built-in theme sets
-   `followTerminalBackground: true`; set it to `false` (or remove it) if your
-   theme has its own background colour.
+   Then change `name` and the colours. Two things to know about the built-in
+   theme:
+   - It sets `followTerminalBackground: true`, which shows the terminal's
+     background instead of the file's `background`. Set it to `false` (or
+     remove it) so the page shows the background you chose.
+   - It keeps GitHub's code colours, five of which are below 4.5:1 contrast:
+     light `keyword`, `builtIn`, `tag` and `additionText`, and dark `section`.
+     Change them; `validate --strict` fails until you do.
 
 4. Fill in every key in both `light` and `dark`. Every colour is a hex string:
    `#rgb`, `#rrggbb` or `#rrggbbaa`. Make text readable: at least 4.5:1
-   contrast against what it sits on.
+   contrast against what it sits on. The checker tests the pairs listed under
+   "Contrast warnings" in the format reference.
 
 5. Check the file until it is clean:
 
@@ -52,9 +58,15 @@ and open the sample so the user can look at it.
    cmux markdown theme validate --strict "$(cmux markdown theme path)/<id>.json"
    ```
 
-   It exits 0 only when there are no errors and no contrast warnings, and
-   prints every problem with its key path, such as `dark.syntax.comment`. Fix
-   them all. If you keep a warning on purpose, tell the user which one and why.
+   It exits 0 only when there are no errors and no contrast warnings. Each
+   problem is printed with its key path, such as `dark.syntax.comment`.
+   Contrast is only checked once there are no errors, so fix the errors first
+   and run it again. Fix every warning too; if you keep one on purpose, tell
+   the user which one and why.
+
+   The checker does not compare syntax colours with each other. Check
+   yourself that `keyword`, `title`, `constant`, `string`, `builtIn`,
+   `comment`, `tag` and `bullet` are easy to tell apart.
 
 6. Show the user both versions side by side:
 
@@ -64,8 +76,13 @@ and open the sample so the user can look at it.
    cmux markdown open /tmp/cmux-theme-sample.md --theme <id> --mode dark
    ```
 
-   `--theme` and `--mode` apply only to those two viewers; they do not change
-   the user's settings. Saving the theme file again recolours the open viewers.
+   Any writable path works for the sample. Keep the file while the viewers
+   are open; they watch it.
+
+   `markdown open` refuses an unknown theme or one with errors, so when it
+   succeeds the viewer shows your theme. `--theme` and `--mode` apply only to
+   those two viewers; they do not change the user's settings. Saving the
+   theme file again recolours the open viewers.
 
 7. Tell the user how to use it: pick it under Settings > App > Markdown Viewer
    Theme, or set it in `~/.config/cmux/cmux.json`:

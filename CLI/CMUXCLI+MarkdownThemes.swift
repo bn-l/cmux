@@ -123,11 +123,16 @@ extension CMUXCLI {
                 "file": fromStdin ? "-" : fileURL.path,
                 "id": id,
                 "valid": result.errors.isEmpty,
+                // Contrast needs a complete theme, so it is only checked once there are no errors.
+                "contrast_checked": result.errors.isEmpty,
                 "errors": result.errors.map(Self.issueObject),
                 "warnings": result.warnings.map(Self.issueObject),
             ] as [String: Any]))
         } else {
             result.issues.forEach { print($0.description) }
+            if !result.errors.isEmpty {
+                print(themeText("cli.markdownTheme.contrastSkipped", "Contrast is not checked until the errors are fixed."))
+            }
             print(String(
                 format: themeText("cli.markdownTheme.summary", "%@: %d errors, %d warnings"),
                 fromStdin ? "-" : fileURL.path,

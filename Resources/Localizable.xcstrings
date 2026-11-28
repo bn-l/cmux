@@ -36417,6 +36417,23 @@
         }
       }
     },
+    "cli.markdownTheme.contrastSkipped": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Contrast is not checked until the errors are fixed."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コントラストはエラーを修正するまで検査されません。"
+          }
+        }
+      }
+    },
     "cli.markdownTheme.source.builtIn": {
       "extractionState": "manual",
       "localizations": {
@@ -44098,6 +44115,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Markdown ビューアのテーマ"
+          }
+        }
+      }
+    },
+    "settings.app.markdownTheme.invalid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\"%@.json\" has errors, so the default theme is shown. %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%@.json」にエラーがあるため、デフォルトのテーマを表示しています。%@"
           }
         }
       }

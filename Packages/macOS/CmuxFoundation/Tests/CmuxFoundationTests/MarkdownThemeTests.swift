@@ -272,6 +272,18 @@ struct MarkdownThemeParserTests {
     }
 
     @Test
+    func statusColoursAndLinksInStripedRowsAreContrastChecked() throws {
+        var object = setting("dark.colors.danger", to: "#151515", in: validThemeObject())
+        object = setting("light.colors.mutedBackground", to: "#111111", in: object)
+        object = setting("light.colors.link", to: "#222222", in: object)
+        let result = try parse(object)
+        #expect(result.errors.isEmpty)
+        let paths = result.warnings.map { "\($0.path) \($0.message)" }
+        #expect(paths.contains { $0.hasPrefix("dark.colors.danger ") && $0.contains("background") }, "\(paths)")
+        #expect(paths.contains { $0.hasPrefix("light.colors.link ") && $0.contains("colors.mutedBackground") }, "\(paths)")
+    }
+
+    @Test
     func builtInDefaultThemeHasNoErrorsAndExactlyTheKnownContrastWarnings() throws {
         let data = try Data(contentsOf: defaultThemeURL)
         let result = MarkdownThemeParser.parse(data, id: "default")

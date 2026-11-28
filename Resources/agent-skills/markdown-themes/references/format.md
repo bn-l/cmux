@@ -110,11 +110,16 @@ Code blocks are highlighted by highlight.js. Each key colours these classes:
 
 `cmux markdown theme validate` warns when a pair is below 4.5:1 (WCAG AA):
 
-- `text`, `mutedText`, `link` and `heading` on `background`;
+- `text`, `mutedText`, `link`, `heading`, `success`, `attention`, `danger`
+  and `done` on `background`;
 - `text` on `inlineCodeBackground`;
+- `link` on `mutedBackground` (links in striped table rows);
 - every syntax text colour on `mutedBackground` (the code block);
 - `additionText` and `deletionText` on their own backgrounds.
 
 Translucent colours are painted over what they sit on before the ratio is
-computed. Warnings do not stop the theme from loading; `--strict` makes them
-fail the check.
+computed. Contrast is only checked when the file has no errors. Warnings do
+not stop the theme from loading; `--strict` makes them fail the check.
+
+The checker does not compare colours with each other, so it cannot tell you
+that two syntax colours look alike.

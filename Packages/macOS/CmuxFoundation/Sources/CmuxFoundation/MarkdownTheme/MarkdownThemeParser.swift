@@ -77,11 +77,12 @@ public enum MarkdownThemeParser {
 
     /// Text/background pairs below ``minimumContrast``, for both modes.
     ///
-    /// Checked pairs: `text`, `mutedText`, `link` and `heading` on `background`;
-    /// `text` on `inlineCodeBackground`; each syntax text colour on
-    /// `mutedBackground` (the code block); `additionText` and `deletionText` on
-    /// their own backgrounds. Transparent colours are painted over what they
-    /// sit on first.
+    /// Checked pairs: `text`, `mutedText`, `link`, `heading` and the status
+    /// colours (`success`, `attention`, `danger`, `done`) on `background`;
+    /// `text` on `inlineCodeBackground`; `link` on `mutedBackground` (striped
+    /// table rows); each syntax text colour on `mutedBackground` (the code
+    /// block); `additionText` and `deletionText` on their own backgrounds.
+    /// Transparent colours are painted over what they sit on first.
     public static func contrastWarnings(_ theme: MarkdownTheme) -> [MarkdownThemeIssue] {
         var warnings: [MarkdownThemeIssue] = []
         for (modeName, mode) in [("light", theme.light), ("dark", theme.dark)] {
@@ -100,9 +101,10 @@ public enum MarkdownThemeParser {
                     )
                 ))
             }
-            for role: MarkdownThemeColorRole in [.text, .mutedText, .link, .heading] {
+            for role: MarkdownThemeColorRole in [.text, .mutedText, .link, .heading, .success, .attention, .danger, .done] {
                 check("colors.\(role.rawValue)", mode.colors[role], on: page, named: "background")
             }
+            check("colors.link", mode.colors[.link], on: codeBlock, named: "colors.mutedBackground")
             check(
                 "colors.text",
                 mode.colors[.text],

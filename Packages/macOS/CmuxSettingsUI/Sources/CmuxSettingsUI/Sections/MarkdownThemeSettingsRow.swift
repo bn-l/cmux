@@ -17,7 +17,16 @@ struct MarkdownThemeSettingsRow: View {
         let selected = model.current
         let selectedEntry = entries.first { $0.id == selected }
         let problem: String? = if let selectedEntry, selectedEntry.theme == nil {
-            selectedEntry.issues.first { $0.severity == .error }?.description
+            String(
+                format: String(
+                    localized: "settings.app.markdownTheme.invalid",
+                    defaultValue: "\"%@.json\" has errors, so the default theme is shown. %@"
+                ),
+                selected,
+                selectedEntry.issues.first { $0.severity == .error }.map { issue in
+                    issue.path.isEmpty ? issue.message : "\(issue.path): \(issue.message)"
+                } ?? ""
+            )
         } else if selectedEntry == nil, !entries.isEmpty {
             String(
                 format: String(
