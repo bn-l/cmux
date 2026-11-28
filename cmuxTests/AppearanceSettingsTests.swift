@@ -579,4 +579,51 @@ final class AppearanceSettingsTests: XCTestCase {
         }
     }
 
+    func testReleasingLaunchPinFollowsLiveAppearanceOnlyInSystemMode() throws {
+        // Arrange
+        let suiteName = "AppearanceSettingsTests.ReleaseLaunchPin.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        var applied: [NSAppearance.Name?] = []
+        var synchronized: [NSAppearance.Name?] = []
+        let environment = AppearanceSettings.LiveApplyEnvironment(
+            setApplicationAppearance: { applied.append($0?.bestMatch(from: [.darkAqua, .aqua])) },
+            synchronizeTerminalThemeWithAppearance: { appearance, _ in
+                synchronized.append(appearance?.bestMatch(from: [.darkAqua, .aqua]))
+            },
+            // A stale launch-time read: dark while the system is light.
+            systemAppearance: { NSAppearance(named: .darkAqua) }
+        )
+        AppearanceSettings.applyLiveMode(
+            .system,
+            source: "test.launch",
+            duringLaunch: true,
+            synchronizeTerminalTheme: false,
+            environment: environment
+        )
+        XCTAssertEqual(applied, [.darkAqua], "Precondition: launch pins the read value")
+
+        // Act
+        let released = AppearanceSettings.releaseLaunchAppearancePin(
+            defaults: defaults,
+            source: "test.didFinishLaunching",
+            environment: environment
+        )
+
+        // Assert
+        XCTAssertTrue(released)
+        XCTAssertEqual(applied, [.darkAqua, nil], "The pin must be cleared so AppKit follows the live system")
+        XCTAssertEqual(synchronized, [nil], "The terminal theme must re-resolve from the live appearance")
+
+        // Explicit modes keep their appearance.
+        defaults.set(AppearanceMode.dark.rawValue, forKey: AppearanceSettings.appearanceModeKey)
+        XCTAssertFalse(
+            AppearanceSettings.releaseLaunchAppearancePin(
+                defaults: defaults,
+                source: "test.didFinishLaunching",
+                environment: environment
+            )
+        )
+        XCTAssertEqual(applied, [.darkAqua, nil])
+    }
 }

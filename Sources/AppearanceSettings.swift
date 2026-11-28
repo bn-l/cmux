@@ -227,6 +227,18 @@ enum AppearanceSettings {
         return normalized
     }
 
+    /// Releases the concrete appearance pinned while launching in system mode.
+    ///
+    /// - Returns: Whether a launch pin was released (system mode only).
+    @discardableResult
+    static func releaseLaunchAppearancePin(
+        defaults: UserDefaults = .standard,
+        source: String,
+        environment: LiveApplyEnvironment = .live
+    ) -> Bool {
+        false
+    }
+
     private static func applicationAppearance(
         for mode: AppearanceMode,
         duringLaunch: Bool,
