@@ -408,5 +408,18 @@ extension TerminalController: ControlDebugContext {
     func controlDebugPortalStats() -> JSONValue? {
         JSONValue(foundationObject: TerminalWindowPortalRegistry.debugPortalStats())
     }
+
+    // MARK: - debug.mobile.pairing_offer
+
+    func controlDebugMobilePairingOffer() -> (url: String?, unavailableReason: String?) {
+        let host = MobileHostService.shared
+        if let reason = host.pairingUnavailableReason() {
+            return (nil, String(describing: reason))
+        }
+        guard let issued = host.makePairingOffer() else {
+            return (nil, "not listening")
+        }
+        return (issued.offer.urlString, nil)
+    }
 #endif
 }

@@ -305,5 +305,11 @@ public protocol ControlDebugContext: AnyObject {
     /// - Returns: The stats payload (`nil` only if the counter dictionary ever
     ///   failed to bridge to JSON, which its `String`/`Int` leaves preclude).
     func controlDebugPortalStats() -> JSONValue?
+
+    /// Issues a one-time iPhone pairing code for `debug.mobile.pairing_offer`,
+    /// so simulator end-to-end tests can pair without the pairing window.
+    ///
+    /// - Returns: The `cmux-benp://pair` URL, or why there is none.
+    func controlDebugMobilePairingOffer() -> (url: String?, unavailableReason: String?)
 #endif
 }

@@ -395,6 +395,21 @@ extension ControlCommandCoordinator {
         ]))
     }
 
+    // MARK: - debug.mobile.pairing_offer
+
+    /// `debug.mobile.pairing_offer` — issue a one-time iPhone pairing code and
+    /// return the offer URL the pairing window would show. Errors with
+    /// `unavailable` and the reason when the host is not listening.
+    func debugMobilePairingOffer() -> ControlCallResult {
+        guard let offer = debugContext?.controlDebugMobilePairingOffer() else {
+            return .err(code: "unavailable", message: Self.debugContextUnavailableResponse, data: nil)
+        }
+        guard let url = offer.url else {
+            return .err(code: "unavailable", message: offer.unavailableReason ?? "Pairing is unavailable", data: nil)
+        }
+        return .ok(.object(["url": .string(url)]))
+    }
+
     // MARK: - debug.window.screenshot
 
     /// `debug.window.screenshot` — capture a window screenshot (shared v1

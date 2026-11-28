@@ -62,5 +62,6 @@ extension ControlDebugContext {
         payloadKind: ControlDebugFileDropPayloadKind
     ) -> ControlDebugFileDropResolution { .panelNotFound }
     func controlDebugPortalStats() -> JSONValue? { nil }
+    func controlDebugMobilePairingOffer() -> (url: String?, unavailableReason: String?) { (nil, "not implemented") }
 }
 #endif
