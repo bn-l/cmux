@@ -13,7 +13,8 @@ import Testing
 /// The mobile host must only accept connections inside Tailscale's tunnel (or
 /// on loopback for DEBUG UI tests), and must refuse every authorized verb
 /// until paired-device authorization exists
-/// (PLAN_ios_app_without_servers.md, phases 1 and 2).
+/// (PLAN_ios_app_without_servers.md, phases 1 and 2). Pairing itself is
+/// covered by MobileDeviceAuthenticatorTests.
 @Suite(.serialized) struct MobileHostListenerSecurityTests {
     typealias Candidate = MobileRouteResolver.TailscaleAddressCandidate
 
@@ -106,7 +107,7 @@ import Testing
         #expect(otherErrno == ECONNREFUSED, "connect to \(otherAddress) was not refused: errno \(otherErrno)")
     }
 
-    // MARK: Authorization gate (before pairing exists)
+    // MARK: Authorization gate (no authenticated connection)
 
     static let protectedMethods = [
         "mobile.workspace.list", "workspace.list", "workspace.create", "workspace.close",
@@ -120,46 +121,52 @@ import Testing
         "mobile.events.subscribe", "an.unknown.method",
     ]
 
-    @Test @MainActor func everyProtectedVerbIsRefused() async {
+    @Test @MainActor func everyProtectedVerbIsRefusedOnAnUnauthenticatedConnection() {
         for method in Self.protectedMethods {
             // Arrange
-            let request = MobileHostRPCRequest(id: 1, method: method, params: [:], auth: nil)
+            let request = MobileHostRPCRequest(id: 1, method: method, params: [:])
 
             // Act
-            let result = await MobileHostService.shared.debugAuthorizationError(for: request)
+            let result = MobileHostService.shared.debugAuthorizationError(for: request, connectionID: UUID())
 
             // Assert
             guard case let .failure(error)? = result else {
-                Issue.record("\(method) was not refused before pairing")
+                Issue.record("\(method) was not refused on an unauthenticated connection")
                 continue
             }
             #expect(error.code == "unauthorized", "\(method) refused with \(error.code)")
         }
     }
 
-    @Test @MainActor func aForgedAttachTokenAuthorizesNothing() async {
-        // Arrange
-        let request = MobileHostRPCRequest(
-            id: 1,
-            method: "mobile.terminal.input",
-            params: ["text": "rm -rf ~\n"],
-            auth: MobileHostRPCAuth(attachToken: "forged-token")
-        )
+    @Test func onlyTheStatusProbeAndPairingVerbsSkipAuthorization() {
+        let exempt = ["mobile.host.status", "mobile.pair.claim", "mobile.auth.hello", "mobile.auth.prove"]
+        for method in exempt {
+            #expect(!MobileHostService.requiresAuthorization(method: method), "\(method) should run before authentication")
+        }
+        for method in Self.protectedMethods {
+            #expect(MobileHostService.requiresAuthorization(method: method), "\(method) must require authentication")
+        }
+    }
+
+    @Test @MainActor func anAuthObjectSentByTheClientAuthorizesNothing() throws {
+        // Arrange: July's wire shape with bearer tokens, decoded by the real envelope.
+        let frame = Data(#"{"id":1,"method":"mobile.terminal.input","params":{"text":"echo owned\n"},"auth":{"attach_token":"forged","stack_access_token":"forged"}}"#.utf8)
+        let request = try MobileHostRPCEnvelope.decodeRequest(frame).get()
 
         // Act
-        let result = await MobileHostService.shared.debugAuthorizationError(for: request)
+        let result = MobileHostService.shared.debugAuthorizationError(for: request, connectionID: UUID())
 
         // Assert
         guard case let .failure(error)? = result else {
-            Issue.record("a forged attach token authorized terminal input")
+            Issue.record("a client-supplied auth object authorized terminal input")
             return
         }
         #expect(error.code == "unauthorized")
     }
 
-    @Test @MainActor func statusProbeNeedsNoAuthorization() async {
-        let request = MobileHostRPCRequest(id: 1, method: "mobile.host.status", params: [:], auth: nil)
-        #expect(await MobileHostService.shared.debugAuthorizationError(for: request) == nil)
+    @Test @MainActor func statusProbeNeedsNoAuthorization() {
+        let request = MobileHostRPCRequest(id: 1, method: "mobile.host.status", params: [:])
+        #expect(MobileHostService.shared.debugAuthorizationError(for: request, connectionID: UUID()) == nil)
     }
 
     // MARK: Helpers

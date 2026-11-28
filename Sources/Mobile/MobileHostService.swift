@@ -139,6 +139,12 @@ private final class MobileHostConnectionRegistry: @unchecked Sendable {
         return values
     }
 
+    func connection(id: UUID) -> MobileHostConnection? {
+        lock.lock()
+        defer { lock.unlock() }
+        return connections[id]
+    }
+
     /// Snapshot of current connections — caller fans out event delivery
     /// without holding the registry lock across `await`.
     func snapshot() -> [MobileHostConnection] {
@@ -159,15 +165,16 @@ private enum MobileHostPublicStatusCache {
         NotificationCenter.default.post(name: .mobileHostStatusDidChange, object: nil)
     }
 
-    static func result(includeIdentity: Bool = false) -> MobileHostRPCResult {
+    /// The status reply; `macDeviceID` (set only for an authenticated paired
+    /// device) adds the Mac's identity.
+    static func result(macDeviceID: String? = nil) -> MobileHostRPCResult {
         lock.lock()
         let cachedRoutes = routes
         lock.unlock()
         let routesPayload = cachedRoutes.map(\.mobileHostJSONObject)
         return .ok(
-            includeIdentity
-                ? MobileHostService.identityStatusPayload(routesPayload: routesPayload)
-                : MobileHostService.publicStatusPayload(routesPayload: routesPayload)
+            macDeviceID.map { MobileHostService.identityStatusPayload(routesPayload: routesPayload, macDeviceID: $0) }
+                ?? MobileHostService.publicStatusPayload(routesPayload: routesPayload)
         )
     }
 }
@@ -287,6 +294,20 @@ enum MobileHostPortApplyOutcome: Equatable {
     case invalid
 }
 
+/// The name a paired phone shows for this Mac.
+enum MobileHostIdentity {
+    /// The user's override from Settings > Mobile > Display Name when set,
+    /// otherwise the Mac's name from System Settings.
+    static func displayName(defaults: UserDefaults = .standard) -> String? {
+        let key = SettingCatalog().mobile.iOSPairingDisplayName.userDefaultsKey
+        if let override = defaults.string(forKey: key)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !override.isEmpty {
+            return override
+        }
+        return Host.current().localizedName
+    }
+}
+
 @MainActor
 final class MobileHostService {
     static let shared = MobileHostService()
@@ -298,7 +319,7 @@ final class MobileHostService {
     /// cannot drift. Identity-free: routes, fidelity, and capabilities are a
     /// reachability probe any peer may ask for, but the Mac's stable identity
     /// (`mac_device_id`, `mac_display_name`) is never on this unauthenticated
-    /// surface — see ``networkStatusResult(for:)`` for the verified-caller
+    /// surface — the identity reply is only for an authenticated paired device
     /// reply that carries it.
     nonisolated static func publicStatusPayload(routesPayload: [[String: Any]]) -> [String: Any] {
         // The Mac's resolved terminal theme is caller-independent, so it rides
@@ -321,9 +342,13 @@ final class MobileHostService {
     /// the display name or the device id, so this reply is where a freshly
     /// paired phone learns what to call this Mac and which paired-Mac record
     /// the connection belongs to.
-    nonisolated static func identityStatusPayload(routesPayload: [[String: Any]]) -> [String: Any] {
+    ///
+    /// `macDeviceID` is the host key fingerprint: it is what the phone pinned
+    /// at pairing, so it identifies this Mac (and this cmux build's pairing
+    /// state) without a separate device-id file.
+    nonisolated static func identityStatusPayload(routesPayload: [[String: Any]], macDeviceID: String) -> [String: Any] {
         var payload = publicStatusPayload(routesPayload: routesPayload)
-        payload["mac_device_id"] = MobileHostIdentity.deviceID()
+        payload["mac_device_id"] = macDeviceID
         if let displayName = MobileHostIdentity.displayName() {
             payload["mac_display_name"] = displayName
         }
@@ -337,21 +362,11 @@ final class MobileHostService {
         return payload
     }
 
-    /// The `mobile.host.status` reply for a network caller.
-    ///
-    /// Status is the one unauthenticated verb (a phone probes reachability
-    /// before it has anything to present), so it always gets the cached
-    /// identity-free payload without touching the main actor: an arbitrary
-    /// process that can reach the port learns nothing that identifies or
-    /// fingerprints this Mac. The Mac's identity is only for a paired device
-    /// (PLAN_ios_app_without_servers.md, phase 2).
-    nonisolated static func networkStatusResult(for request: MobileHostRPCRequest) async -> MobileHostRPCResult {
-        MobileHostPublicStatusCache.result(includeIdentity: false)
-    }
-
     private let callbackQueue = DispatchQueue(label: "dev.cmux.mobile.host-listener")
     private let routeResolver = MobileRouteResolver()
-    private let ticketStore = MobileAttachTicketStore()
+    /// Pairing and per-connection device authentication. Loaded when the
+    /// listener starts; `nil` means nothing is authorized.
+    private(set) var authenticator: MobileDeviceAuthenticator?
     private var listener: NWListener?
     private var listenerGeneration = UUID()
     private var listenerUsesEphemeralFallback = false
@@ -736,6 +751,10 @@ final class MobileHostService {
     private func startListener(usePreferredPort: Bool) {
         let desiredPort = Self.configuredPort()
         appliedPreferredPort = desiredPort
+        guard ensureAuthenticator() else {
+            drainReadinessWaiters()
+            return
+        }
         guard let bindHost = Self.listenerBindHost() else {
             boundHost = nil
             lastErrorDescription = "Tailscale is not running on this Mac"
@@ -999,7 +1018,7 @@ final class MobileHostService {
                     if !Self.requiresAuthorization(method: request.method) {
                         return nil
                     }
-                    return await MobileHostService.shared.authorizationError(for: request)
+                    return await MobileHostService.shared.authorizationError(for: request, connectionID: id)
                 },
                 onAuthorizedRequest: { request in
                     guard let clientID = Self.clientID(from: request.params) else {
@@ -1009,14 +1028,15 @@ final class MobileHostService {
                 },
                 handleRequest: { request in
                     if request.method == "mobile.host.status" {
-                        return await MobileHostService.networkStatusResult(for: request)
+                        // The Mac's identity is only for a paired device that
+                        // authenticated on this connection.
+                        let macDeviceID = await MobileHostService.shared.statusMacDeviceID(for: id)
+                        return MobileHostPublicStatusCache.result(macDeviceID: macDeviceID)
                     }
-                    let result = await TerminalController.shared.mobileHostHandleRPC(request)
-                    await MobileHostService.shared.recordCreatedResourcesIfNeeded(
-                        request: request,
-                        result: result
-                    )
-                    return result
+                    if MobileDeviceAuthenticator.methods.contains(request.method) {
+                        return await MobileHostService.shared.handleDeviceAuth(request, connectionID: id)
+                    }
+                    return await TerminalController.shared.mobileHostHandleRPC(request)
                 },
                 onClose: { id in
                     MobileHostConnectionRegistry.shared.remove(id: id)
@@ -1039,112 +1059,6 @@ final class MobileHostService {
 
     private func canAcceptConnection(generation: UUID) -> Bool {
         listener != nil && generation == listenerGeneration
-    }
-
-    func createAttachTicket(
-        workspaceID: String,
-        terminalID: String?,
-        ttl: TimeInterval,
-        routeID: String? = nil,
-        routeKind: String? = nil
-    ) async throws -> [String: Any] {
-        let routes: [CmxAttachRoute]
-        if let listenerPort {
-            routes = routeResolver.routes(port: listenerPort).routes
-        } else {
-            routes = []
-        }
-        let selectedRoutes = try Self.filteredRoutes(
-            routes,
-            routeID: routeID,
-            routeKind: routeKind
-        )
-        let ticket = try ticketStore.createTicket(
-            workspaceID: workspaceID,
-            terminalID: terminalID,
-            routes: selectedRoutes,
-            ttl: ttl,
-            // No account: this fork pairs devices directly (phase 2 replaces
-            // attach tickets), so tickets carry no account binding.
-            macUserEmail: nil,
-            macUserID: nil,
-            macPairingCompatibilityVersion: CmxMobileDefaults.pairingCompatibilityVersion,
-            macAppVersion: MobileHostBuildIdentity.current().appVersion,
-            macAppBuild: MobileHostBuildIdentity.current().appBuild
-        )
-        return try ticketStore.payload(for: ticket)
-    }
-
-    private static func filteredRoutes(
-        _ routes: [CmxAttachRoute],
-        routeID: String?,
-        routeKind: String?
-    ) throws -> [CmxAttachRoute] {
-        let normalizedRouteID = routeID?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let normalizedRouteKind = routeKind?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let hasRouteID = normalizedRouteID?.isEmpty == false
-        let hasRouteKind = normalizedRouteKind?.isEmpty == false
-        guard hasRouteID || hasRouteKind else {
-            return routes
-        }
-
-        let filtered = routes.filter { route in
-            if hasRouteID, route.id != normalizedRouteID {
-                return false
-            }
-            if hasRouteKind, route.kind.rawValue != normalizedRouteKind {
-                return false
-            }
-            return true
-        }
-        guard !filtered.isEmpty else {
-            throw MobileAttachTicketStoreError.routeUnavailable
-        }
-        return filtered
-    }
-
-    private func accept(_ connection: NWConnection, generation: UUID) {
-        guard listener != nil, generation == listenerGeneration else {
-            connection.cancel()
-            MobileHostRequestActivity.endConnection()
-            return
-        }
-        guard activeConnections.count < Self.maximumActiveConnectionCount else {
-            mobileHostLog.error("mobile host rejected connection because active connection limit was reached")
-            connection.cancel()
-            MobileHostRequestActivity.endConnection()
-            return
-        }
-
-        let id = UUID()
-        let session = MobileHostConnection(
-            id: id,
-            connection: connection,
-            authorizeRequest: { request in
-                await MobileHostService.shared.authorizationError(for: request)
-            },
-            onAuthorizedRequest: { request in
-                if let clientID = Self.clientID(from: request.params) {
-                    await MobileHostService.shared.recordClientID(clientID, for: id)
-                }
-            },
-            handleRequest: { request in
-                if request.method == "mobile.host.status" {
-                    return await MobileHostService.networkStatusResult(for: request)
-                }
-                let result = await TerminalController.shared.mobileHostHandleRPC(request)
-                await MobileHostService.shared.recordCreatedResourcesIfNeeded(
-                    request: request,
-                    result: result
-                )
-                return result
-            },
-            onClose: { id in
-                await MobileHostService.shared.removeConnection(id: id)
-            }
-        )
-        activeConnections[id] = session
-        Task { await session.start() }
     }
 
     /// Whether an incoming connection's remote peer is on the loopback interface.
@@ -1181,6 +1095,7 @@ final class MobileHostService {
     private func removeConnection(id: UUID) {
         MobileHostConnectionRegistry.shared.remove(id: id)
         activeConnections.removeValue(forKey: id)
+        authenticator?.connectionClosed(id)
         // Drop this connection's sticky viewport reports so a disconnected
         // device stops pinning the shared grid (and its macOS viewport border
         // clears) even though it never sent an explicit clear.
@@ -1206,221 +1121,44 @@ final class MobileHostService {
         return trimmed?.isEmpty == false ? trimmed : nil
     }
 
-    func debugAuthorizationError(for request: MobileHostRPCRequest) async -> MobileHostRPCResult? {
-        await authorizationError(for: request)
+    /// Test hook: the authorization decision for `request` on `connectionID`.
+    func debugAuthorizationError(for request: MobileHostRPCRequest, connectionID: UUID = UUID()) -> MobileHostRPCResult? {
+        authorizationError(for: request, connectionID: connectionID)
     }
 
-    private func authorizationError(for request: MobileHostRPCRequest) async -> MobileHostRPCResult? {
-        guard Self.requiresAuthorization(method: request.method) else {
-            return nil
-        }
-        // July's only gate was the upstream cmux account, which this fork
-        // removed. Until paired-device authorization lands
-        // (PLAN_ios_app_without_servers.md, phase 2) every authorized verb is
-        // refused, so nothing is reachable without proof of pairing.
-        mobileHostLog.error("mobile host authorization refused method=\(request.method, privacy: .public): no paired-device authorization")
-        return .failure(MobileHostRPCError(
-            code: "unauthorized",
-            message: "This device is not paired with this Mac."
-        ))
+    /// `nil` when `request` may run on `connectionID`: it is one of the
+    /// unauthenticated verbs, or the connection has proven it is a paired
+    /// device (``MobileDeviceAuthenticator``). Everything else is refused.
+    private func authorizationError(for request: MobileHostRPCRequest, connectionID: UUID) -> MobileHostRPCResult? {
+        guard Self.requiresAuthorization(method: request.method) else { return nil }
+        if authenticator?.authorizedDeviceID(connectionID: connectionID) != nil { return nil }
+        mobileHostLog.error("mobile host refused \(request.method, privacy: .public): connection is not an authenticated paired device")
+        return .failure(MobileDeviceAuthenticator.unauthorized)
     }
 
-    private func ticketAuthorizationResultIfNeeded(for request: MobileHostRPCRequest) -> MobileHostRPCResult? {
-        let createsWorkspaceInGroup = request.method == "workspace.create" && request.params["group_id"] != nil && !(request.params["group_id"] is NSNull)
-        let requiresCurrentAttachTicket = request.method == "workspace.move" || request.method == "workspace.group.action" || createsWorkspaceInGroup
-        guard let attachToken = request.auth?.attachToken?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !attachToken.isEmpty else {
-            return requiresCurrentAttachTicket ? .failure(Self.scopedTicketError) : nil
+    /// Answers `mobile.pair.claim`, `mobile.auth.hello` and `mobile.auth.prove`.
+    func handleDeviceAuth(_ request: MobileHostRPCRequest, connectionID: UUID) -> MobileHostRPCResult {
+        guard let authenticator else {
+            return .failure(MobileHostRPCError(code: "unavailable", message: "Pairing is not available on this Mac."))
         }
-        guard let authorization = ticketStore.validAuthorization(authToken: attachToken) else {
-            return requiresCurrentAttachTicket ? .failure(Self.scopedTicketError) : nil
-        }
-        if let error = Self.ticketAuthorizationError(authorization: authorization, request: request) { return .failure(error) }
-        return nil
+        return authenticator.handle(method: request.method, params: request.params, connectionID: connectionID)
     }
 
-    private func recordCreatedResourcesIfNeeded(
-        request: MobileHostRPCRequest,
-        result: MobileHostRPCResult
-    ) {
-        guard let attachToken = request.auth?.attachToken else { return }
-        guard case let .ok(payload) = result,
-              let object = payload as? [String: Any] else { return }
-
-        switch request.method {
-        case "workspace.create":
-            ticketStore.recordCreatedResources(
-                authToken: attachToken,
-                workspaceID: object["created_workspace_id"] as? String,
-                terminalID: nil
-            )
-        case "mobile.terminal.create", "terminal.create":
-            ticketStore.recordCreatedResources(
-                authToken: attachToken,
-                workspaceID: nil,
-                terminalID: object["created_terminal_id"] as? String
-            )
-        default:
-            break
-        }
+    func isAuthenticatedConnection(_ connectionID: UUID) -> Bool {
+        authenticator?.authorizedDeviceID(connectionID: connectionID) != nil
     }
 
-    static func ticketAuthorizationError(
-        authorization: MobileAttachTicketAuthorization,
-        request: MobileHostRPCRequest
-    ) -> MobileHostRPCError? {
-        let workspaceSelection = stringParamSelection(
-            request.params,
-            keys: ["workspace_id"]
-        )
-        let terminalSelection = stringParamSelection(
-            request.params,
-            keys: ["surface_id", "terminal_id", "tab_id"]
-        )
-        if workspaceSelection.hasConflict || terminalSelection.hasConflict {
-            return scopedTicketError
-        }
-        if containsIgnoredAliasParameters(request.params) {
-            return scopedTicketError
-        }
-
-        switch request.method {
-        case "mobile.workspace.list", "workspace.list":
-            return nil
-        case "workspace.create":
-            guard request.params["group_id"] == nil || request.params["group_id"] is NSNull else {
-                return ticketMacScopedWorkspaceMutationAuthorizationError(authorization: authorization)
-            }
-            return nil
-        case "workspace.move":
-            return ticketMacScopedWorkspaceMutationAuthorizationError(
-                authorization: authorization,
-                workspaceSelection: workspaceSelection.value
-            )
-        case "workspace.action", "workspace.close":
-            return ticketWorkspaceAuthorizationError(authorization: authorization, workspaceSelection: workspaceSelection.value)
-        case "workspace.group.action":
-            return ticketMacScopedWorkspaceMutationAuthorizationError(authorization: authorization)
-        case "workspace.group.collapse", "workspace.group.expand":
-            // Display-only group state. Keyed by `group_id` (not a workspace or
-            // terminal selection), so it is Mac-scoped like the workspace list and
-            // not constrained by the ticket's workspace/terminal pin. The Stack
-            // same-account gate in `authorizationError` remains authoritative.
-            return nil
-        case "mobile.terminal.create", "terminal.create":
-            return nil
-        case "mobile.terminal.input", "terminal.input",
-             "mobile.terminal.paste", "terminal.paste",
-             "mobile.terminal.paste_image", "terminal.paste_image",
-             "mobile.terminal.replay", "terminal.replay",
-             "mobile.terminal.viewport", "terminal.viewport",
-             "mobile.terminal.scroll", "terminal.scroll":
-            return ticketTerminalAuthorizationError(
-                authorization: authorization,
-                workspaceSelection: workspaceSelection.value,
-                terminalSelection: terminalSelection.value
-            )
-        case "mobile.events.subscribe", "mobile.events.unsubscribe":
-            return nil
-        case "mobile.host.status":
-            return nil
-        default:
-            return scopedTicketError
-        }
+    /// The Mac's id for a status reply: the host key fingerprint, only for an
+    /// authenticated paired device.
+    func statusMacDeviceID(for connectionID: UUID) -> String? {
+        guard let authenticator, authenticator.authorizedDeviceID(connectionID: connectionID) != nil else { return nil }
+        return authenticator.hostKeyFingerprint
     }
 
-    private static func ticketTerminalAuthorizationError(authorization: MobileAttachTicketAuthorization, workspaceSelection: String?, terminalSelection: String?) -> MobileHostRPCError? {
-        if let terminalSelection,
-           authorization.createdTerminalIDs.contains(terminalSelection) {
-            return nil
-        }
-        if let workspaceSelection,
-           authorization.createdWorkspaceIDs.contains(workspaceSelection) {
-            return nil
-        }
-        let ticket = authorization.ticket
-        let ticketWorkspaceID = ticket.workspaceID.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Empty workspaceID means the ticket is Mac-wide (general pairing), so allow any workspace/terminal.
-        if ticketWorkspaceID.isEmpty { return nil }
-        if let workspaceSelection, workspaceSelection != ticketWorkspaceID {
-            return scopedTicketError
-        }
-        if let terminalID = ticket.terminalID?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !terminalID.isEmpty {
-            guard terminalSelection == terminalID else { return scopedTicketError }
-            return nil
-        }
-        guard workspaceSelection == ticketWorkspaceID else { return scopedTicketError }
-        return nil
-    }
-
-    private static func ticketWorkspaceAuthorizationError(authorization: MobileAttachTicketAuthorization, workspaceSelection: String?) -> MobileHostRPCError? {
-        if let workspaceSelection, authorization.createdWorkspaceIDs.contains(workspaceSelection) { return nil }
-        let ticket = authorization.ticket
-        let ticketWorkspaceID = ticket.workspaceID.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !ticketWorkspaceID.isEmpty {
-            guard let workspaceSelection, workspaceSelection == ticketWorkspaceID else { return scopedTicketError }
-        }
-        return nil
-    }
-
-    private static func ticketMacScopedWorkspaceMutationAuthorizationError(
-        authorization: MobileAttachTicketAuthorization,
-        workspaceSelection: String? = nil
-    ) -> MobileHostRPCError? {
-        let ticketWorkspaceID = authorization.ticket.workspaceID.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard ticketWorkspaceID.isEmpty else { return scopedTicketError }
-        return ticketWorkspaceAuthorizationError(
-            authorization: authorization,
-            workspaceSelection: workspaceSelection
-        )
-    }
-
-    private static var scopedTicketError: MobileHostRPCError { MobileHostRPCError(code: "forbidden", message: "Attach ticket is not valid for this workspace or terminal.") }
-
-    private static func containsIgnoredAliasParameters(_ params: [String: Any]) -> Bool {
-        params["workspaceID"] != nil || params["terminalID"] != nil
-    }
-
-    private static func stringParamSelection(
-        _ params: [String: Any],
-        keys: [String]
-    ) -> StringParamSelection {
-        var selected: String?
-        for key in keys {
-            if let value = params[key] as? String {
-                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !trimmed.isEmpty {
-                    if let selected, selected != trimmed {
-                        return StringParamSelection(value: selected, hasConflict: true)
-                    }
-                    selected = selected ?? trimmed
-                }
-            }
-        }
-        return StringParamSelection(value: selected, hasConflict: false)
-    }
-
-    private struct StringParamSelection {
-        let value: String?
-        let hasConflict: Bool
-    }
-
-    nonisolated private static func requiresAuthorization(method: String) -> Bool {
-        switch method {
-        // Only the unauthenticated host probe is exempt. `mobile.attach_ticket.create`
-        // mints a bearer credential, so it MUST be authorized: a network caller has no
-        // attach token yet, so it is routed through the same-account Stack Auth token
-        // (the iOS client always sends it for this method). Leaving it exempt would let
-        // any process that can speak the wire protocol self-issue a working ticket and
-        // take over the terminal. The on-Mac QR pairing mints tickets through the local
-        // automation socket (`TerminalController`), not this network path, so it is
-        // unaffected.
-        case "mobile.host.status":
-            return false
-        default:
-            return true
-        }
+    /// Only the reachability probe and the pairing/handshake verbs run before
+    /// a connection has proven it is a paired device.
+    nonisolated static func requiresAuthorization(method: String) -> Bool {
+        !(method == "mobile.host.status" || MobileDeviceAuthenticator.methods.contains(method))
     }
 
     private func handleListenerState(_ state: NWListener.State, generation: UUID) {
@@ -1536,6 +1274,57 @@ final class MobileHostService {
     /// Tears down the listener and its connections and starts again on the
     /// current bind address, keeping the path monitor alive so a later change
     /// (e.g. Tailscale coming back) triggers another attempt.
+    /// Loads the host key and the paired-device list. If either can't be
+    /// loaded the listener stays down: running without them would either
+    /// authorize nothing or, worse, re-key and orphan every paired phone.
+    private func ensureAuthenticator() -> Bool {
+        if authenticator != nil { return true }
+        do {
+            let directory = try MobilePairingStorage.defaultDirectory()
+            let hostKey = try MobilePairingStorage.loadOrCreateHostKey(at: directory.appendingPathComponent("host-key"))
+            let devices = try MobilePairedDeviceStore(fileURL: directory.appendingPathComponent("paired-devices.json"))
+            authenticator = MobileDeviceAuthenticator(hostKey: hostKey, devices: devices)
+            return true
+        } catch {
+            lastErrorDescription = "Pairing data could not be loaded: \(error.localizedDescription)"
+            mobileHostLog.error("mobile host pairing state failed to load: \(String(describing: error), privacy: .public)")
+            return false
+        }
+    }
+
+    /// Issues a one-time pairing code and returns the offer the pairing window
+    /// shows as a QR code, or `nil` when the host isn't listening.
+    func makePairingOffer() -> (offer: CmxLocalPairingOffer, expiresAt: Date)? {
+        guard let authenticator, let boundHost, let listenerPort else { return nil }
+        let issued = authenticator.issuePairingCode()
+        let offer = CmxLocalPairingOffer(
+            host: boundHost,
+            port: listenerPort,
+            code: issued.code,
+            hostKeyFingerprint: authenticator.hostKeyFingerprint
+        )
+        return (offer, issued.expiresAt)
+    }
+
+    /// Withdraws the live pairing code (the pairing window closed).
+    func withdrawPairingOffer() {
+        authenticator?.withdrawPairingCode()
+    }
+
+    var pairedDevices: [MobilePairedDevice] {
+        authenticator?.devices.devices ?? []
+    }
+
+    /// Unpairs a phone and immediately closes its open connections.
+    func removePairedDevice(id: String) throws {
+        guard let authenticator else { return }
+        for connectionID in try authenticator.removeDevice(id) {
+            if let connection = MobileHostConnectionRegistry.shared.connection(id: connectionID) {
+                Task { await connection.close(reason: "device unpaired") }
+            }
+        }
+    }
+
     private func restartListenerForBindHostChange() {
         stop()
         startListener(usePreferredPort: true)
@@ -1583,6 +1372,11 @@ final class MobileHostService {
 
 #if DEBUG
 extension MobileHostService {
+    /// Installs (or clears) the authenticator without starting the listener.
+    func debugInstallAuthenticatorForTesting(_ authenticator: MobileDeviceAuthenticator?) {
+        self.authenticator = authenticator
+    }
+
     func debugResetMobileLifecycleStateForTesting() {
         listenerGeneration = UUID()
         listenerUsesEphemeralFallback = false

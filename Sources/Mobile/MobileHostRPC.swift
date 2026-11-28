@@ -6,12 +6,6 @@ struct MobileHostRPCRequest: @unchecked Sendable {
     let id: Any?
     let method: String
     let params: [String: Any]
-    let auth: MobileHostRPCAuth?
-}
-
-// Authentication fields are plain immutable strings after envelope decoding.
-struct MobileHostRPCAuth: @unchecked Sendable {
-    let attachToken: String?
 }
 
 // Error data is normalized through MobileHostRPCEnvelope.jsonValue before it is
@@ -61,22 +55,14 @@ enum MobileHostRPCEnvelope {
             params = [:]
         }
 
-        let auth: MobileHostRPCAuth?
-        if let rawAuth = dict["auth"] {
-            guard let authObject = rawAuth as? [String: Any] else {
-                return .failure(MobileHostRPCError(code: "invalid_request", message: "auth must be an object"))
-            }
-            auth = decodeAuth(authObject)
-        } else {
-            auth = nil
-        }
-
+        // Requests carry no credentials: a connection is authorized by the
+        // pairing handshake (MobileDeviceAuthenticator), so any `auth` object
+        // a client sends is ignored.
         return .success(
             MobileHostRPCRequest(
                 id: dict["id"],
                 method: method,
-                params: params,
-                auth: auth
+                params: params
             )
         )
     }
@@ -134,20 +120,5 @@ enum MobileHostRPCEnvelope {
             )
         }
         return data
-    }
-
-    private static func decodeAuth(_ auth: [String: Any]?) -> MobileHostRPCAuth? {
-        guard let auth else {
-            return nil
-        }
-        guard let attachToken = nonEmptyString(auth["attach_token"]) else {
-            return nil
-        }
-        return MobileHostRPCAuth(attachToken: attachToken)
-    }
-
-    private static func nonEmptyString(_ value: Any?) -> String? {
-        let trimmed = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed?.isEmpty == false ? trimmed : nil
     }
 }
