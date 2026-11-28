@@ -11,7 +11,7 @@ public import CmuxMobileShellModel
 /// reconnect always falls back to the locally persisted paired-Mac routes and
 /// pairing survives the cloud registry being down.
 ///
-/// The pure reconnect route-selection policy lives on ``DeviceRegistryService``
+/// The pure reconnect route-selection policy lives on ``DeviceRegistryRouteSelection``
 /// (`selectReconnectRoutes` / `shouldApplyRegistryRefresh`).
 public protocol DeviceRegistryRefreshing: Sendable {
     /// Fetch the registry's current routes for the given Mac device id, scoped to
@@ -20,7 +20,7 @@ public protocol DeviceRegistryRefreshing: Sendable {
     /// - Returns: The registry's routes for that Mac, or `nil` when the registry
     ///   is unreachable, the call is unauthorized, or the Mac is not registered.
     ///   `nil` and `[]` are both treated as "no fresher routes" by
-    ///   ``DeviceRegistryService/selectReconnectRoutes(local:registry:)``.
+    ///   ``DeviceRegistryRouteSelection/selectReconnectRoutes(local:registry:)``.
     func freshRoutes(forMacDeviceID macDeviceID: String) async -> [CmxAttachRoute]?
 
     /// List the team's registered devices and their running cmux app instances,

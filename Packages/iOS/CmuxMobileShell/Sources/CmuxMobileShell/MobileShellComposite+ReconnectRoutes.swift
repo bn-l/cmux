@@ -60,7 +60,7 @@ extension MobileShellComposite {
               await isScopeCurrent(scope),
               await !isForgottenMacDeviceID(mac.macDeviceID, scope: scope),
               let registryRoutes = await deviceRegistry.freshRoutes(forMacDeviceID: mac.macDeviceID),
-              let updatedRoutes = DeviceRegistryService.selectReconnectRoutes(
+              let updatedRoutes = DeviceRegistryRouteSelection.selectReconnectRoutes(
                 local: mac.routes,
                 registry: registryRoutes
               ) else {

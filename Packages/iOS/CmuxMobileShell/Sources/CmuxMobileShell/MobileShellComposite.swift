@@ -1729,7 +1729,7 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
         let displayName = mac.displayName
         Task { [weak self] in
             let registryRoutes = await deviceRegistry.freshRoutes(forMacDeviceID: macDeviceID)
-            guard let updated = DeviceRegistryService.selectReconnectRoutes(
+            guard let updated = DeviceRegistryRouteSelection.selectReconnectRoutes(
                 local: localRoutes,
                 registry: registryRoutes
             ) else { return }
@@ -1755,7 +1755,7 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
             }
             guard await self.isScopeCurrent(scope) else { return }
             guard await !self.isForgottenMacDeviceID(macDeviceID, scope: scope) else { return }
-            guard DeviceRegistryService.shouldApplyRegistryRefresh(
+            guard DeviceRegistryRouteSelection.shouldApplyRegistryRefresh(
                 isSignedIn: self.isSignedIn,
                 capturedUserID: scope.userID,
                 currentUserID: self.identityProvider?.currentUserID ?? scope.userID,
@@ -2143,7 +2143,7 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
               let sole = presenceMap.soleRouteAdvertisingInstance(deviceId: deviceId),
               sole.tag == instance.tag,
               let mac = knownMacs.first(where: { $0.macDeviceID == deviceId }),
-              let updated = DeviceRegistryService.selectReconnectRoutes(
+              let updated = DeviceRegistryRouteSelection.selectReconnectRoutes(
                 local: mac.routes,
                 registry: routes
               ),
