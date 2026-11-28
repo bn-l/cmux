@@ -9804,6 +9804,23 @@
           }
         }
       }
+    },
+    "mobile.pairing.notPaired.refused": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This iPhone isn't paired with this Mac, or the Mac removed it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この iPhone はこの Mac とペアリングされていないか、Mac 側で削除されました。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

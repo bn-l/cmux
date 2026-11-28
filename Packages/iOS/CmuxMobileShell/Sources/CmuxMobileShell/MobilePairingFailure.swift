@@ -167,7 +167,7 @@ extension MobilePairingFailureCategory {
                 return detail
             }
             return L10n.string(
-                "mobile.pairing.notPaired",
+                "mobile.pairing.notPaired.refused",
                 defaultValue: "This iPhone isn't paired with this Mac, or the Mac removed it."
             )
         case .invalidCode:
@@ -219,7 +219,7 @@ extension MobilePairingFailureCategory {
         case .hostUnreachable, .dnsFailed, .handshakeTimedOut:
             return L10n.string(
                 "mobile.pairing.guidance.reachability.tailscale",
-                defaultValue: "Check that Tailscale is connected on this phone and on your Mac, that the Mac is awake, and that cmux is open on it with iPhone access on."
+                defaultValue: "Check that Tailscale is connected on this phone and on your Mac, that the Mac is awake, and that cmux is open on it with iOS Pairing on."
             )
         case .listenerNotRunning, .connectionDropped:
             return L10n.string(

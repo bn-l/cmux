@@ -116,7 +116,7 @@ struct OnboardingPage: Sendable {
             ),
             body: L10n.string(
                 "mobile.onboarding.pairBody.local",
-                defaultValue: "On the Mac, open cmux Settings > Mobile, turn on iPhone access, and click Pair…. Scan the QR code it shows (or type its address, port and code). You only do this once per Mac."
+                defaultValue: "On the Mac, open cmux Settings > Mobile, turn on iOS Pairing, and click Pair…. Scan the QR code it shows (or type its address, port and code). You only do this once per Mac."
             )
         )
     }

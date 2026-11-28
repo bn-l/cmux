@@ -23,7 +23,7 @@ struct SetupHelpGateContent {
                 title: L10n.string("mobile.setupHelp.pairTitle", defaultValue: "Pair with your Mac"),
                 body: L10n.string(
                     "mobile.setupHelp.pairBody",
-                    defaultValue: "On the Mac, open cmux Settings > Mobile, turn on iPhone access, and click Pair…. Scan the code it shows with this phone, or type the code with the Mac's address and port."
+                    defaultValue: "On the Mac, open cmux Settings > Mobile, turn on iOS Pairing, and click Pair…. Scan the code it shows with this phone, or type the code with the Mac's address and port."
                 ),
                 link: nil,
                 identifierSuffix: "neverPaired",
@@ -35,7 +35,7 @@ struct SetupHelpGateContent {
                 title: L10n.string("mobile.setupHelp.unreachableTitle", defaultValue: "Wake the computer"),
                 body: L10n.string(
                     "mobile.setupHelp.unreachableBody.tailscale",
-                    defaultValue: "You have paired this computer before but it is not reachable now. Wake it, make sure cmux is running with iPhone access on, and check that Tailscale is connected on both devices. Then reconnect."
+                    defaultValue: "You have paired this computer before but it is not reachable now. Wake it, make sure cmux is running with iOS Pairing on, and check that Tailscale is connected on both devices. Then reconnect."
                 ),
                 link: nil,
                 identifierSuffix: "macUnreachable",
