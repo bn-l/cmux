@@ -45,11 +45,11 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
         var eventTopics: [String] {
             switch self {
             case .hybrid:
-                return ["workspace.updated", "terminal.bytes", "terminal.render_grid", "terminal.set_font", "notification.dismissed", "notification.badge"]
+                return ["workspace.updated", "terminal.bytes", "terminal.render_grid", "terminal.set_font", "notification.created", "notification.dismissed", "notification.badge"]
             case .renderGrid:
-                return ["workspace.updated", "terminal.render_grid", "terminal.set_font", "notification.dismissed", "notification.badge"]
+                return ["workspace.updated", "terminal.render_grid", "terminal.set_font", "notification.created", "notification.dismissed", "notification.badge"]
             case .rawBytes:
-                return ["workspace.updated", "terminal.bytes", "terminal.set_font", "notification.dismissed", "notification.badge"]
+                return ["workspace.updated", "terminal.bytes", "terminal.set_font", "notification.created", "notification.dismissed", "notification.badge"]
             }
         }
 
@@ -6111,6 +6111,8 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
                     // pty-tee. This is the compatibility fallback when the Mac
                     // host does not advertise `terminal.render_grid.v1`.
                     self.handleTerminalBytesEvent(event)
+                } else if event.topic == "notification.created" {
+                    await self.handleNotificationCreatedEvent(event)
                 } else if event.topic == "notification.dismissed" {
                     await self.handleNotificationDismissedEvent(event)
                 } else if event.topic == "notification.badge" {
@@ -7063,6 +7065,17 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
                 continuation.yield(points)
             }
         }
+    }
+
+    /// A new notification on the foreground Mac: show it on the phone. The
+    /// delegate still hides the banner while the user is looking at that
+    /// terminal.
+    private func handleNotificationCreatedEvent(_ event: MobileEventEnvelope) async {
+        guard let json = event.payloadJSON, let payload = MobileNotificationCreatedEvent.decode(json) else {
+            mobileShellLog.error("malformed notification.created event")
+            return
+        }
+        await deliveredNotificationClearer.post(payload, macDeviceID: foregroundMacDeviceID)
     }
 
     private func handleNotificationDismissedEvent(_ event: MobileEventEnvelope) async {

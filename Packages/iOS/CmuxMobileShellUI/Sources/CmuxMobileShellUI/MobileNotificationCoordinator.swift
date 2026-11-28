@@ -29,14 +29,15 @@ public final class MobileNotificationCoordinator {
     // UserDefaults is Apple-documented thread-safe; a synchronous read mirrors
     // the opt-in flag for the menu UI without awaiting the actor service.
     private nonisolated(unsafe) let defaults: UserDefaults
-    private static let enabledKey = "cmux.notifications.pushEnabled"
+    /// Shared with the shell, which only posts the Mac's notifications while it is set.
+    private static let enabledKey = MobileLocalNotifications.enabledDefaultsKey
 
     /// The category every cmux terminal notification uses. The matching
     /// ``UNNotificationCategory`` registered below carries
     /// `.customDismissAction`, so a swipe/clear delivers
     /// `UNNotificationDismissActionIdentifier` to the app and we can forward the
     /// dismiss to the Mac.
-    public static let dismissSyncCategoryIdentifier = "cmux.terminal"
+    public static let dismissSyncCategoryIdentifier = MobileLocalNotifications.categoryIdentifier
 
     @ObservationIgnored private weak var store: CMUXMobileShellStore?
 

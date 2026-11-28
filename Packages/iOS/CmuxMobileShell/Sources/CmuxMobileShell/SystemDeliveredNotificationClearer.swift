@@ -1,5 +1,9 @@
+public import CmuxMobileRPC
 internal import Foundation
+internal import os
 internal import UserNotifications
+
+private let localNotificationLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "dev.cmux.ios", category: "local-notifications")
 
 /// Production ``DeliveredNotificationClearing`` backed by the system
 /// `UNUserNotificationCenter`.
@@ -62,6 +66,21 @@ public struct SystemDeliveredNotificationClearer: DeliveredNotificationClearing 
     /// identifier happens to be the collapse-id, and is harmless otherwise: an
     /// OS-assigned random identifier matches no Mac notification, so the Mac
     /// never classifies it as handled and the banner is left alone.
+    public func post(_ notification: MobileNotificationCreatedEvent, macDeviceID: String?) async {
+        guard Self.canUseNotificationCenter else { return }
+        guard UserDefaults.standard.bool(forKey: MobileLocalNotifications.enabledDefaultsKey) else { return }
+        let request = UNNotificationRequest(
+            identifier: notification.notificationID,
+            content: MobileLocalNotifications.content(for: notification, macDeviceID: macDeviceID),
+            trigger: nil
+        )
+        do {
+            try await UNUserNotificationCenter.current().add(request)
+        } catch {
+            localNotificationLog.error("could not post notification \(notification.notificationID, privacy: .public): \(String(describing: error), privacy: .public)")
+        }
+    }
+
     static func macNotificationID(for request: UNNotificationRequest) -> String {
         if let cmux = request.content.userInfo["cmux"] as? [String: Any],
            let id = (cmux["notificationId"] as? String)?.trimmingCharacters(in: .whitespaces),

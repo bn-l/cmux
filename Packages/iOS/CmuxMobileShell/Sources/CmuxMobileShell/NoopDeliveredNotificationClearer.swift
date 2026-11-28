@@ -1,3 +1,4 @@
+internal import CmuxMobileRPC
 /// No-op ``DeliveredNotificationClearing`` for preview stores.
 ///
 /// A preview/test store must never mutate the real system notification
@@ -9,4 +10,5 @@ struct NoopDeliveredNotificationClearer: DeliveredNotificationClearing {
     func removeDelivered(ids: [String]) async {}
     func deliveredIdentifiers() async -> [String] { [] }
     func setBadgeCount(_ count: Int) {}
+    func post(_ notification: MobileNotificationCreatedEvent, macDeviceID: String?) async {}
 }

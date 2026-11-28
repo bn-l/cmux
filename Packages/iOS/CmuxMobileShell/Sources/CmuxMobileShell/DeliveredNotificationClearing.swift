@@ -1,3 +1,4 @@
+public import CmuxMobileRPC
 public import Foundation
 
 /// The system-notification surface for cross-device dismiss-sync: clearing
@@ -35,4 +36,12 @@ public protocol DeliveredNotificationClearing: Sendable {
     /// drift self-heals on the next event/push/reconcile.
     /// - Parameter count: The unread total; clamped to zero by conformers.
     func setBadgeCount(_ count: Int)
+
+    /// Show a notification the paired Mac sent over the live connection as a
+    /// local notification (there is no push), unless the user turned agent
+    /// notifications off in the app's Settings.
+    /// - Parameters:
+    ///   - notification: The Mac's notification.
+    ///   - macDeviceID: The Mac it came from, so a tap or dismissal routes back.
+    func post(_ notification: MobileNotificationCreatedEvent, macDeviceID: String?) async
 }
