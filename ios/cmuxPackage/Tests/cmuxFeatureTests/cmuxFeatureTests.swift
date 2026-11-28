@@ -1,5 +1,4 @@
 import CMUXMobileCore
-import CmuxAuthRuntime
 import CmuxMobilePairedMac
 import CmuxMobileRPC
 @testable import CmuxMobileShell
@@ -8,12 +7,16 @@ import CmuxMobileShellModel
 import CmuxMobileTransport
 import CmuxMobileWorkspace
 import Foundation
-import StackAuth
 import Testing
 #if canImport(UIKit)
 import UIKit
 #endif
 @testable import cmuxFeature
+
+// Every scripted Mac below answers the device handshake through
+// `TestHandshakeResponder` and refuses any other request until a connection
+// has authenticated, like the real Mac. Pairing goes through the Mac's
+// one-time code (`TestPairedMac.offerURL` or `connectManualHost(pairingCode:)`).
 
 /// Test collector that mounts a surface's ``CMUXMobileShellStore`` output stream
 /// and accumulates each chunk's UTF-8 text, mirroring what a mounted
@@ -44,65 +47,23 @@ final class TerminalOutputCollector {
     }
 }
 
-@MainActor
-@Test func startsAtSignInWithoutConnection() {
-    let store = CMUXMobileShellStore.preview()
+/// What the phone says when a new Mac's address is not a Tailscale address.
+private let tailscaleHostRequiredMessage = "Enter the Mac's Tailscale address (100.x.y.z). The Mac only accepts phones over Tailscale."
 
-    #expect(store.phase == .signIn)
-    #expect(store.isSignedIn == false)
-    #expect(store.connectionState == .disconnected)
-    #expect(store.macConnectionStatus == .unavailable)
-    #expect(store.selectedWorkspace?.name == "cmux")
-    #expect(store.selectedTerminalID?.rawValue == "terminal-build")
-}
-
-@Test func authBuildPolicyCompilesDevShortcutOnlyForDebug() {
-    #if CMUX_DEV_AUTH
-    #expect(MobileAuthBuildPolicy.current.includesFortyTwoShortcut)
-    #else
-    #expect(!MobileAuthBuildPolicy.current.includesFortyTwoShortcut)
-    #endif
-}
-
-@Test func authAutoLoginPolicyUsesRealStoredTokenState() {
-    #expect(AuthLaunchOptions.shouldStartAutoLogin(hasCredentials: true, hasStoredTokens: false))
-    #expect(!AuthLaunchOptions.shouldStartAutoLogin(hasCredentials: true, hasStoredTokens: true))
-    #expect(!AuthLaunchOptions.shouldStartAutoLogin(hasCredentials: false, hasStoredTokens: false))
-}
-
-#if DEBUG
-@Test func mobileDevStackAuthTokenProviderUsesExplicitEnvironmentOnly() {
-    #expect(MobileShellDevStackAuthTokenProvider.token(environment: [:]) == nil)
-    #expect(MobileShellDevStackAuthTokenProvider.token(environment: [
-        MobileShellDevStackAuthTokenProvider.environmentKey: "   "
-    ]) == nil)
-    #expect(MobileShellDevStackAuthTokenProvider.token(environment: [
-        MobileShellDevStackAuthTokenProvider.environmentKey: " cmux-dev-token "
-    ]) == "cmux-dev-token")
-}
-#endif
-
-// Auth error mapping + cached-session recovery are now owned and tested by
-// CmuxAuthRuntime (AuthErrorMapperTests). The display-safe error and
-// cached-session-validation assertions moved there with the AuthCoordinator
-// lift; see Packages/Shared/CmuxAuthRuntime/Tests.
-
-@Test func mobileRuntimeDefaultsToThirtySecondRPCTimeout() {
+@Test func mobileRuntimeDefaultsToThirtySecondRPCTimeout() throws {
     let runtime = CMUXMobileRuntime(
-        supportedRouteKinds: [.debugLoopback],
-        transportFactory: ScriptedTransportFactory(responses: ScriptedTransportResponses([])),
-        stackAccessTokenProvider: { "test-stack-token" }
+        transportFactory: try CmxRouteTransportFactory([
+            CmxRouteTransportFactoryRegistration(
+                kind: .debugLoopback,
+                factory: ScriptedTransportFactory(responses: ScriptedTransportResponses([]))
+            ),
+        ]),
+        pairingCredentials: TestPairingCredentials()
     )
 
     #expect(runtime.rpcRequestTimeoutNanoseconds == 30 * 1_000_000_000)
     #expect(runtime.pairingRequestTimeoutNanoseconds == 8 * 1_000_000_000)
-}
-
-@Test func mobileRuntimeMapsTimedOutStackTokenToRequestTimeout() {
-    guard case .requestTimedOut = CMUXMobileRuntime.connectionError(forStackAuthError: AuthError.timedOut) else {
-        Issue.record("expected timed-out Stack token acquisition to stay retryable")
-        return
-    }
+    #expect(runtime.supportedRouteKinds == [.debugLoopback])
 }
 
 @MainActor
@@ -120,100 +81,7 @@ final class TerminalOutputCollector {
 }
 
 @MainActor
-@Test func rootAuthGateIgnoresLegacyShellSignInState() {
-    let store = CMUXMobileShellStore.preview()
-
-    store.signIn()
-
-    #expect(store.isSignedIn)
-    #expect(!MobileRootAuthGate.isAuthenticated(stackAuthenticated: false))
-}
-
-@MainActor
-@Test func rootAuthGateSynchronizesStackAuthIntoShellStore() {
-    let store = CMUXMobileShellStore.preview()
-
-    MobileRootAuthGate.syncShellAuthentication(stackAuthenticated: true, store: store)
-
-    #expect(store.isSignedIn)
-
-    MobileRootAuthGate.syncShellAuthentication(stackAuthenticated: false, store: store)
-
-    #expect(!store.isSignedIn)
-    #expect(store.connectionState == .disconnected)
-}
-
-@MainActor
-@Test func rootAuthGateKeepsShellSignedInWhileStackAuthRestores() {
-    let store = CMUXMobileShellStore.preview()
-    store.signIn()
-
-    MobileRootAuthGate.syncShellAuthentication(
-        stackAuthenticated: false,
-        isRestoringSession: true,
-        store: store
-    )
-
-    #expect(store.isSignedIn)
-}
-
-@MainActor
-@Test func signInMovesToPairingUntilCodeConnects() {
-    let store = CMUXMobileShellStore.preview()
-
-    store.signIn()
-    #expect(store.phase == .pairing)
-
-    store.connectPreviewHost()
-    #expect(store.phase == .pairing)
-
-    store.pairingCode = "debug"
-    store.connectPreviewHost()
-    #expect(store.phase == .workspaces)
-    #expect(store.connectedHostName == "cmux-macbook")
-    #expect(store.macConnectionStatus == .connected)
-}
-
-@MainActor
-@Test func pairingURLUsesCMUXMobileCorePayloadWithoutConcreteTransport() async throws {
-    let payload = try MobileSyncPairingPayload(
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        host: "127.0.0.1",
-        port: 49831,
-        expiresAt: Date().addingTimeInterval(60),
-        transport: .debugLoopback
-    )
-    let store = CMUXMobileShellStore.preview()
-
-    store.signIn()
-    let result = await store.connectPairingURLResult(try payload.encodedURL().absoluteString)
-
-    #expect(result == .needsUserApproval)
-    #expect(store.pairingVersionWarning?.contains("unknown compatibility") == true)
-
-    await store.acceptPairingVersionWarning()
-
-    #expect(store.phase == .workspaces)
-    #expect(store.connectedHostName == "Test Mac")
-    #expect(store.macConnectionStatus == .connected)
-    #expect(store.activeTicket?.macDeviceID == "test-mac")
-    #expect(store.activeRoute?.kind == .debugLoopback)
-    #expect(store.selectedWorkspace?.id.rawValue == "workspace-main")
-}
-
-@MainActor
 @Test func macConnectionStatusMarksUnavailableWhenEventStreamCloses() async throws {
-    let route = try hostPortRoute(kind: .debugLoopback, host: "127.0.0.1", port: CmxMobileDefaults.defaultHostPort)
-    let ticket = try CmxAttachTicket(
-        workspaceID: "live-workspace",
-        terminalID: "live-terminal",
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: Date().addingTimeInterval(60),
-        authToken: "ticket-secret"
-    )
     let responses = ScriptedTransportResponses([
         try rpcWorkspaceListFrame(
             workspaceID: "live-workspace",
@@ -223,7 +91,7 @@ final class TerminalOutputCollector {
         try rpcHostStatusFrame(renderGrid: true),
         try rpcResultFrame(result: ["stream_id": "events"]),
     ])
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.debugLoopback],
         transportFactory: ScriptedTransportFactory(responses: responses),
         supportsServerPushEvents: true
@@ -231,7 +99,7 @@ final class TerminalOutputCollector {
     let store = CMUXMobileShellStore.preview(runtime: runtime)
 
     store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
+    await store.connectPairingURL(TestPairedMac.shared.offerURL(port: CmxMobileDefaults.defaultHostPort))
 
     for _ in 0..<200 {
         if store.macConnectionStatus == .unavailable {
@@ -252,7 +120,7 @@ final class TerminalOutputCollector {
     let store = CMUXMobileShellStore.preview()
 
     store.signIn()
-    store.pairingCode = "cmux-ios://attach?v=1&payload=invalid"
+    store.pairingCode = "cmux-benp://pair?v=1&payload=invalid"
     store.connectPreviewHost()
     await Task.yield()
 
@@ -262,94 +130,49 @@ final class TerminalOutputCollector {
 }
 
 @MainActor
-@Test func expiredPairingURLPayloadIsRejectedBeforePreviewConnection() async throws {
-    let json = """
-    {
-      "version": 1,
-      "mac_device_id": "test-mac",
-      "mac_display_name": "Test Mac",
-      "host": "127.0.0.1",
-      "port": 49831,
-      "expires_at": "1970-01-01T00:00:01Z",
-      "transport": "debug_loopback"
-    }
-    """
-    let url = try #require(URL(string: "cmux-ios://pair?v=1&payload=\(base64URLEncode(Data(json.utf8)))"))
-    let store = CMUXMobileShellStore.preview()
-
-    store.signIn()
-    let didConnect = await store.connectPairingURL(url.absoluteString)
-
-    #expect(!didConnect)
-    #expect(store.phase == .pairing)
-    #expect(store.connectionState == .disconnected)
-    #expect(store.activeTicket == nil)
-    // Assert the category's message rather than a literal so the test tracks
-    // the invalid-code copy instead of breaking each time it is reworded.
-    #expect(store.connectionError == MobilePairingFailureCategory.invalidCode.message)
-}
-
-@MainActor
-@Test func wrappedAttachURLWhitespaceIsAccepted() async throws {
-    let route = try CmxAttachRoute(
-        id: "debug_loopback",
-        kind: .debugLoopback,
-        endpoint: .hostPort(host: "127.0.0.1", port: 56577)
-    )
-    let ticket = try CmxAttachTicket(
-        workspaceID: "live-workspace",
-        terminalID: "live-terminal",
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: Date().addingTimeInterval(60),
-        authToken: "ticket-secret"
-    )
-    let url = try attachURL(for: ticket).absoluteString
+@Test func wrappedPairingURLWhitespaceIsAccepted() async throws {
+    let url = TestPairedMac.shared.offerURL(port: 56577)
     let wrappedURL = String(url.prefix(72)) + "\n  " + String(url.dropFirst(72))
-    let store = CMUXMobileShellStore.preview()
+    let responses = ScriptedTransportResponses([
+        try rpcWorkspaceListFrame(
+            workspaceID: "live-workspace",
+            title: "Live Workspace",
+            terminalID: "live-terminal"
+        ),
+    ])
+    let runtime = try testRuntime(
+        supportedRouteKinds: [.debugLoopback],
+        transportFactory: ScriptedTransportFactory(responses: responses)
+    )
+    let store = CMUXMobileShellStore.preview(runtime: runtime)
 
     store.signIn()
-    await store.connectPairingURL(String(wrappedURL))
+    await store.connectPairingURL(wrappedURL)
 
     #expect(store.phase == .workspaces)
     #expect(store.connectionError == nil)
-    #expect(store.connectedHostName == "Test Mac")
+    // An offer names no Mac; its host stands in until the Mac reports a name.
+    #expect(store.connectedHostName == "127.0.0.1")
     #expect(store.activeRoute?.kind == .debugLoopback)
+    #expect(store.activeTicket?.macDeviceID == TestPairedMac.shared.macDeviceID)
     #expect(store.selectedWorkspace?.id.rawValue == "live-workspace")
 }
 
 @MainActor
 @Test func supersededPairingURLReportsSupersededWithoutClearingNewerConnection() async throws {
-    let route = try CmxAttachRoute(
-        id: "debug_loopback",
-        kind: .debugLoopback,
-        endpoint: .hostPort(host: "127.0.0.1", port: 56577)
-    )
-    let firstTicket = try CmxAttachTicket(
-        workspaceID: "first-workspace",
-        terminalID: "first-terminal",
-        macDeviceID: "first-mac",
-        macDisplayName: "First Mac",
-        routes: [route],
-        expiresAt: Date().addingTimeInterval(60)
-    )
-    let secondTicket = try CmxAttachTicket(
-        workspaceID: "second-workspace",
-        terminalID: "second-terminal",
-        macDeviceID: "second-mac",
-        macDisplayName: "Second Mac",
-        routes: [route],
-        expiresAt: Date().addingTimeInterval(60)
-    )
-    let router = SupersededAttachURLRouter()
-    let runtime = testRuntime(
+    let firstMac = TestPairedMac.shared
+    let secondMac = TestPairedMac.anotherMac()
+    let router = SupersededPairingRouter()
+    let runtime = try testRuntime(
         supportedRouteKinds: [.debugLoopback],
-        transportFactory: RequestAwareTransportFactory(router: router)
+        transportFactory: RequestAwareTransportFactory(
+            router: router,
+            macsByPort: [56577: firstMac, 56578: secondMac]
+        )
     )
     let store = CMUXMobileShellStore.preview(runtime: runtime)
-    let firstURL = try attachURL(for: firstTicket).absoluteString
-    let secondURL = try attachURL(for: secondTicket).absoluteString
+    let firstURL = firstMac.offerURL(port: 56577)
+    let secondURL = secondMac.offerURL(port: 56578)
 
     store.signIn()
     let firstTask = Task { @MainActor in
@@ -364,174 +187,52 @@ final class TerminalOutputCollector {
     #expect(secondResult == .connected)
     #expect(firstResult == .superseded)
     #expect(store.connectionState == .connected)
-    #expect(store.connectedHostName == "Second Mac")
+    #expect(store.activeRoute?.endpoint == .hostPort(host: "127.0.0.1", port: 56578))
     #expect(store.selectedWorkspace?.id.rawValue == "second-workspace")
-    #expect(store.activeTicket?.macDeviceID == "second-mac")
+    #expect(store.activeTicket?.macDeviceID == secondMac.macDeviceID)
 }
 
 @MainActor
-@Test func versionWarningDoesNotClearExistingConnectionBeforeApproval() async throws {
-    let route = try CmxAttachRoute(
-        id: "debug_loopback",
-        kind: .debugLoopback,
-        endpoint: .hostPort(host: "127.0.0.1", port: 56577)
-    )
-    let activeTicket = try CmxAttachTicket(
-        workspaceID: "active-workspace",
-        terminalID: "active-terminal",
-        macDeviceID: "active-mac",
-        macDisplayName: "Active Mac",
-        routes: [route],
-        expiresAt: Date().addingTimeInterval(60),
-        authToken: "active-ticket-secret"
-    )
-    let responses = ScriptedTransportResponses([
-        try rpcWorkspaceListFrame(workspaceID: "active-workspace", title: "Active Workspace"),
-    ])
-    let runtime = testRuntime(
-        supportedRouteKinds: [.debugLoopback, .tailscale],
-        transportFactory: ScriptedTransportFactory(responses: responses)
-    )
-    let store = CMUXMobileShellStore(
-        runtime: runtime,
-        workspaces: PreviewMobileHost.workspaces,
-        feedbackStampProvider: {
-            MobileFeedbackStamp(
-                buildType: .dev,
-                appVersion: "0.65.0",
-                appBuild: "10",
-                bundleIdentifier: "dev.cmux.ios.test",
-                osVersion: "iOS test",
-                deviceModel: "test"
-            )
-        }
-    )
-
-    store.signIn()
-    let firstResult = await store.connectPairingURLResult(try attachURL(for: activeTicket).absoluteString)
-
-    #expect(firstResult == .connected)
-    #expect(store.connectionState == .connected)
-    #expect(store.activeTicket?.macDeviceID == "active-mac")
-
-    let warningResult = await store.connectPairingURLResult(
-        "cmux-ios://attach?v=2&pc=2&av=0.65.0&ab=9&r=100.71.210.41:\(CmxMobileDefaults.defaultHostPort)"
-    )
-
-    #expect(warningResult == .needsUserApproval)
-    #expect(store.connectionState == .connected)
-    #expect(store.activeTicket?.macDeviceID == "active-mac")
-    #expect(store.pairingVersionWarning != nil)
-    #expect(try await responses.sentRequests().count == 1)
-
-    store.cancelPairing()
-
-    #expect(store.pairingVersionWarning == nil)
-    #expect(store.connectionState == .connected)
-    #expect(store.activeTicket?.macDeviceID == "active-mac")
-}
-
-@MainActor
-@Test func versionWarningSupersedesOlderPairingAttemptWithoutConnectingIt() async throws {
-    let route = try CmxAttachRoute(
-        id: "debug_loopback",
-        kind: .debugLoopback,
-        endpoint: .hostPort(host: "127.0.0.1", port: 56577)
-    )
-    let slowTicket = try CmxAttachTicket(
-        workspaceID: "first-workspace",
-        terminalID: "first-terminal",
-        macDeviceID: "first-mac",
-        macDisplayName: "First Mac",
-        routes: [route],
-        expiresAt: Date().addingTimeInterval(60)
-    )
-    let router = SupersededAttachURLRouter()
-    let runtime = testRuntime(
-        supportedRouteKinds: [.debugLoopback, .tailscale],
-        transportFactory: RequestAwareTransportFactory(router: router)
-    )
-    let store = CMUXMobileShellStore(
-        runtime: runtime,
-        workspaces: PreviewMobileHost.workspaces,
-        feedbackStampProvider: {
-            MobileFeedbackStamp(
-                buildType: .dev,
-                appVersion: "0.65.0",
-                appBuild: "10",
-                bundleIdentifier: "dev.cmux.ios.test",
-                osVersion: "iOS test",
-                deviceModel: "test"
-            )
-        }
-    )
-
-    store.signIn()
-    let slowURL = try attachURL(for: slowTicket).absoluteString
-    let slowTask = Task { @MainActor in
-        await store.connectPairingURLResult(slowURL)
-    }
-    await router.waitForFirstWorkspaceListRequest()
-
-    let warningResult = await store.connectPairingURLResult(
-        "cmux-ios://attach?v=2&pc=2&av=0.65.0&ab=9&r=100.71.210.41:\(CmxMobileDefaults.defaultHostPort)"
-    )
-    await router.releaseFirstWorkspaceListResponse()
-    let slowResult = await slowTask.value
-
-    #expect(warningResult == .needsUserApproval)
-    #expect(slowResult == .superseded)
-    #expect(store.connectionState == .disconnected)
-    #expect(store.activeTicket == nil)
-    #expect(store.pairingVersionWarning != nil)
-}
-
-@MainActor
-@Test func attachURLWithoutPathStillConnects() async throws {
+@Test func pairingURLWithoutPathStillConnects() async throws {
     let route = try CmxAttachRoute(
         id: "tailscale",
         kind: .tailscale,
-        endpoint: .hostPort(host: "devbox.local", port: 15432)
+        endpoint: .hostPort(host: "100.71.210.41", port: 15432)
     )
-    let ticket = try CmxAttachTicket(
-        workspaceID: "live-workspace",
-        terminalID: "live-terminal",
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: Date(timeIntervalSince1970: 2_000_000_000)
+    let rawURL = TestPairedMac.shared.offerURL(host: "100.71.210.41", port: 15432)
+    let url = try #require(URL(string: rawURL))
+    let responses = ScriptedTransportResponses([
+        try rpcWorkspaceListFrame(workspaceID: "live-workspace", title: "Live Workspace"),
+    ])
+    let runtime = try testRuntime(
+        supportedRouteKinds: [.tailscale],
+        transportFactory: ScriptedTransportFactory(responses: responses)
     )
-    let url = try attachURL(for: ticket)
-    let store = CMUXMobileShellStore.preview()
+    let store = CMUXMobileShellStore.preview(runtime: runtime)
 
-    #expect(url.host == "attach")
+    #expect(url.host == "pair")
     #expect(url.path.isEmpty)
 
     store.signIn()
-    await store.connectPairingURL(url.absoluteString)
+    await store.connectPairingURL(rawURL)
 
     #expect(store.phase == .workspaces)
     #expect(store.connectionError == nil)
-    let expectedTicket = try ticket.withCurrentMacPairingCompatibilityVersionForTest()
+    // The paired Mac's route bundle: keyed by its host key fingerprint, named
+    // by the offer's host, and naming no workspace.
+    let expectedTicket = try CmxAttachTicket(
+        workspaceID: "",
+        terminalID: nil,
+        macDeviceID: TestPairedMac.shared.macDeviceID,
+        macDisplayName: "100.71.210.41",
+        routes: [route]
+    )
     #expect(store.activeTicket == expectedTicket)
     #expect(store.activeRoute == route)
 }
 
 @MainActor
 @Test func remoteWorkspaceListAcceptsMacSnakeCasePayload() async throws {
-    let route = try CmxAttachRoute(
-        id: "debug_loopback",
-        kind: .debugLoopback,
-        endpoint: .hostPort(host: "127.0.0.1", port: 56584)
-    )
-    let ticket = try CmxAttachTicket(
-        workspaceID: "live-workspace",
-        terminalID: nil,
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: Date().addingTimeInterval(60)
-    )
     let responses = ScriptedTransportResponses([
         try rpcResultFrame(
             result: [
@@ -547,198 +248,104 @@ final class TerminalOutputCollector {
             ]
         ),
     ])
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.debugLoopback],
         transportFactory: ScriptedTransportFactory(responses: responses)
     )
     let store = CMUXMobileShellStore.preview(runtime: runtime)
 
     store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
+    await store.connectPairingURL(TestPairedMac.shared.offerURL(port: 56584))
 
     #expect(store.phase == .workspaces)
     #expect(store.connectionError == nil)
-    #expect(store.connectedHostName == "Test Mac")
+    #expect(store.connectedHostName == "127.0.0.1")
     #expect(store.selectedWorkspace?.id.rawValue == "live-workspace")
     #expect(store.selectedWorkspace?.name == "Live Workspace")
     #expect(store.selectedTerminalID == nil)
 }
 
 @MainActor
-@Test func attachURLSelectsTicketWorkspaceOverPersistedMobileSelection() async throws {
-    let route = try CmxAttachRoute(
-        id: "debug_loopback",
-        kind: .debugLoopback,
-        endpoint: .hostPort(host: "127.0.0.1", port: 56584)
-    )
-    let ticket = try CmxAttachTicket(
-        workspaceID: "ticket-workspace",
-        terminalID: "ticket-terminal",
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: Date(timeIntervalSince1970: 2_000_000_000)
-    )
-    let responses = ScriptedTransportResponses([
-        try rpcResultFrame(
-            result: [
-                "workspaces": [
-                    [
-                        "id": "workspace-main",
-                        "title": "Persisted Selection",
-                        "current_directory": "/Users/test/old",
-                        "is_selected": true,
-                        "terminals": [
-                            [
-                                "id": "terminal-build",
-                                "title": "Old Terminal",
-                                "current_directory": "/Users/test/old",
-                                "is_ready": true,
-                                "is_focused": true,
-                            ],
-                        ],
-                    ],
-                    [
-                        "id": "ticket-workspace",
-                        "title": "Ticket Workspace",
-                        "current_directory": "/Users/test/new",
-                        "is_selected": false,
-                        "terminals": [
-                            [
-                                "id": "ticket-terminal",
-                                "title": "Ticket Terminal",
-                                "current_directory": "/Users/test/new",
-                                "is_ready": true,
-                                "is_focused": true,
-                            ],
-                        ],
-                    ],
-                ],
-            ]
-        ),
-    ])
-    let runtime = testRuntime(
-        supportedRouteKinds: [.debugLoopback],
-        transportFactory: ScriptedTransportFactory(responses: responses)
+@Test func manualHostPairingRefusesTailscaleMagicDNSHostWithoutDialing() async throws {
+    // A new Mac is only ever dialled at a numeric Tailscale address (the same
+    // rule as a scanned code): a MagicDNS name is refused before any
+    // connection, even with a valid code.
+    let dials = TransportDialRecorder()
+    let runtime = try testRuntime(
+        supportedRouteKinds: [.tailscale],
+        transportFactory: RecordingNeverConnectTransportFactory(dials: dials)
     )
     let store = CMUXMobileShellStore.preview(runtime: runtime)
 
     store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
-
-    #expect(store.phase == .workspaces)
-    #expect(store.connectionError == nil)
-    #expect(store.selectedWorkspace?.id.rawValue == "ticket-workspace")
-    #expect(store.selectedTerminalID?.rawValue == "ticket-terminal")
-}
-
-@MainActor
-@Test func manualHostPairingUsesNetworkRouteForTailscaleMagicDNSHost() async throws {
-    let attachRoute = try hostPortRoute(
-        kind: .tailscale,
+    await store.connectManualHost(
+        name: "Work Mac",
         host: "work-mac.tailnet.ts.net",
-        port: CmxMobileDefaults.defaultHostPort
+        port: CmxMobileDefaults.defaultHostPort,
+        pairingCode: TestPairedMac.shared.pairingCode
     )
-    let responses = ScriptedTransportResponses([
-        try rpcAttachTicketFrame(route: attachRoute, workspaceID: "live-workspace"),
-        try rpcWorkspaceListFrame(workspaceID: "live-workspace", title: "Live Workspace"),
-    ])
-    let runtime = testRuntime(
+
+    #expect(store.phase == .pairing)
+    #expect(store.connectionState == .disconnected)
+    #expect(store.activeTicket == nil)
+    #expect(store.activeRoute == nil)
+    #expect(store.connectionError == tailscaleHostRequiredMessage)
+    #expect(dials.count == 0)
+}
+
+@MainActor
+@Test func manualHostPairingRejectsPrivateLANIPWithoutDialing() async throws {
+    // Only Tailscale addresses may be paired: a private-LAN host (padded with
+    // whitespace) fails before anything, even the one-time code, leaves the
+    // device.
+    let responses = ScriptedTransportResponses([])
+    let runtime = try testRuntime(
         supportedRouteKinds: [.tailscale],
         transportFactory: ScriptedTransportFactory(responses: responses)
     )
     let store = CMUXMobileShellStore.preview(runtime: runtime)
 
     store.signIn()
-    await store.connectManualHost(name: "Work Mac", host: "work-mac.tailnet.ts.net", port: CmxMobileDefaults.defaultHostPort)
-
-    let route = try #require(store.activeRoute)
-    #expect(store.phase == .workspaces)
-    #expect(store.connectedHostName == "Work Mac")
-    #expect(route.kind == .tailscale)
-    if case let .hostPort(host, port) = route.endpoint {
-        #expect(host == "work-mac.tailnet.ts.net")
-        #expect(port == CmxMobileDefaults.defaultHostPort)
-    } else {
-        Issue.record("manual Tailscale route should use host/port")
-    }
-}
-
-@MainActor
-@Test func manualHostPairingRejectsPrivateLANIPWithoutSendingStackToken() async throws {
-    // Plain private-LAN routes are dialed over unencrypted TCP, so
-    // routeAllowsStackAuth excludes them: pairing must fail before any RPC
-    // (and the Stack bearer token) leaves the device.
-    let responses = ScriptedTransportResponses([])
-    let runtime = testRuntime(
-        supportedRouteKinds: [.tailscale],
-        transportFactory: ScriptedTransportFactory(responses: responses),
-        stackAccessToken: "stack-token-for-lan"
+    await store.connectManualHost(
+        name: "Studio LAN",
+        host: " 192.168.1.77 ",
+        port: 15432,
+        pairingCode: TestPairedMac.shared.pairingCode
     )
-    let store = CMUXMobileShellStore.preview(runtime: runtime)
-
-    store.signIn()
-    await store.connectManualHost(name: "Studio LAN", host: " 192.168.1.77 ", port: 15432)
 
     #expect(store.phase == .pairing)
     #expect(store.connectionState == .disconnected)
     #expect(store.activeTicket == nil)
     #expect(store.activeRoute == nil)
-    #expect(store.connectionError == "This pairing route is not allowed. Enter a host and port, or pair with a QR/link from that computer.")
+    #expect(store.connectionError == tailscaleHostRequiredMessage)
     #expect(try await responses.sentRequests().isEmpty)
 }
 
 @MainActor
-@Test func manualHostPairingRejectsLocalDNSNameWithoutSendingStackToken() async throws {
-    // `.local`/Bonjour hosts are dialed over unencrypted TCP, so
-    // routeAllowsStackAuth excludes them: pairing must fail before any RPC
-    // (and the Stack bearer token) leaves the device.
+@Test func manualHostPairingRejectsLocalDNSNameWithoutDialing() async throws {
+    // `.local`/Bonjour hosts are outside Tailscale: refused before anything,
+    // even the one-time code, leaves the device.
     let responses = ScriptedTransportResponses([])
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.tailscale],
-        transportFactory: ScriptedTransportFactory(responses: responses),
-        stackAccessToken: "stack-token-for-local-dns"
+        transportFactory: ScriptedTransportFactory(responses: responses)
     )
     let store = CMUXMobileShellStore.preview(runtime: runtime)
 
     store.signIn()
-    await store.connectManualHost(name: "", host: "devbox.local", port: 61234)
+    await store.connectManualHost(
+        name: "",
+        host: "devbox.local",
+        port: 61234,
+        pairingCode: TestPairedMac.shared.pairingCode
+    )
 
     #expect(store.phase == .pairing)
     #expect(store.connectionState == .disconnected)
     #expect(store.activeTicket == nil)
     #expect(store.activeRoute == nil)
-    #expect(store.connectionError == "This pairing route is not allowed. Enter a host and port, or pair with a QR/link from that computer.")
+    #expect(store.connectionError == tailscaleHostRequiredMessage)
     #expect(try await responses.sentRequests().isEmpty)
-}
-
-@MainActor
-@Test func manualHostPairingProbesTailscaleHostForAttachTicketBeforeStackAuthFallback() async throws {
-    // A trusted (Tailscale) manual host is probed for a real attach ticket
-    // first; an older Mac that does not implement the probe method falls back
-    // to a synthetic ticket and Stack-authenticated workspace.list.
-    let responses = ScriptedTransportResponses([
-        try rpcErrorFrame(code: "method_not_found", message: "unknown method"),
-        try rpcWorkspaceListFrame(workspaceID: "manual-workspace", title: "Manual Workspace"),
-    ])
-    let runtime = testRuntime(
-        supportedRouteKinds: [.tailscale],
-        transportFactory: ScriptedTransportFactory(responses: responses),
-        stackAccessToken: "stack-token-for-fallback"
-    )
-    let store = CMUXMobileShellStore.preview(runtime: runtime)
-
-    store.signIn()
-    await store.connectManualHost(name: "Work Mac", host: "100.71.210.41", port: 15432)
-
-    #expect(store.phase == .workspaces)
-    #expect(store.connectionState == .connected)
-    #expect(store.connectionError == nil)
-    #expect(store.connectedHostName == "Work Mac")
-    let requests = try await responses.sentRequests()
-    #expect(requests.map(\.method) == ["mobile.attach_ticket.create", "workspace.list"])
-    #expect(requests.allSatisfy { $0.stackAccessToken == "stack-token-for-fallback" })
-    #expect(requests.allSatisfy { $0.attachToken == nil })
 }
 
 @MainActor
@@ -746,9 +353,9 @@ final class TerminalOutputCollector {
     let route = try CmxAttachRoute(
         id: "tailscale",
         kind: .tailscale,
-        endpoint: .hostPort(host: "work-mac.tailnet.ts.net", port: CmxMobileDefaults.defaultHostPort)
+        endpoint: .hostPort(host: "100.71.210.41", port: CmxMobileDefaults.defaultHostPort)
     )
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.tailscale],
         transportFactory: HangingTransportFactory(),
         pairingRequestTimeoutNanoseconds: 1_000_000
@@ -756,15 +363,20 @@ final class TerminalOutputCollector {
     let store = CMUXMobileShellStore.preview(runtime: runtime)
 
     store.signIn()
-    await store.connectManualHost(name: "Slow Mac", host: "work-mac.tailnet.ts.net", port: CmxMobileDefaults.defaultHostPort)
+    await store.connectManualHost(
+        name: "Slow Mac",
+        host: "100.71.210.41",
+        port: CmxMobileDefaults.defaultHostPort,
+        pairingCode: TestPairedMac.shared.pairingCode
+    )
 
     #expect(route.kind == .tailscale)
     #expect(store.phase == .pairing)
     #expect(store.connectionState == .disconnected)
-    // A handshake timeout to a Tailscale host now points the user at the real
-    // cause (Mac asleep / off Tailscale) instead of wrongly blaming the host
-    // app, and carries an actionable guidance line.
-    #expect(store.connectionError == "No response from work-mac.tailnet.ts.net:58465. Your Mac may be asleep or off Tailscale. Make sure it's awake and on the same Tailscale network.")
+    // A claim that gets no answer from a Tailscale host points the user at
+    // the real cause (Mac asleep / off Tailscale) and carries an actionable
+    // guidance line.
+    #expect(store.connectionError == "No response from 100.71.210.41:58465. Your Mac may be asleep or off Tailscale. Make sure it's awake and on the same Tailscale network.")
     #expect(store.connectionErrorGuidance != nil)
 }
 
@@ -775,7 +387,7 @@ final class TerminalOutputCollector {
     // of letting the connect sit in NWConnection's `.waiting` state and stack
     // the per-route timeouts into the opaque ~60s wait the reporter saw.
     let dials = TransportDialRecorder()
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.tailscale],
         transportFactory: RecordingNeverConnectTransportFactory(dials: dials)
     )
@@ -785,7 +397,12 @@ final class TerminalOutputCollector {
     )
 
     store.signIn()
-    await store.connectManualHost(name: "Work Mac", host: "work-mac.tailnet.ts.net", port: CmxMobileDefaults.defaultHostPort)
+    await store.connectManualHost(
+        name: "Work Mac",
+        host: "100.71.210.41",
+        port: CmxMobileDefaults.defaultHostPort,
+        pairingCode: TestPairedMac.shared.pairingCode
+    )
 
     #expect(store.phase == .pairing)
     #expect(store.connectionState == .disconnected)
@@ -801,18 +418,8 @@ final class TerminalOutputCollector {
 
 @MainActor
 @Test func qrPairingWhileOfflineFailsFastWithoutDial() async throws {
-    let route = try hostPortRoute(kind: .tailscale, host: "work-mac.tailnet.ts.net", port: CmxMobileDefaults.defaultHostPort)
-    let ticket = try CmxAttachTicket(
-        workspaceID: UUID().uuidString,
-        terminalID: nil,
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: Date().addingTimeInterval(60),
-        authToken: "ticket-secret"
-    )
     let dials = TransportDialRecorder()
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.tailscale],
         transportFactory: RecordingNeverConnectTransportFactory(dials: dials)
     )
@@ -822,7 +429,9 @@ final class TerminalOutputCollector {
     )
 
     store.signIn()
-    let result = await store.connectPairingURLResult(try attachURL(for: ticket).absoluteString)
+    let result = await store.connectPairingURLResult(
+        TestPairedMac.shared.offerURL(host: "100.71.210.41", port: CmxMobileDefaults.defaultHostPort)
+    )
 
     #expect(result == .failed)
     #expect(store.connectionState == .disconnected)
@@ -832,52 +441,9 @@ final class TerminalOutputCollector {
 }
 
 @MainActor
-@Test func expiredLegacyTicketWhileOfflineReportsOfflineNotExpired() async throws {
-    // Expiry no longer classifies pairing inputs: a pairing QR never expires
-    // (v2 codes carry no expiry, legacy `e=` values are dropped on decode, and
-    // the host authorizes by Stack account, not ticket age), so a legacy
-    // ticket whose `expiresAt` has passed is still a valid pairing input.
-    // While the device is offline the preflight must say so and fail fast
-    // with no dial — reconnecting and rescanning the same code is expected
-    // to work, so "offline" is the honest, actionable message.
-    let ticketExpiresAt = Date().addingTimeInterval(60)
-    let route = try hostPortRoute(kind: .tailscale, host: "work-mac.tailnet.ts.net", port: CmxMobileDefaults.defaultHostPort)
-    let ticket = try CmxAttachTicket(
-        workspaceID: UUID().uuidString,
-        terminalID: nil,
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        macPairingCompatibilityVersion: CmxMobileDefaults.pairingCompatibilityVersion,
-        routes: [route],
-        expiresAt: ticketExpiresAt,
-        authToken: "ticket-secret"
-    )
-    let dials = TransportDialRecorder()
-    let runtime = testRuntime(
-        supportedRouteKinds: [.tailscale],
-        transportFactory: RecordingNeverConnectTransportFactory(dials: dials),
-        now: { ticketExpiresAt.addingTimeInterval(1) }
-    )
-    let store = CMUXMobileShellStore(
-        runtime: runtime,
-        reachability: OfflineReachability()
-    )
-
-    store.signIn()
-    let result = await store.connectPairingURLResult(try attachURL(for: ticket).absoluteString)
-
-    #expect(result == .failed)
-    #expect(store.connectionState == .disconnected)
-    #expect(store.connectionError == "This device looks offline. Connect to Wi-Fi or cellular, then try again.")
-    #expect(store.connectionErrorGuidance == nil)
-    #expect(dials.count == 0)
-}
-
-@MainActor
-@Test func cancelManualHostPairingDoesNotApplyDelayedTicket() async throws {
-    let route = try hostPortRoute(kind: .debugLoopback, host: "127.0.0.1", port: CmxMobileDefaults.defaultHostPort)
-    let router = DelayedManualAttachTicketRouter(route: route)
-    let runtime = testRuntime(
+@Test func cancelManualHostPairingDoesNotApplyDelayedPairing() async throws {
+    let router = DelayedPairingClaimRouter()
+    let runtime = try testRuntime(
         supportedRouteKinds: [.debugLoopback],
         transportFactory: RequestAwareTransportFactory(router: router)
     )
@@ -885,16 +451,21 @@ final class TerminalOutputCollector {
 
     store.signIn()
     let connectTask = Task { @MainActor in
-        await store.connectManualHost(name: "Slow Mac", host: "127.0.0.1", port: CmxMobileDefaults.defaultHostPort)
+        await store.connectManualHost(
+            name: "Slow Mac",
+            host: "127.0.0.1",
+            port: CmxMobileDefaults.defaultHostPort,
+            pairingCode: TestPairedMac.shared.pairingCode
+        )
     }
 
-    await router.waitForAttachTicketRequest()
+    await router.waitForPairingClaim()
     store.cancelPairing()
-    await router.releaseAttachTicketResponse()
+    await router.releasePairingClaim()
     await connectTask.value
 
     let requests = await router.sentRequests()
-    #expect(requests.map(\.method) == ["mobile.attach_ticket.create"])
+    #expect(requests.map(\.method) == ["mobile.pair.claim"])
     #expect(store.phase == .pairing)
     #expect(store.connectionState == .disconnected)
     #expect(store.connectionError == nil)
@@ -904,19 +475,22 @@ final class TerminalOutputCollector {
 
 @MainActor
 @Test func manualHostPairingUsesLoopbackRouteForLocalhost() async throws {
-    let attachRoute = try hostPortRoute(kind: .debugLoopback, host: "127.0.0.1", port: CmxMobileDefaults.defaultHostPort)
     let responses = ScriptedTransportResponses([
-        try rpcAttachTicketFrame(route: attachRoute, workspaceID: "local-workspace"),
         try rpcWorkspaceListFrame(workspaceID: "local-workspace", title: "Local Workspace"),
     ])
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.debugLoopback],
         transportFactory: ScriptedTransportFactory(responses: responses)
     )
     let store = CMUXMobileShellStore.preview(runtime: runtime)
 
     store.signIn()
-    await store.connectManualHost(name: "", host: "127.0.0.1", port: CmxMobileDefaults.defaultHostPort)
+    await store.connectManualHost(
+        name: "",
+        host: "127.0.0.1",
+        port: CmxMobileDefaults.defaultHostPort,
+        pairingCode: TestPairedMac.shared.pairingCode
+    )
 
     let route = try #require(store.activeRoute)
     #expect(store.phase == .workspaces)
@@ -934,12 +508,10 @@ final class TerminalOutputCollector {
 @Test func manualHostPairingToLoopbackStillDialsWhileOffline() async throws {
     // Loopback needs no external network path (simulator/dev pairing to
     // 127.0.0.1), so the offline reachability preflight must not block it.
-    let attachRoute = try hostPortRoute(kind: .debugLoopback, host: "127.0.0.1", port: CmxMobileDefaults.defaultHostPort)
     let responses = ScriptedTransportResponses([
-        try rpcAttachTicketFrame(route: attachRoute, workspaceID: "local-workspace"),
         try rpcWorkspaceListFrame(workspaceID: "local-workspace", title: "Local Workspace"),
     ])
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.debugLoopback],
         transportFactory: ScriptedTransportFactory(responses: responses)
     )
@@ -949,7 +521,12 @@ final class TerminalOutputCollector {
     )
 
     store.signIn()
-    await store.connectManualHost(name: "", host: "127.0.0.1", port: CmxMobileDefaults.defaultHostPort)
+    await store.connectManualHost(
+        name: "",
+        host: "127.0.0.1",
+        port: CmxMobileDefaults.defaultHostPort,
+        pairingCode: TestPairedMac.shared.pairingCode
+    )
 
     #expect(store.phase == .workspaces)
     #expect(store.connectionState == .connected)
@@ -958,45 +535,32 @@ final class TerminalOutputCollector {
 }
 
 @MainActor
-@Test func debugLoopbackAttachURLRejectsNonLoopbackHostBeforeStackAuth() async throws {
-    let route = try hostPortRoute(kind: .debugLoopback, host: "203.0.113.9", port: CmxMobileDefaults.defaultHostPort)
-    let ticket = try CmxAttachTicket(
-        workspaceID: "local-workspace",
-        terminalID: nil,
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: Date().addingTimeInterval(60)
-    )
+@Test func pairingURLWithPublicHostIsRejectedBeforeDialing() async throws {
+    // A scanned code may only point at a Tailscale address (or the simulator's
+    // loopback): an offer for a public address fails to decode, so nothing is
+    // sent to that host.
     let responses = ScriptedTransportResponses([])
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.debugLoopback],
         transportFactory: ScriptedTransportFactory(responses: responses)
     )
     let store = CMUXMobileShellStore.preview(runtime: runtime)
 
     store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
+    await store.connectPairingURL(
+        TestPairedMac.shared.offerURL(host: "203.0.113.9", port: CmxMobileDefaults.defaultHostPort)
+    )
 
     #expect(store.phase == .pairing)
     #expect(store.connectionState == .disconnected)
     #expect(store.activeTicket == nil)
     #expect(store.activeRoute == nil)
-    #expect(store.connectionError == "This pairing route is not allowed. Enter a host and port, or pair with a QR/link from that computer.")
+    #expect(store.connectionError == MobilePairingFailureCategory.invalidCode.message)
     #expect(try await responses.sentRequests().isEmpty)
 }
 
 @MainActor
-@Test func unsupportedAttachTicketClearsPreviousRemoteClient() async throws {
-    let supportedRoute = try hostPortRoute(kind: .debugLoopback, host: "127.0.0.1", port: CmxMobileDefaults.defaultHostPort)
-    let supportedTicket = try CmxAttachTicket(
-        workspaceID: "live-workspace",
-        terminalID: "live-terminal",
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [supportedRoute],
-        expiresAt: Date().addingTimeInterval(60)
-    )
+@Test func unsupportedPairingRouteClearsPreviousRemoteClient() async throws {
     let responses = ScriptedTransportResponses([
         try rpcWorkspaceListFrame(
             workspaceID: "live-workspace",
@@ -1004,30 +568,20 @@ final class TerminalOutputCollector {
             terminalID: "live-terminal"
         ),
     ])
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.debugLoopback],
         transportFactory: ScriptedTransportFactory(responses: responses)
     )
     let store = CMUXMobileShellStore.preview(runtime: runtime)
 
     store.signIn()
-    await store.connectPairingURL(try attachURL(for: supportedTicket).absoluteString)
+    await store.connectPairingURL(TestPairedMac.shared.offerURL(port: CmxMobileDefaults.defaultHostPort))
     #expect(store.phase == .workspaces)
 
-    let unsupportedRoute = try CmxAttachRoute(
-        id: "iroh",
-        kind: .iroh,
-        endpoint: .peer(id: "iroh-peer", relayHint: nil, directAddrs: [], relayURL: nil)
+    // A Tailscale offer on a build that can only dial loopback.
+    await store.connectPairingURL(
+        TestPairedMac.shared.offerURL(host: "100.71.210.41", port: CmxMobileDefaults.defaultHostPort)
     )
-    let unsupportedTicket = try CmxAttachTicket(
-        workspaceID: "iroh-workspace",
-        terminalID: "iroh-terminal",
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [unsupportedRoute],
-        expiresAt: Date().addingTimeInterval(60)
-    )
-    await store.connectPairingURL(try attachURL(for: unsupportedTicket).absoluteString)
 
     #expect(store.connectionState == .disconnected)
     #expect(store.connectionError == "This pairing code is not supported.")
@@ -1041,351 +595,84 @@ final class TerminalOutputCollector {
 }
 
 @MainActor
-@Test func manualFallbackTicketListsWorkspacesWithoutSyntheticWorkspaceFilter() async throws {
-    let responses = ScriptedTransportResponses([
-        try rpcErrorFrame(message: "ticket unavailable"),
-        try rpcWorkspaceListFrame(workspaceID: "local-workspace", title: "Local Workspace"),
-    ])
-    let runtime = testRuntime(
-        supportedRouteKinds: [.debugLoopback],
-        transportFactory: ScriptedTransportFactory(responses: responses)
-    )
-    let store = CMUXMobileShellStore.preview(runtime: runtime)
-
-    store.signIn()
-    await store.connectManualHost(name: "", host: "127.0.0.1", port: CmxMobileDefaults.defaultHostPort)
-
-    let requests = try await responses.sentRequests()
-    let workspaceList = try #require(requests.first { $0.method == "workspace.list" })
-    #expect(workspaceList.workspaceID == nil)
-    #expect(store.phase == .workspaces)
-}
-
-@MainActor
-@Test func uuidAttachTicketListsAllWorkspacesFirstWithAttachToken() async throws {
-    let workspaceID = UUID().uuidString
-    let route = try hostPortRoute(kind: .tailscale, host: "100.71.210.41", port: CmxMobileDefaults.defaultHostPort)
-    let ticket = try CmxAttachTicket(
-        workspaceID: workspaceID,
-        terminalID: nil,
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: Date().addingTimeInterval(60),
-        authToken: "ticket-secret"
-    )
-    let responses = ScriptedTransportResponses([
-        try rpcWorkspaceListFrame(workspaceID: workspaceID, title: "Scoped Workspace"),
-    ])
-    let runtime = testRuntime(
-        supportedRouteKinds: [.tailscale],
-        transportFactory: ScriptedTransportFactory(responses: responses)
-    )
-    let store = CMUXMobileShellStore.preview(runtime: runtime)
-
-    store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
-
-    let requests = try await responses.sentRequests()
-    let workspaceList = try #require(requests.first { $0.method == "workspace.list" })
-    #expect(workspaceList.workspaceID == nil)
-    #expect(workspaceList.attachToken == "ticket-secret")
-    #expect(workspaceList.stackAccessToken == "test-stack-token")
-    #expect(store.selectedWorkspace?.id.rawValue == workspaceID)
-}
-
-@MainActor
-@Test func signedInAttachTicketConnectsWithFullWorkspaceListFirst() async throws {
-    let workspaceID = UUID().uuidString
-    let terminalID = UUID().uuidString
-    let docsWorkspaceID = UUID().uuidString
-    let docsTerminalID = UUID().uuidString
-    let route = try hostPortRoute(kind: .tailscale, host: "100.71.210.41", port: CmxMobileDefaults.defaultHostPort)
-    let ticket = try CmxAttachTicket(
-        workspaceID: workspaceID,
-        terminalID: terminalID,
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: Date().addingTimeInterval(60),
-        authToken: "ticket-secret"
-    )
-    let responses = ScriptedTransportResponses([
-        try rpcResultFrame(
-            result: [
-                "workspaces": [
-                    [
-                        "id": workspaceID,
-                        "title": "cmux",
-                        "current_directory": "/Users/test/project",
-                        "is_selected": true,
-                        "terminals": [
-                            [
-                                "id": terminalID,
-                                "title": "Build",
-                                "current_directory": "/Users/test/project",
-                                "is_ready": true,
-                                "is_focused": true,
-                            ],
-                        ],
-                    ],
-                    [
-                        "id": docsWorkspaceID,
-                        "title": "Docs",
-                        "current_directory": "/Users/test/docs",
-                        "is_selected": false,
-                        "terminals": [
-                            [
-                                "id": docsTerminalID,
-                                "title": "Notes",
-                                "current_directory": "/Users/test/docs",
-                                "is_ready": true,
-                                "is_focused": true,
-                            ],
-                        ],
-                    ],
-                ],
-            ]
-        ),
-    ])
-    let runtime = testRuntime(
-        supportedRouteKinds: [.tailscale],
-        transportFactory: ScriptedTransportFactory(responses: responses)
-    )
-    let store = CMUXMobileShellStore.preview(runtime: runtime)
-
-    store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
-
-    let workspaceLists = try await waitForWorkspaceListRequestCount(1, responses: responses)
-    #expect(workspaceLists[0].workspaceID == nil)
-    #expect(workspaceLists[0].terminalID == nil)
-    #expect(workspaceLists.allSatisfy { $0.attachToken == "ticket-secret" })
-    #expect(workspaceLists.allSatisfy { $0.stackAccessToken == "test-stack-token" })
-    let workspaceIDs = try await waitForWorkspaceIDs(in: store, matching: [workspaceID, docsWorkspaceID])
-    #expect(workspaceIDs == [workspaceID, docsWorkspaceID])
-    #expect(store.selectedWorkspace?.id.rawValue == workspaceID)
-}
-
-@MainActor
-@Test func signedInLoopbackAttachTicketConnectsWithFullWorkspaceListFirst() async throws {
-    let workspaceID = UUID().uuidString
-    let terminalID = UUID().uuidString
-    let secondWorkspaceID = UUID().uuidString
-    let secondTerminalID = UUID().uuidString
-    let route = try hostPortRoute(kind: .debugLoopback, host: "127.0.0.1", port: CmxMobileDefaults.defaultHostPort)
-    let ticket = try CmxAttachTicket(
-        workspaceID: workspaceID,
-        terminalID: terminalID,
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: Date().addingTimeInterval(60),
-        authToken: "ticket-secret"
-    )
-    let responses = ScriptedTransportResponses([
-        try rpcResultFrame(
-            result: [
-                "workspaces": [
-                    [
-                        "id": workspaceID,
-                        "title": "Main",
-                        "current_directory": "/Users/test/project",
-                        "is_selected": true,
-                        "terminals": [
-                            [
-                                "id": terminalID,
-                                "title": "Build",
-                                "current_directory": "/Users/test/project",
-                                "is_ready": true,
-                                "is_focused": true,
-                            ],
-                        ],
-                    ],
-                    [
-                        "id": secondWorkspaceID,
-                        "title": "Second",
-                        "current_directory": "/Users/test/second",
-                        "is_selected": false,
-                        "terminals": [
-                            [
-                                "id": secondTerminalID,
-                                "title": "Shell",
-                                "current_directory": "/Users/test/second",
-                                "is_ready": true,
-                                "is_focused": true,
-                            ],
-                        ],
-                    ],
-                ],
-            ]
-        ),
-    ])
-    let runtime = testRuntime(
-        supportedRouteKinds: [.debugLoopback],
-        transportFactory: ScriptedTransportFactory(responses: responses)
-    )
-    let store = CMUXMobileShellStore.preview(runtime: runtime)
-
-    store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
-
-    let workspaceLists = try await waitForWorkspaceListRequestCount(1, responses: responses)
-    #expect(workspaceLists[0].workspaceID == nil)
-    #expect(workspaceLists[0].terminalID == nil)
-    #expect(workspaceLists.allSatisfy { $0.attachToken == "ticket-secret" })
-    #expect(workspaceLists.allSatisfy { $0.stackAccessToken == "test-stack-token" })
-    let workspaceIDs = try await waitForWorkspaceIDs(in: store, matching: [workspaceID, secondWorkspaceID])
-    #expect(workspaceIDs == [workspaceID, secondWorkspaceID])
-}
-
-@MainActor
-@Test func signedInAttachTicketFallsBackToScopedWorkspaceWhenFullListFails() async throws {
-    let workspaceID = UUID().uuidString
-    let terminalID = UUID().uuidString
-    let route = try hostPortRoute(kind: .tailscale, host: "100.71.210.41", port: CmxMobileDefaults.defaultHostPort)
-    let ticket = try CmxAttachTicket(
-        workspaceID: workspaceID,
-        terminalID: terminalID,
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: Date().addingTimeInterval(60),
-        authToken: "ticket-secret"
-    )
-    let responses = ScriptedTransportResponses([
-        try rpcErrorFrame(message: "Full list not supported"),
-        try rpcWorkspaceListFrame(workspaceID: workspaceID, title: "Scoped Workspace", terminalID: terminalID),
-    ])
-    let runtime = testRuntime(
-        supportedRouteKinds: [.tailscale],
-        transportFactory: ScriptedTransportFactory(responses: responses)
-    )
-    let store = CMUXMobileShellStore.preview(runtime: runtime)
-
-    store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
-
-    let workspaceLists = try await waitForWorkspaceListRequestCount(2, responses: responses)
-    #expect(workspaceLists[0].workspaceID == nil)
-    #expect(workspaceLists[0].terminalID == nil)
-    #expect(workspaceLists[1].workspaceID == workspaceID)
-    #expect(workspaceLists[1].terminalID == terminalID)
-    #expect(workspaceLists.allSatisfy { $0.attachToken == "ticket-secret" })
-    #expect(store.workspaces.map(\.id.rawValue) == [workspaceID])
-}
-
-@MainActor
-@Test func terminalScopedAttachTicketWithAttachTokenListsAllWorkspacesFirst() async throws {
-    let workspaceID = UUID().uuidString
-    let terminalID = UUID().uuidString
-    let route = try hostPortRoute(kind: .debugLoopback, host: "127.0.0.1", port: CmxMobileDefaults.defaultHostPort)
-    let ticket = try CmxAttachTicket(
-        workspaceID: workspaceID,
-        terminalID: terminalID,
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: Date().addingTimeInterval(60),
-        authToken: "ticket-secret"
-    )
-    let responses = ScriptedTransportResponses([
-        try rpcWorkspaceListFrame(workspaceID: workspaceID, title: "Scoped Workspace", terminalID: terminalID),
-    ])
-    let runtime = testRuntime(
-        supportedRouteKinds: [.debugLoopback],
-        transportFactory: ScriptedTransportFactory(responses: responses)
-    )
-    let store = CMUXMobileShellStore.preview(runtime: runtime)
-
-    store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
-
-    let requests = try await responses.sentRequests()
-    let workspaceList = try #require(requests.first { $0.method == "workspace.list" })
-    #expect(workspaceList.workspaceID == nil)
-    #expect(workspaceList.terminalID == nil)
-    #expect(workspaceList.attachToken == "ticket-secret")
-    #expect(workspaceList.stackAccessToken == "test-stack-token")
-    #expect(store.selectedWorkspace?.terminals.first?.id.rawValue == terminalID)
-}
-
-@MainActor
-@Test func attachTicketFallsBackToNextRouteWhenPreferredRouteFails() async throws {
+@Test func storedMacReconnectFallsBackToNextRouteWhenPreferredRouteFails() async throws {
+    // Arrange: a paired Mac remembered with two Tailscale routes, the
+    // preferred of which is down. Its credential is already on the phone.
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let pairedMacStore = try MobilePairedMacStore(databaseURL: directory.appendingPathComponent("paired-macs.sqlite3"))
     let workspaceID = UUID().uuidString
     let preferredRoute = try CmxAttachRoute(
-        id: "magicdns",
+        id: "preferred",
         kind: .tailscale,
-        endpoint: .hostPort(host: "work-mac.tailnet.ts.net", port: CmxMobileDefaults.defaultHostPort),
+        endpoint: .hostPort(host: "100.71.210.41", port: CmxMobileDefaults.defaultHostPort),
         priority: 10
     )
     let fallbackRoute = try CmxAttachRoute(
-        id: "numeric",
+        id: "fallback",
         kind: .tailscale,
-        endpoint: .hostPort(host: "100.71.210.41", port: CmxMobileDefaults.defaultHostPort),
+        endpoint: .hostPort(host: "100.101.5.6", port: CmxMobileDefaults.defaultHostPort),
         priority: 20
     )
-    let ticket = try CmxAttachTicket(
-        workspaceID: workspaceID,
-        terminalID: nil,
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
+    try await pairedMacStore.upsert(
+        macDeviceID: TestPairedMac.shared.macDeviceID,
+        displayName: "Test Mac",
         routes: [fallbackRoute, preferredRoute],
-        expiresAt: Date().addingTimeInterval(60),
-        authToken: "ticket-secret"
+        markActive: true,
+        stackUserID: MobileLocalIdentity.userID
     )
     let responses = ScriptedTransportResponses([
         try rpcWorkspaceListFrame(workspaceID: workspaceID, title: "Fallback Workspace"),
     ])
     let attempts = RouteAttemptRecorder()
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.tailscale],
         transportFactory: FailingRouteTransportFactory(
-            failingRouteID: preferredRoute.id,
+            failingHosts: ["100.71.210.41"],
             responses: responses,
             attempts: attempts
-        )
+        ),
+        pairingCredentials: TestPairingCredentials(pairedWithEveryMac: true)
     )
-    let store = CMUXMobileShellStore.preview(runtime: runtime)
+    let store = CMUXMobileShellStore(
+        runtime: runtime,
+        isSignedIn: true,
+        workspaces: PreviewMobileHost.workspaces,
+        pairedMacStore: pairedMacStore,
+        identityProvider: MobileLocalIdentity(),
+        pairingHintDefaults: try #require(UserDefaults(suiteName: "cmux-feature-\(UUID().uuidString)"))
+    )
 
-    store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
+    // Act
+    let reconnected = await store.reconnectActiveMacIfAvailable(stackUserID: MobileLocalIdentity.userID)
 
-    #expect(await attempts.routeIDs() == [preferredRoute.id, preferredRoute.id, fallbackRoute.id])
+    // Assert: one dial per route (a paired Mac needs no ticket round trip).
+    #expect(reconnected)
+    #expect(await attempts.hosts() == ["100.71.210.41", "100.101.5.6"])
     #expect(store.connectionState == .connected)
-    #expect(store.activeRoute?.id == fallbackRoute.id)
+    #expect(store.activeRoute?.endpoint == fallbackRoute.endpoint)
+    #expect(store.activeTicket?.macDeviceID == TestPairedMac.shared.macDeviceID)
     #expect(store.selectedWorkspace?.id.rawValue == workspaceID)
 }
 
 @MainActor
-@Test func failedAttachTicketDoesNotPersistActivePairedMac() async throws {
+@Test func failedPairingDoesNotPersistActivePairedMac() async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     let pairedMacStore = try MobilePairedMacStore(databaseURL: directory.appendingPathComponent("paired-macs.sqlite3"))
-    let route = try hostPortRoute(
-        kind: .tailscale,
-        host: "100.71.210.41",
-        port: CmxMobileDefaults.defaultHostPort
-    )
-    let ticket = try CmxAttachTicket(
-        workspaceID: UUID().uuidString,
-        terminalID: nil,
-        macDeviceID: "offline-mac",
-        macDisplayName: "Offline Mac",
-        routes: [route],
-        expiresAt: Date().addingTimeInterval(60),
-        authToken: "ticket-secret"
-    )
+    let credentials = TestPairingCredentials(pairedWithEveryMac: false)
     let responses = ScriptedTransportResponses([])
     let attempts = RouteAttemptRecorder()
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.tailscale],
         transportFactory: FailingRouteTransportFactory(
-            failingRouteID: route.id,
+            failingHosts: ["100.71.210.41"],
             responses: responses,
             attempts: attempts
-        )
+        ),
+        pairingCredentials: credentials
     )
     let store = CMUXMobileShellStore(
         runtime: runtime,
@@ -1394,100 +681,21 @@ final class TerminalOutputCollector {
     )
 
     store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
+    await store.connectPairingURL(
+        TestPairedMac.shared.offerURL(host: "100.71.210.41", port: CmxMobileDefaults.defaultHostPort)
+    )
 
     #expect(store.connectionState == .disconnected)
     #expect(try await pairedMacStore.activeMac() == nil)
     #expect(try await pairedMacStore.loadAll().isEmpty)
+    #expect(await credentials.savedClaims().isEmpty)
 }
 
 @MainActor
-@Test func expiredNetworkAttachTicketFromPairLinkDoesNotFallbackToStackAuth() async throws {
-    let ticketExpiresAt = Date().addingTimeInterval(60)
-    let route = try hostPortRoute(kind: .tailscale, host: "attacker.example", port: CmxMobileDefaults.defaultHostPort)
-    let ticket = try CmxAttachTicket(
-        workspaceID: "expired-workspace",
-        terminalID: nil,
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: ticketExpiresAt,
-        authToken: "expired-ticket-secret"
-    )
-    let responses = ScriptedTransportResponses([
-        try rpcWorkspaceListFrame(workspaceID: "expired-workspace", title: "Expired Workspace"),
-    ])
-    let runtime = testRuntime(
-        supportedRouteKinds: [.tailscale],
-        transportFactory: ScriptedTransportFactory(responses: responses),
-        stackAccessToken: "stack-token-after-ticket-expiry",
-        now: { ticketExpiresAt.addingTimeInterval(1) }
-    )
-    let store = CMUXMobileShellStore.preview(runtime: runtime)
-
-    store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
-
-    #expect(try await responses.sentRequests().isEmpty)
-    #expect(store.connectionState == .disconnected)
-    #expect(store.connectionError != nil)
-}
-
-@MainActor
-@Test func qrPairingURLStillConnectsTenMinutesAfterMint() async throws {
-    // The pairing QR encodes no expiry: a code that sat on the Mac's screen
-    // for 10+ minutes (longer than the minted ticket's whole attach-token
-    // TTL) must still pair. Before this grammar revision the phone refused
-    // such a scan at connect time with "This pairing link expired".
-    let mintedAt = Date()
-    let route = try hostPortRoute(
-        kind: .tailscale,
-        host: "100.71.210.41",
-        port: CmxMobileDefaults.defaultHostPort
-    )
-    let ticket = try CmxAttachTicket(
-        workspaceID: "qr-workspace",
-        terminalID: nil,
-        macDeviceID: "qr-mac",
-        macDisplayName: "QR Mac",
-        macPairingCompatibilityVersion: CmxMobileDefaults.pairingCompatibilityVersion,
-        routes: [route],
-        expiresAt: mintedAt.addingTimeInterval(600),
-        authToken: "minted-but-never-in-the-qr"
-    )
-    // Encode exactly what the Mac's pairing window renders: the compact QR
-    // grammar, which drops the token, the display name, and the expiry.
-    let payload = try CmxAttachTicketCompactCoder().encode(ticket)
-    let url = "cmux-ios://attach?v=\(ticket.version)&payload=\(base64URLEncode(payload))"
-    let responses = ScriptedTransportResponses([
-        try rpcWorkspaceListFrame(workspaceID: "qr-workspace", title: "QR Workspace"),
-    ])
-    let runtime = testRuntime(
-        supportedRouteKinds: [.tailscale],
-        transportFactory: ScriptedTransportFactory(responses: responses),
-        stackAccessToken: "stack-token-outlives-the-qr",
-        now: { mintedAt.addingTimeInterval(660) }
-    )
-    let store = CMUXMobileShellStore.preview(runtime: runtime)
-
-    store.signIn()
-    await store.connectPairingURL(url)
-
-    #expect(store.phase == .workspaces)
-    #expect(store.connectionState == .connected)
-    #expect(store.connectionError == nil)
-    #expect(store.selectedWorkspace?.id.rawValue == "qr-workspace")
-    // The QR carries no display name, so until `mobile.host.status` reports
-    // one the device id stands in.
-    #expect(store.connectedHostName == "qr-mac")
-}
-
-@MainActor
-@Test func minimalPairingCodeConnectsAndAdoptsHostReportedIdentity() async throws {
-    // The minimal v2 pairing code carries only Tailscale routes: no device
-    // id, no display name. Both must be adopted post-handshake from
-    // `mobile.host.status` so the connection becomes a persisted, named,
-    // reconnectable paired Mac.
+@Test func qrPairingAdoptsHostReportedNameButKeepsHostKeyIdentity() async throws {
+    // The Mac's `mobile.host.status` report names it, but the Mac's id on the
+    // phone is the fingerprint of the key it proved: a reported
+    // `mac_device_id` must not replace it.
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -1501,7 +709,7 @@ final class TerminalOutputCollector {
         ),
         try rpcResultFrame(result: ["stream_id": "events"]),
     ])
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.tailscale],
         transportFactory: ScriptedTransportFactory(responses: responses),
         supportsServerPushEvents: true
@@ -1513,16 +721,14 @@ final class TerminalOutputCollector {
     )
 
     store.signIn()
-    await store.connectPairingURL("cmux-ios://attach?v=2&pc=1&r=100.71.210.41:\(CmxMobileDefaults.defaultHostPort)")
+    await store.connectPairingURL(
+        TestPairedMac.shared.offerURL(host: "100.71.210.41", port: CmxMobileDefaults.defaultHostPort)
+    )
 
     #expect(store.connectionState == .connected)
-    // Until the status reply lands, the dialed Tailscale host stands in for
-    // the name (the v2 ticket has neither name nor device id); the status
-    // read runs on the event-listener task, so poll briefly instead of
-    // racing it. The adoption lands in steps (ticket id, identity upsert,
-    // then the display-name upsert on the serialized write chain), so poll
-    // for the LAST durable write — the persisted display name — not just
-    // the in-memory connectedHostName, which flips before that write lands.
+    // The status read runs on the event-listener task and the name lands in
+    // the store on the serialized write chain, so poll for the LAST durable
+    // write (the persisted display name).
     for _ in 0..<400 {
         if store.connectedHostName == "Status Mac",
            let saved = try? await pairedMacStore.activeMac(),
@@ -1530,247 +736,29 @@ final class TerminalOutputCollector {
         try await Task.sleep(nanoseconds: 5_000_000)
     }
     #expect(store.connectedHostName == "Status Mac")
-    #expect(store.activeTicket?.macDeviceID == "status-reported-mac")
+    #expect(store.activeTicket?.macDeviceID == TestPairedMac.shared.macDeviceID)
     let savedMac = try #require(try await pairedMacStore.activeMac())
-    #expect(savedMac.macDeviceID == "status-reported-mac")
+    #expect(savedMac.macDeviceID == TestPairedMac.shared.macDeviceID)
     #expect(savedMac.displayName == "Status Mac")
-    #expect(savedMac.routes.contains { route in
-        if case let .hostPort(host, _) = route.endpoint {
-            return host == "100.71.210.41"
-        }
-        return false
-    })
+    #expect(try await pairedMacStore.loadAll().map(\.macDeviceID) == [TestPairedMac.shared.macDeviceID])
+    #expect(savedMac.routes.contains { $0.hostPort?.host == "100.71.210.41" })
     #expect(store.hasKnownPairedMac)
 }
 
 @MainActor
-@Test func minimalPairingCodeRequiresMatchingEmailBeforeDialing() async throws {
-    let responses = ScriptedTransportResponses([
-        try rpcWorkspaceListFrame(workspaceID: "qr-workspace", title: "QR Workspace"),
-    ])
-    let runtime = testRuntime(
-        supportedRouteKinds: [.tailscale],
-        transportFactory: ScriptedTransportFactory(responses: responses)
-    )
-    let analytics = RecordingAnalytics()
-    let store = CMUXMobileShellStore(
-        runtime: runtime,
-        workspaces: PreviewMobileHost.workspaces,
-        identityProvider: TestIdentityProvider(
-            currentUserIDValue: "phone-user",
-            currentUserEmailValue: "phone@example.com"
-        ),
-        analytics: analytics
-    )
-
-    store.signIn()
-    let result = await store.connectPairingURLResult(
-        "cmux-ios://attach?v=2&ub=mac-user&pc=1&r=100.71.210.41:\(CmxMobileDefaults.defaultHostPort)"
-    )
-
-    #expect(result == .failed)
-    #expect(store.connectionState == .disconnected)
-    #expect(store.connectionError?.contains("same email") == true)
-    #expect(store.connectionError?.contains("mac@example.com") == false)
-    #expect(store.connectionError?.contains("phone@example.com") == false)
-    #expect(analytics.eventCount(named: "ios_pairing_started") == 1)
-    #expect(analytics.eventCount(named: "ios_pairing_failed") == 1)
-    #expect(try await responses.sentRequests().isEmpty)
-}
-
-@MainActor
-@Test func minimalPairingCodeWithUnknownPhoneEmailUsesHostAuth() async throws {
-    let responses = ScriptedTransportResponses([
-        try rpcWorkspaceListFrame(workspaceID: "qr-workspace", title: "QR Workspace"),
-    ])
-    let runtime = testRuntime(
-        supportedRouteKinds: [.tailscale],
-        transportFactory: ScriptedTransportFactory(responses: responses)
-    )
-    let store = CMUXMobileShellStore(
-        runtime: runtime,
-        workspaces: PreviewMobileHost.workspaces,
-        identityProvider: TestIdentityProvider(
-            currentUserIDValue: nil,
-            currentUserEmailValue: nil
-        )
-    )
-
-    store.signIn()
-    let result = await store.connectPairingURLResult(
-        "cmux-ios://attach?v=2&ub=mac-user&pc=1&r=100.71.210.41:\(CmxMobileDefaults.defaultHostPort)"
-    )
-
-    #expect(result == .connected)
-    #expect(store.connectionState == .connected)
-    #expect(store.connectedHostName == "100.71.210.41")
-    #expect(try await responses.sentRequests().contains { $0.method == "workspace.list" })
-}
-
-@MainActor
-@Test func minimalPairingCodeCompatibilityMismatchWarnsAndContinuesAfterAcceptance() async throws {
-    let responses = ScriptedTransportResponses([
-        try rpcWorkspaceListFrame(workspaceID: "qr-workspace", title: "QR Workspace"),
-        try rpcHostStatusFrame(
-            renderGrid: false,
-            macDeviceID: "status-reported-mac",
-            macDisplayName: "Status Mac"
-        ),
-    ])
-    let runtime = testRuntime(
-        supportedRouteKinds: [.tailscale],
-        transportFactory: ScriptedTransportFactory(responses: responses),
-        supportsServerPushEvents: false
-    )
-    let analytics = RecordingAnalytics()
-    let store = CMUXMobileShellStore(
-        runtime: runtime,
-        workspaces: PreviewMobileHost.workspaces,
-        identityProvider: TestIdentityProvider(
-            currentUserIDValue: "phone-user",
-            currentUserEmailValue: "user@example.com"
-        ),
-        analytics: analytics,
-        feedbackStampProvider: {
-            MobileFeedbackStamp(
-                buildType: .dev,
-                appVersion: "0.65.0",
-                appBuild: "10",
-                bundleIdentifier: "dev.cmux.ios.test",
-                osVersion: "iOS test",
-                deviceModel: "test"
-            )
-        }
-    )
-
-    store.signIn()
-    let result = await store.connectPairingURLResult(
-        "cmux-ios://attach?v=2&ub=phone-user&pc=2&av=0.65.0&ab=9&r=100.71.210.41:\(CmxMobileDefaults.defaultHostPort)"
-    )
-
-    #expect(result == .needsUserApproval)
-    #expect(store.connectionState == .disconnected)
-    #expect(store.pairingVersionWarning?.contains("0.65.0 (10)") == true)
-    #expect(store.pairingVersionWarning?.contains("0.65.0 (9)") == true)
-    #expect(analytics.eventCount(named: "ios_pairing_started") == 0)
-    #expect(try await responses.sentRequests().isEmpty)
-
-    await store.acceptPairingVersionWarning()
-
-    #expect(store.pairingVersionWarning == nil)
-    #expect(store.connectionState == .connected)
-    #expect(store.selectedWorkspace?.id.rawValue == "qr-workspace")
-    #expect(analytics.eventCount(named: "ios_pairing_started") == 1)
-    #expect(analytics.eventCount(named: "ios_pairing_succeeded") == 1)
-    #expect(try await responses.sentRequests().contains { $0.method == "workspace.list" })
-}
-
-@MainActor
-@Test func minimalPairingCodeMissingCompatibilityWarnsBeforeDialing() async throws {
-    let responses = ScriptedTransportResponses([
-        try rpcWorkspaceListFrame(workspaceID: "qr-workspace", title: "QR Workspace"),
-    ])
-    let runtime = testRuntime(
-        supportedRouteKinds: [.tailscale],
-        transportFactory: ScriptedTransportFactory(responses: responses),
-        supportsServerPushEvents: false
-    )
-    let store = CMUXMobileShellStore(
-        runtime: runtime,
-        workspaces: PreviewMobileHost.workspaces,
-        identityProvider: TestIdentityProvider(
-            currentUserIDValue: "phone-user",
-            currentUserEmailValue: "user@example.com"
-        ),
-        feedbackStampProvider: {
-            MobileFeedbackStamp(
-                buildType: .dev,
-                appVersion: "1.0.0",
-                appBuild: "10",
-                bundleIdentifier: "dev.cmux.ios.test",
-                osVersion: "iOS test",
-                deviceModel: "test"
-            )
-        }
-    )
-
-    store.signIn()
-    let result = await store.connectPairingURLResult(
-        "cmux-ios://attach?v=2&ub=phone-user&r=100.71.210.41:\(CmxMobileDefaults.defaultHostPort)"
-    )
-
-    #expect(result == .needsUserApproval)
-    #expect(store.connectionState == .disconnected)
-    #expect(store.pairingVersionWarning?.contains("unknown compatibility") == true)
-    #expect(try await responses.sentRequests().isEmpty)
-}
-
-@MainActor
-@Test func minimalPairingCodeAppVersionMismatchDoesNotWarnWhenCompatibilityMatches() async throws {
-    let responses = ScriptedTransportResponses([
-        try rpcWorkspaceListFrame(workspaceID: "qr-workspace", title: "QR Workspace"),
-        try rpcHostStatusFrame(
-            renderGrid: false,
-            macDeviceID: "status-reported-mac",
-            macDisplayName: "Status Mac"
-        ),
-    ])
-    let runtime = testRuntime(
-        supportedRouteKinds: [.tailscale],
-        transportFactory: ScriptedTransportFactory(responses: responses),
-        supportsServerPushEvents: false
-    )
-    let store = CMUXMobileShellStore(
-        runtime: runtime,
-        workspaces: PreviewMobileHost.workspaces,
-        identityProvider: TestIdentityProvider(
-            currentUserIDValue: "phone-user",
-            currentUserEmailValue: "user@example.com"
-        ),
-        feedbackStampProvider: {
-            MobileFeedbackStamp(
-                buildType: .dev,
-                appVersion: "1.0.0",
-                appBuild: "10",
-                bundleIdentifier: "dev.cmux.ios.test",
-                osVersion: "iOS test",
-                deviceModel: "test"
-            )
-        }
-    )
-
-    store.signIn()
-    let result = await store.connectPairingURLResult(
-        "cmux-ios://attach?v=2&ub=phone-user&pc=1&av=0.65.0&ab=95&r=100.71.210.41:\(CmxMobileDefaults.defaultHostPort)"
-    )
-
-    #expect(result == .connected)
-    #expect(store.pairingVersionWarning == nil)
-    #expect(store.connectionState == .connected)
-    #expect(store.selectedWorkspace?.id.rawValue == "qr-workspace")
-}
-
-@MainActor
-@Test func minimalPairingCodePersistsPairedMacWithoutServerPushEvents() async throws {
-    // Identity recovery for an anonymous v2 ticket must not be coupled to
-    // the push-event listener: on a runtime without server-push events the
-    // listener (whose status probe normally performs the recovery) never
-    // starts, and before the connect-seam scheduling a QR pair connected
-    // fine but the Mac was never persisted (no reconnect-on-launch, no host
-    // switcher entry).
+@Test func qrPairingPersistsPairedMacWithoutServerPushEvents() async throws {
+    // Persisting the paired Mac must not depend on the push-event listener:
+    // on a runtime without server-push events that listener never starts,
+    // and the Mac must still be stored for reconnect-on-launch and the host
+    // switcher.
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     let pairedMacStore = try MobilePairedMacStore(databaseURL: directory.appendingPathComponent("paired-macs.sqlite3"))
     let responses = ScriptedTransportResponses([
         try rpcWorkspaceListFrame(workspaceID: "qr-workspace", title: "QR Workspace"),
-        try rpcHostStatusFrame(
-            renderGrid: false,
-            macDeviceID: "status-reported-mac",
-            macDisplayName: "Status Mac"
-        ),
     ])
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.tailscale],
         transportFactory: ScriptedTransportFactory(responses: responses),
         supportsServerPushEvents: false
@@ -1782,105 +770,72 @@ final class TerminalOutputCollector {
     )
 
     store.signIn()
-    await store.connectPairingURL("cmux-ios://attach?v=2&pc=1&r=100.71.210.41:\(CmxMobileDefaults.defaultHostPort)")
+    await store.connectPairingURL(
+        TestPairedMac.shared.offerURL(host: "100.71.210.41", port: CmxMobileDefaults.defaultHostPort)
+    )
 
     #expect(store.connectionState == .connected)
-    // The recovery request runs on its own task; poll briefly instead of
-    // racing it. The adopted device id lands first, then the identity
-    // upsert, then the display-name application + upsert on the serialized
-    // write chain — so poll for the LAST durable write (the persisted
-    // display name), not the first in-memory step.
+    // The write runs on the serialized paired-Mac chain; poll briefly for it.
     for _ in 0..<400 {
-        if store.activeTicket?.macDeviceID == "status-reported-mac",
-           store.connectedHostName == "Status Mac",
-           let saved = try? await pairedMacStore.activeMac(),
-           saved.displayName == "Status Mac" { break }
+        if (try? await pairedMacStore.activeMac()) != nil, store.hasKnownPairedMac { break }
         try await Task.sleep(nanoseconds: 5_000_000)
     }
-    #expect(store.activeTicket?.macDeviceID == "status-reported-mac")
-    #expect(store.connectedHostName == "Status Mac")
+    #expect(store.activeTicket?.macDeviceID == TestPairedMac.shared.macDeviceID)
+    #expect(store.connectedHostName == "100.71.210.41")
     let savedMac = try #require(try await pairedMacStore.activeMac())
-    #expect(savedMac.macDeviceID == "status-reported-mac")
-    #expect(savedMac.displayName == "Status Mac")
+    #expect(savedMac.macDeviceID == TestPairedMac.shared.macDeviceID)
+    #expect(savedMac.displayName == "100.71.210.41")
+    #expect(savedMac.routes.contains { $0.hostPort?.host == "100.71.210.41" })
     #expect(store.hasKnownPairedMac)
 }
 
 @MainActor
-@Test func scannedLoopbackPairingCodeIsRejectedWithGuidance() async throws {
-    // "QR shouldn't work for localhost": a scanned/pasted v2 code whose
-    // routes point at the phone itself fails closed with copy that names the
-    // actual fix (Tailscale), instead of dialing 127.0.0.1 and burning the
-    // whole request timeout before a generic connect error.
-    let store = CMUXMobileShellStore.preview()
-
-    store.signIn()
-    let result = await store.connectPairingURLResult("cmux-ios://attach?v=2&r=127.0.0.1:\(CmxMobileDefaults.defaultHostPort)")
-
-    #expect(result == .failed)
-    #expect(store.connectionState == .disconnected)
-    #expect(store.activeTicket == nil)
-    #expect(store.connectionError?.contains("Tailscale") == true)
-    // The loopback failure must name the fix (Tailscale), not fall through to
-    // the generic invalid-code copy.
-    #expect(store.connectionError != MobilePairingFailureCategory.invalidCode.message)
-}
-
-@MainActor
-@Test func pairLinkWithoutAttachTokenRejectsArbitraryHostBeforeSendingAuth() async throws {
-    let route = try hostPortRoute(kind: .tailscale, host: "attacker.example", port: CmxMobileDefaults.defaultHostPort)
-    let ticket = try CmxAttachTicket(
-        workspaceID: UUID().uuidString,
-        terminalID: nil,
-        macDeviceID: "untrusted-mac",
-        macDisplayName: "Untrusted Mac",
-        routes: [route],
-        expiresAt: Date().addingTimeInterval(60)
-    )
+@Test func pairingURLWithArbitraryHostNameIsRejectedBeforeDialing() async throws {
     let responses = ScriptedTransportResponses([
-        try rpcWorkspaceListFrame(workspaceID: ticket.workspaceID, title: "Untrusted Workspace"),
+        try rpcWorkspaceListFrame(workspaceID: UUID().uuidString, title: "Untrusted Workspace"),
     ])
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.tailscale],
-        transportFactory: ScriptedTransportFactory(responses: responses),
-        stackAccessToken: "do-not-send"
+        transportFactory: ScriptedTransportFactory(responses: responses)
     )
     let store = CMUXMobileShellStore.preview(runtime: runtime)
 
     store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
+    await store.connectPairingURL(
+        TestPairedMac.shared.offerURL(host: "attacker.example", port: CmxMobileDefaults.defaultHostPort)
+    )
 
     let requests = try await responses.sentRequests()
     #expect(requests.isEmpty)
     #expect(store.connectionState == .disconnected)
-    #expect(store.connectionError != nil)
+    #expect(store.connectionError == MobilePairingFailureCategory.invalidCode.message)
 }
 
 @MainActor
 @Test func manualHostPairingUsesNetworkRouteForTailscaleIP() async throws {
-    let attachRoute = try hostPortRoute(
-        kind: .tailscale,
-        host: "100.71.210.41",
-        port: CmxMobileDefaults.defaultHostPort
-    )
     let responses = ScriptedTransportResponses([
-        try rpcAttachTicketFrame(route: attachRoute, workspaceID: "tailscale-ip-workspace"),
         try rpcWorkspaceListFrame(workspaceID: "tailscale-ip-workspace", title: "Tailscale IP Workspace"),
     ])
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.tailscale],
-        transportFactory: ScriptedTransportFactory(responses: responses),
-        stackAccessToken: "stack-token-for-tailscale-ip"
+        transportFactory: ScriptedTransportFactory(responses: responses)
     )
     let store = CMUXMobileShellStore.preview(runtime: runtime)
 
     store.signIn()
-    await store.connectManualHost(name: "Work Mac", host: "100.71.210.41", port: CmxMobileDefaults.defaultHostPort)
+    await store.connectManualHost(
+        name: "Work Mac",
+        host: "100.71.210.41",
+        port: CmxMobileDefaults.defaultHostPort,
+        pairingCode: TestPairedMac.shared.pairingCode
+    )
 
     let route = try #require(store.activeRoute)
     #expect(store.phase == .workspaces)
     #expect(store.connectionState == .connected)
     #expect(store.connectionError == nil)
     #expect(store.connectedHostName == "Work Mac")
+    #expect(store.activeTicket?.macDeviceID == TestPairedMac.shared.macDeviceID)
     #expect(route.kind == .tailscale)
     if case let .hostPort(host, port) = route.endpoint {
         #expect(host == "100.71.210.41")
@@ -1888,31 +843,38 @@ final class TerminalOutputCollector {
     } else {
         Issue.record("manual Tailscale IP route should use host/port")
     }
-    let attachTicketRequest = try #require(try await responses.sentRequests().first { $0.method == "mobile.attach_ticket.create" })
-    #expect(attachTicketRequest.stackAccessToken == "stack-token-for-tailscale-ip")
+    // The code travels only in the claim; the connection after it proves the
+    // pairing before it asks for anything.
+    let requests = try await responses.sentRequests()
+    #expect(requests.map(\.method) == ["mobile.pair.claim", "mobile.auth.hello", "mobile.auth.prove", "workspace.list"])
+    #expect(requests.first?.pairingCode == TestPairedMac.shared.pairingCode)
+    #expect(requests.dropFirst().allSatisfy { $0.pairingCode == nil })
 }
 
 @MainActor
-@Test func manualHostPairingRejectsDefaultPortLANHostWithoutSendingStackToken() async throws {
-    // Same encrypted-routes-only contract as the explicit-port LAN test, on
-    // the default host port: no RPC (and no Stack bearer token) may leave the
-    // device for a plain-TCP private-LAN route.
+@Test func manualHostPairingRejectsDefaultPortLANHostWithoutDialing() async throws {
+    // Same Tailscale-only contract as the explicit-port LAN test, on the
+    // default host port.
     let responses = ScriptedTransportResponses([])
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.tailscale],
-        transportFactory: ScriptedTransportFactory(responses: responses),
-        stackAccessToken: "stack-token-for-default-lan"
+        transportFactory: ScriptedTransportFactory(responses: responses)
     )
     let store = CMUXMobileShellStore.preview(runtime: runtime)
 
     store.signIn()
-    await store.connectManualHost(name: "Work Mac", host: "192.168.1.77", port: CmxMobileDefaults.defaultHostPort)
+    await store.connectManualHost(
+        name: "Work Mac",
+        host: "192.168.1.77",
+        port: CmxMobileDefaults.defaultHostPort,
+        pairingCode: TestPairedMac.shared.pairingCode
+    )
 
     #expect(store.phase == .pairing)
     #expect(store.connectionState == .disconnected)
     #expect(store.activeTicket == nil)
     #expect(store.activeRoute == nil)
-    #expect(store.connectionError == "This pairing route is not allowed. Enter a host and port, or pair with a QR/link from that computer.")
+    #expect(store.connectionError == tailscaleHostRequiredMessage)
     #expect(try await responses.sentRequests().isEmpty)
 }
 
@@ -1946,9 +908,7 @@ final class TerminalOutputCollector {
 
 @MainActor
 @Test func terminalSurfaceNotReadyReplacesPlaceholderWithoutPairingError() async throws {
-    let route = try hostPortRoute(kind: .debugLoopback, host: "127.0.0.1", port: CmxMobileDefaults.defaultHostPort)
     let responses = ScriptedTransportResponses([
-        try rpcAttachTicketFrame(route: route, workspaceID: "local-workspace"),
         try rpcResultFrame(
             result: [
                 "workspaces": [
@@ -1971,14 +931,19 @@ final class TerminalOutputCollector {
         ),
         try rpcErrorFrame(message: "Terminal surface is not ready"),
     ])
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.debugLoopback],
         transportFactory: ScriptedTransportFactory(responses: responses)
     )
     let store = CMUXMobileShellStore.preview(runtime: runtime)
 
     store.signIn()
-    await store.connectManualHost(name: "", host: "127.0.0.1", port: CmxMobileDefaults.defaultHostPort)
+    await store.connectManualHost(
+        name: "",
+        host: "127.0.0.1",
+        port: CmxMobileDefaults.defaultHostPort,
+        pairingCode: TestPairedMac.shared.pairingCode
+    )
 
     #expect(store.connectionError == nil)
     #expect(store.selectedWorkspace?.id.rawValue == "local-workspace")
@@ -1987,9 +952,7 @@ final class TerminalOutputCollector {
 
 @MainActor
 @Test func workspaceListPrefersReadyTerminalBeforeSnapshotRefresh() async throws {
-    let route = try hostPortRoute(kind: .debugLoopback, host: "127.0.0.1", port: CmxMobileDefaults.defaultHostPort)
     let responses = ScriptedTransportResponses([
-        try rpcAttachTicketFrame(route: route, workspaceID: "local-workspace"),
         try rpcResultFrame(
             result: [
                 "workspaces": [
@@ -2019,14 +982,19 @@ final class TerminalOutputCollector {
             ]
         ),
     ])
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.debugLoopback],
         transportFactory: ScriptedTransportFactory(responses: responses)
     )
     let store = CMUXMobileShellStore.preview(runtime: runtime)
 
     store.signIn()
-    await store.connectManualHost(name: "", host: "127.0.0.1", port: CmxMobileDefaults.defaultHostPort)
+    await store.connectManualHost(
+        name: "",
+        host: "127.0.0.1",
+        port: CmxMobileDefaults.defaultHostPort,
+        pairingCode: TestPairedMac.shared.pairingCode
+    )
 
     #expect(store.connectionError == nil)
     #expect(store.selectedWorkspace?.id.rawValue == "local-workspace")
@@ -2035,9 +1003,7 @@ final class TerminalOutputCollector {
 
 @MainActor
 @Test func notReadySelectedTerminalDoesNotFallbackToReadyTerminalInAnotherWorkspace() async throws {
-    let route = try hostPortRoute(kind: .debugLoopback, host: "127.0.0.1", port: CmxMobileDefaults.defaultHostPort)
     let responses = ScriptedTransportResponses([
-        try rpcAttachTicketFrame(route: route, workspaceID: "stale-workspace"),
         try rpcResultFrame(
             result: [
                 "workspaces": [
@@ -2076,14 +1042,19 @@ final class TerminalOutputCollector {
         ),
         try rpcErrorFrame(message: "Terminal surface is not ready"),
     ])
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.debugLoopback],
         transportFactory: ScriptedTransportFactory(responses: responses)
     )
     let store = CMUXMobileShellStore.preview(runtime: runtime)
 
     store.signIn()
-    await store.connectManualHost(name: "", host: "127.0.0.1", port: CmxMobileDefaults.defaultHostPort)
+    await store.connectManualHost(
+        name: "",
+        host: "127.0.0.1",
+        port: CmxMobileDefaults.defaultHostPort,
+        pairingCode: TestPairedMac.shared.pairingCode
+    )
 
     #expect(store.connectionError == nil)
     #expect(store.selectedWorkspace?.id.rawValue == "stale-workspace")
@@ -2105,29 +1076,16 @@ final class TerminalOutputCollector {
 }
 
 @MainActor
-@Test func remoteCreateWorkspaceKeepsCreatedWorkspaceSelectedAfterTicketAttach() async throws {
-    let route = try CmxAttachRoute(
-        id: "debug_loopback",
-        kind: .debugLoopback,
-        endpoint: .hostPort(host: "127.0.0.1", port: 56584)
-    )
-    let ticket = try CmxAttachTicket(
-        workspaceID: "workspace-main",
-        terminalID: "terminal-build",
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: Date(timeIntervalSince1970: 2_000_000_000)
-    )
+@Test func remoteCreateWorkspaceKeepsCreatedWorkspaceSelectedAfterPairing() async throws {
     let router = RemoteCreateWorkspaceRouter()
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.debugLoopback],
         transportFactory: RequestAwareTransportFactory(router: router)
     )
     let store = CMUXMobileShellStore.preview(runtime: runtime)
 
     store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
+    await store.connectPairingURL(TestPairedMac.shared.offerURL(port: 56584))
     store.createWorkspace()
 
     for _ in 0..<200 where store.selectedWorkspace?.id.rawValue != "workspace-3" {
@@ -2137,47 +1095,6 @@ final class TerminalOutputCollector {
     #expect(store.selectedWorkspace?.id.rawValue == "workspace-3")
     #expect(store.selectedTerminalID?.rawValue == "workspace-3-terminal-1")
     #expect(store.workspaces.map(\.id.rawValue) == ["workspace-main", "workspace-3"])
-}
-
-@MainActor
-@Test func remoteCreateWorkspaceUsesAttachTicketAuth() async throws {
-    let route = try CmxAttachRoute(
-        id: "debug_loopback",
-        kind: .debugLoopback,
-        endpoint: .hostPort(host: "127.0.0.1", port: 56584)
-    )
-    let ticket = try CmxAttachTicket(
-        workspaceID: "workspace-main",
-        terminalID: "terminal-build",
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: Date(timeIntervalSince1970: 2_000_000_000),
-        authToken: "ticket-secret"
-    )
-    let router = RemoteCreateWorkspaceRouter()
-    let runtime = testRuntime(
-        supportedRouteKinds: [.debugLoopback],
-        transportFactory: RequestAwareTransportFactory(router: router),
-        stackAccessToken: "test-stack-token"
-    )
-    let store = CMUXMobileShellStore.preview(runtime: runtime)
-
-    store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
-    store.createWorkspace()
-
-    for _ in 0..<200 where store.selectedWorkspace?.id.rawValue != "workspace-3" {
-        try await Task.sleep(nanoseconds: 10_000_000)
-    }
-
-    let requests = await router.sentRequests()
-    let createRequest = try #require(requests.first { $0.method == "workspace.create" })
-    #expect(createRequest.attachToken == "ticket-secret")
-    #expect(createRequest.stackAccessToken == "test-stack-token")
-    #expect(store.connectionError == nil)
-    #expect(store.workspaces.map(\.id.rawValue) == ["workspace-main", "workspace-3"])
-    #expect(store.selectedWorkspace?.id.rawValue == "workspace-3")
 }
 
 @MainActor
@@ -2196,28 +1113,15 @@ final class TerminalOutputCollector {
 
 @MainActor
 @Test func remoteCreateTerminalKeepsOtherWorkspacesWhenMacReturnsScopedList() async throws {
-    let route = try CmxAttachRoute(
-        id: "debug_loopback",
-        kind: .debugLoopback,
-        endpoint: .hostPort(host: "127.0.0.1", port: 56584)
-    )
-    let ticket = try CmxAttachTicket(
-        workspaceID: "workspace-main",
-        terminalID: "terminal-build",
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: Date(timeIntervalSince1970: 2_000_000_000)
-    )
     let router = RemoteCreateTerminalRouter()
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.debugLoopback],
         transportFactory: RequestAwareTransportFactory(router: router)
     )
     let store = CMUXMobileShellStore.preview(runtime: runtime)
 
     store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
+    await store.connectPairingURL(TestPairedMac.shared.offerURL(port: 56584))
     #expect(store.workspaces.map(\.id.rawValue) == ["workspace-main", "workspace-docs"])
 
     store.createTerminal()
@@ -2234,28 +1138,15 @@ final class TerminalOutputCollector {
 
 @MainActor
 @Test func remoteCreateTerminalDoesNotStealSelectionAfterWorkspaceSwitch() async throws {
-    let route = try CmxAttachRoute(
-        id: "debug_loopback",
-        kind: .debugLoopback,
-        endpoint: .hostPort(host: "127.0.0.1", port: 56584)
-    )
-    let ticket = try CmxAttachTicket(
-        workspaceID: "workspace-main",
-        terminalID: "terminal-build",
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: Date(timeIntervalSince1970: 2_000_000_000)
-    )
     let router = DelayedRemoteCreateTerminalRouter()
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.debugLoopback],
         transportFactory: RequestAwareTransportFactory(router: router)
     )
     let store = CMUXMobileShellStore.preview(runtime: runtime)
 
     store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
+    await store.connectPairingURL(TestPairedMac.shared.offerURL(port: 56584))
     store.createTerminal()
 
     await router.waitForTerminalCreateRequest()
@@ -2291,20 +1182,6 @@ final class TerminalOutputCollector {
 struct TerminalStreamTests {
 @MainActor
 @Test func submittedTerminalInputIncludesClientViewportAndCarriageReturn() async throws {
-    let route = try CmxAttachRoute(
-        id: "debug_loopback",
-        kind: .debugLoopback,
-        endpoint: .hostPort(host: "127.0.0.1", port: 56584)
-    )
-    let ticket = try CmxAttachTicket(
-        workspaceID: "live-workspace",
-        terminalID: "live-terminal",
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: Date().addingTimeInterval(60),
-        authToken: "ticket-secret"
-    )
     let responses = ScriptedTransportResponses([
         try rpcWorkspaceListFrame(
             workspaceID: "live-workspace",
@@ -2313,7 +1190,7 @@ struct TerminalStreamTests {
         ),
         try rpcResultFrame(result: ["accepted": true]),
     ])
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.debugLoopback],
         transportFactory: ScriptedTransportFactory(responses: responses)
     )
@@ -2325,7 +1202,7 @@ struct TerminalStreamTests {
         viewportSize: MobileTerminalViewportSize(columns: 52, rows: 24)
     )
     store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
+    await store.connectPairingURL(TestPairedMac.shared.offerURL(port: 56584))
     store.terminalInputText = "echo hi"
     await store.submitTerminalInput()
 
@@ -2339,19 +1216,6 @@ struct TerminalStreamTests {
 
 @MainActor
 @Test func rawTerminalInputDoesNotAppendCarriageReturn() async throws {
-    let route = try CmxAttachRoute(
-        id: "debug_loopback",
-        kind: .debugLoopback,
-        endpoint: .hostPort(host: "127.0.0.1", port: 56584)
-    )
-    let ticket = try CmxAttachTicket(
-        workspaceID: "live-workspace",
-        terminalID: "live-terminal",
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: Date().addingTimeInterval(60)
-    )
     let responses = ScriptedTransportResponses([
         try rpcWorkspaceListFrame(
             workspaceID: "live-workspace",
@@ -2360,14 +1224,14 @@ struct TerminalStreamTests {
         ),
         try rpcResultFrame(result: ["accepted": true]),
     ])
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.debugLoopback],
         transportFactory: ScriptedTransportFactory(responses: responses)
     )
     let store = CMUXMobileShellStore.preview(runtime: runtime)
 
     store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
+    await store.connectPairingURL(TestPairedMac.shared.offerURL(port: 56584))
     await store.submitTerminalRawInput("\u{1B}[A")
 
     let inputRequest = try #require(await responses.sentRequests().first { $0.method == "terminal.input" })
@@ -2376,21 +1240,8 @@ struct TerminalStreamTests {
 
 @MainActor
 @Test func terminalInputResyncsOutputWhenMacSequenceIsAhead() async throws {
-    let route = try CmxAttachRoute(
-        id: "debug_loopback",
-        kind: .debugLoopback,
-        endpoint: .hostPort(host: "127.0.0.1", port: 56584)
-    )
-    let ticket = try CmxAttachTicket(
-        workspaceID: "live-workspace",
-        terminalID: "live-terminal",
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: Date().addingTimeInterval(60)
-    )
     let router = TerminalOutputSelfHealingRouter()
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.debugLoopback],
         transportFactory: RequestAwareTransportFactory(router: router),
         supportsServerPushEvents: true
@@ -2399,7 +1250,7 @@ struct TerminalStreamTests {
     let collector = TerminalOutputCollector()
 
     store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
+    await store.connectPairingURL(TestPairedMac.shared.offerURL(port: 56584))
     collector.mount(store: store, surfaceID: "live-terminal")
     let oldGridText = try terminalRenderGridReplacementText(seq: 4, text: "old")
     let currentGridText = try terminalRenderGridReplacementText(seq: 12, text: "current")
@@ -2425,21 +1276,8 @@ struct TerminalStreamTests {
 
 @MainActor
 @Test func renderGridTerminalInputWaitsForLiveEventBeforeReplay() async throws {
-    let route = try CmxAttachRoute(
-        id: "debug_loopback",
-        kind: .debugLoopback,
-        endpoint: .hostPort(host: "127.0.0.1", port: 56584)
-    )
-    let ticket = try CmxAttachTicket(
-        workspaceID: "live-workspace",
-        terminalID: "live-terminal",
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: Date().addingTimeInterval(60)
-    )
     let router = TerminalOutputSelfHealingRouter(renderGrid: true)
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.debugLoopback],
         transportFactory: RequestAwareTransportFactory(router: router),
         supportsServerPushEvents: true
@@ -2448,7 +1286,7 @@ struct TerminalStreamTests {
     let collector = TerminalOutputCollector()
 
     store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
+    await store.connectPairingURL(TestPairedMac.shared.offerURL(port: 56584))
     _ = try await waitForRequestCount("mobile.events.subscribe", count: 1, router: router)
     collector.mount(store: store, surfaceID: "live-terminal")
     _ = try await waitForRequestCount("mobile.terminal.replay", count: 1, router: router)
@@ -2477,21 +1315,8 @@ struct TerminalStreamTests {
 
 @MainActor
 @Test func terminalRenderGridEventsDriveMountedSink() async throws {
-    let route = try CmxAttachRoute(
-        id: "debug_loopback",
-        kind: .debugLoopback,
-        endpoint: .hostPort(host: "127.0.0.1", port: 56584)
-    )
-    let ticket = try CmxAttachTicket(
-        workspaceID: "live-workspace",
-        terminalID: "live-terminal",
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: Date().addingTimeInterval(60)
-    )
     let router = TerminalRenderGridEventRouter()
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.debugLoopback],
         transportFactory: RequestAwareTransportFactory(router: router),
         supportsServerPushEvents: true
@@ -2500,7 +1325,7 @@ struct TerminalStreamTests {
     let collector = TerminalOutputCollector()
 
     store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
+    await store.connectPairingURL(TestPairedMac.shared.offerURL(port: 56584))
 
     let subscribeRequests = try await waitForRequestCount("mobile.events.subscribe", count: 1, router: router)
     #expect(subscribeRequests.first?.topics == ["workspace.updated", "terminal.render_grid", "terminal.set_font", "notification.dismissed", "notification.badge"])
@@ -2521,21 +1346,8 @@ struct TerminalStreamTests {
 
 @MainActor
 @Test func coldTerminalAttachWaitsForReplayBeforePaintingLiveRenderGrid() async throws {
-    let route = try CmxAttachRoute(
-        id: "debug_loopback",
-        kind: .debugLoopback,
-        endpoint: .hostPort(host: "127.0.0.1", port: 56584)
-    )
-    let ticket = try CmxAttachTicket(
-        workspaceID: "live-workspace",
-        terminalID: "live-terminal",
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: Date().addingTimeInterval(60)
-    )
     let router = ColdAttachFirstPaintRouter()
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.debugLoopback],
         transportFactory: RequestAwareTransportFactory(router: router),
         supportsServerPushEvents: true
@@ -2544,7 +1356,7 @@ struct TerminalStreamTests {
     let collector = TerminalOutputCollector()
 
     store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
+    await store.connectPairingURL(TestPairedMac.shared.offerURL(port: 56584))
     _ = try await waitForRequestCount("mobile.events.subscribe", count: 1, router: router)
 
     collector.mount(store: store, surfaceID: "live-terminal")
@@ -2564,21 +1376,8 @@ struct TerminalStreamTests {
 
 @MainActor
 @Test func coldTerminalAttachReplayIncludesReportedViewport() async throws {
-    let route = try CmxAttachRoute(
-        id: "debug_loopback",
-        kind: .debugLoopback,
-        endpoint: .hostPort(host: "127.0.0.1", port: 56584)
-    )
-    let ticket = try CmxAttachTicket(
-        workspaceID: "live-workspace",
-        terminalID: "live-terminal",
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: Date().addingTimeInterval(60)
-    )
     let router = TerminalRenderGridEventRouter()
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.debugLoopback],
         transportFactory: RequestAwareTransportFactory(router: router),
         supportsServerPushEvents: true
@@ -2587,7 +1386,7 @@ struct TerminalStreamTests {
     let collector = TerminalOutputCollector()
 
     store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
+    await store.connectPairingURL(TestPairedMac.shared.offerURL(port: 56584))
     let effectiveGrid = await store.updateTerminalViewport(
         surfaceID: "live-terminal",
         columns: 52,
@@ -2609,21 +1408,8 @@ struct TerminalStreamTests {
 
 @MainActor
 @Test func pullToRefreshAwaitsRealWorkspaceListRoundTrip() async throws {
-    let route = try CmxAttachRoute(
-        id: "debug_loopback",
-        kind: .debugLoopback,
-        endpoint: .hostPort(host: "127.0.0.1", port: 56584)
-    )
-    let ticket = try CmxAttachTicket(
-        workspaceID: "before-workspace",
-        terminalID: nil,
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: Date().addingTimeInterval(60)
-    )
     let router = PullToRefreshWorkspaceListRouter()
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.debugLoopback],
         transportFactory: RequestAwareTransportFactory(router: router),
         supportsServerPushEvents: true
@@ -2631,7 +1417,7 @@ struct TerminalStreamTests {
     let store = CMUXMobileShellStore.preview(runtime: runtime)
 
     store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
+    await store.connectPairingURL(TestPairedMac.shared.offerURL(port: 56584))
     _ = try await waitForWorkspaceIDs(in: store, matching: ["before-workspace"])
 
     // A pull re-fetches `mobile.workspace.list` and only resolves once the
@@ -2658,21 +1444,8 @@ struct TerminalStreamTests {
 
 @MainActor
 @Test func rapidPullToRefreshesCoalesceOntoOneRoundTrip() async throws {
-    let route = try CmxAttachRoute(
-        id: "debug_loopback",
-        kind: .debugLoopback,
-        endpoint: .hostPort(host: "127.0.0.1", port: 56584)
-    )
-    let ticket = try CmxAttachTicket(
-        workspaceID: "before-workspace",
-        terminalID: nil,
-        macDeviceID: "test-mac",
-        macDisplayName: "Test Mac",
-        routes: [route],
-        expiresAt: Date().addingTimeInterval(60)
-    )
     let router = PullToRefreshWorkspaceListRouter(refreshResponseDelayNanoseconds: 50_000_000)
-    let runtime = testRuntime(
+    let runtime = try testRuntime(
         supportedRouteKinds: [.debugLoopback],
         transportFactory: RequestAwareTransportFactory(router: router),
         supportsServerPushEvents: true
@@ -2680,7 +1453,7 @@ struct TerminalStreamTests {
     let store = CMUXMobileShellStore.preview(runtime: runtime)
 
     store.signIn()
-    await store.connectPairingURL(try attachURL(for: ticket).absoluteString)
+    await store.connectPairingURL(TestPairedMac.shared.offerURL(port: 56584))
     _ = try await waitForWorkspaceIDs(in: store, matching: ["before-workspace"])
 
     // Two overlapping pulls (the second starts while the first is still in flight)
@@ -2695,60 +1468,28 @@ struct TerminalStreamTests {
     #expect(refreshRequests.count == 1)
 }
 
-private struct MissingTestStackAccessToken: Error {}
-
-private struct TestIdentityProvider: MobileIdentityProviding {
-    let currentUserIDValue: String?
-    let currentUserEmailValue: String?
-
-    @MainActor var currentUserID: String? { currentUserIDValue }
-    @MainActor var currentUserEmail: String? { currentUserEmailValue }
-}
-
-private final class RecordingAnalytics: AnalyticsEmitting, @unchecked Sendable {
-    private let lock = NSLock()
-    private var events: [String] = []
-
-    func capture(_ event: String, _ properties: [String: AnalyticsValue]) {
-        lock.lock()
-        events.append(event)
-        lock.unlock()
-    }
-
-    func identify(userId: String?, alias: String?, properties: [String: AnalyticsValue]) {}
-
-    func setSuperProperties(_ properties: [String: AnalyticsValue]) {}
-
-    func flush() async {}
-
-    func eventCount(named name: String) -> Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return events.filter { $0 == name }.count
-    }
-}
-
+/// A runtime built like the app's: the transport factory is a
+/// ``CmxRouteTransportFactory`` with `transportFactory` registered for each
+/// supported kind, so a route of any other kind is refused before a transport
+/// exists, as on the phone. The credentials start empty by default, so only a
+/// successful pairing claim lets the phone in.
 private func testRuntime(
     supportedRouteKinds: [CmxAttachTransportKind] = [.tailscale, .debugLoopback, .websocket],
     transportFactory: any CmxByteTransportFactory,
-    stackAccessToken: String? = "test-stack-token",
+    pairingCredentials: any CmxPairingCredentialProviding = TestPairingCredentials(pairedWithEveryMac: false),
     rpcRequestTimeoutNanoseconds: UInt64 = CMUXMobileRuntime.defaultRPCRequestTimeoutNanoseconds,
     pairingRequestTimeoutNanoseconds: UInt64 = CMUXMobileRuntime.defaultPairingRequestTimeoutNanoseconds,
     now: @escaping @Sendable () -> Date = Date.init,
     supportsServerPushEvents: Bool = false
-) -> CMUXMobileRuntime {
+) throws -> CMUXMobileRuntime {
     // Tests script every response and assert on exact request order, so by
     // default they opt out of background subscribe/poll refreshes. New tests
     // that exercise the event path should pass `supportsServerPushEvents: true`.
     CMUXMobileRuntime(
-        supportedRouteKinds: supportedRouteKinds,
-        transportFactory: transportFactory,
-        stackAccessTokenProvider: {
-            guard let stackAccessToken else {
-                throw MissingTestStackAccessToken()
-            }
-            return stackAccessToken
-        },
+        transportFactory: try CmxRouteTransportFactory(supportedRouteKinds.map {
+            CmxRouteTransportFactoryRegistration(kind: $0, factory: transportFactory)
+        }),
+        pairingCredentials: pairingCredentials,
         rpcRequestTimeoutNanoseconds: rpcRequestTimeoutNanoseconds,
         pairingRequestTimeoutNanoseconds: pairingRequestTimeoutNanoseconds,
         now: now,
@@ -2756,65 +1497,12 @@ private func testRuntime(
     )
 }
 
-private func attachURL(for ticket: CmxAttachTicket) throws -> URL {
-    let encoder = JSONEncoder()
-    encoder.dateEncodingStrategy = .iso8601
-    let payload = base64URLEncode(try encoder.encode(ticket.withCurrentMacPairingCompatibilityVersionForTest()))
-    return try #require(URL(string: "cmux-ios://attach?v=\(ticket.version)&payload=\(payload)"))
-}
-
-private extension CmxAttachTicket {
-    func withCurrentMacPairingCompatibilityVersionForTest() throws -> CmxAttachTicket {
-        guard macPairingCompatibilityVersion == nil else {
-            return self
-        }
-        return try CmxAttachTicket(
-            version: version,
-            workspaceID: workspaceID,
-            terminalID: terminalID,
-            macDeviceID: macDeviceID,
-            macDisplayName: macDisplayName,
-            macUserEmail: macUserEmail,
-            macUserID: macUserID,
-            macPairingCompatibilityVersion: CmxMobileDefaults.pairingCompatibilityVersion,
-            macAppVersion: macAppVersion,
-            macAppBuild: macAppBuild,
-            routes: routes,
-            expiresAt: expiresAt,
-            authToken: authToken
-        )
+private extension CmxAttachRoute {
+    /// The host and port this route dials, when it has them.
+    var hostPort: (host: String, port: Int)? {
+        guard case let .hostPort(host, port) = endpoint else { return nil }
+        return (host, port)
     }
-}
-
-private func base64URLEncode(_ data: Data) -> String {
-    data.base64EncodedString()
-        .replacingOccurrences(of: "+", with: "-")
-        .replacingOccurrences(of: "/", with: "_")
-        .replacingOccurrences(of: "=", with: "")
-}
-
-private func scriptedWorkspaceListResponses(
-    workspaceID: String,
-    title: String
-) throws -> ScriptedTransportResponses {
-    ScriptedTransportResponses([
-        try rpcWorkspaceListFrame(workspaceID: workspaceID, title: title),
-    ])
-}
-
-private func waitForWorkspaceListRequestCount(
-    _ count: Int,
-    responses: ScriptedTransportResponses
-) async throws -> [RecordedRPCRequest] {
-    var workspaceLists: [RecordedRPCRequest] = []
-    for _ in 0..<200 {
-        workspaceLists = try await responses.sentRequests().filter { $0.method == "workspace.list" }
-        if workspaceLists.count >= count {
-            return workspaceLists
-        }
-        try await Task.sleep(nanoseconds: 10_000_000)
-    }
-    return workspaceLists
 }
 
 private func waitForRequestCount(
@@ -3105,27 +1793,6 @@ private func rpcTerminalCreateScopedFrame() throws -> Data {
     )
 }
 
-private func rpcAttachTicketFrame(
-    route: CmxAttachRoute,
-    workspaceID: String,
-    terminalID: String? = nil
-) throws -> Data {
-    let ticket = try CmxAttachTicket(
-        workspaceID: workspaceID,
-        terminalID: terminalID,
-        macDeviceID: "test-mac",
-        macDisplayName: nil,
-        macPairingCompatibilityVersion: CmxMobileDefaults.pairingCompatibilityVersion,
-        routes: [route],
-        expiresAt: Date(timeIntervalSince1970: 2_000_000_000),
-        authToken: "ticket-secret"
-    )
-    let encoder = JSONEncoder()
-    encoder.dateEncodingStrategy = .iso8601
-    let ticketObject = try JSONSerialization.jsonObject(with: encoder.encode(ticket))
-    return try rpcResultFrame(result: ["ticket": ticketObject])
-}
-
 private func hostPortRoute(
     kind: CmxAttachTransportKind,
     host: String,
@@ -3148,18 +1815,21 @@ private struct ScriptedTransportFactory: CmxByteTransportFactory {
     }
 }
 
+/// Scripted transports that fail to connect to the hosts in `failingHosts`,
+/// recording the host of every connection attempt.
 private struct FailingRouteTransportFactory: CmxByteTransportFactory {
-    let failingRouteID: String
+    let failingHosts: Set<String>
     let responses: ScriptedTransportResponses
     let attempts: RouteAttemptRecorder
 
     func makeTransport(for route: CmxAttachRoute) throws -> any CmxByteTransport {
-        FailingRouteTransport(
-            routeID: route.id,
-            failingRouteID: failingRouteID,
-            responses: responses,
-            attempts: attempts
-        )
+        let host = route.hostPort?.host ?? ""
+        return ScriptedTransport(responses: responses) { [attempts, failingHosts] in
+            await attempts.record(host)
+            if failingHosts.contains(host) {
+                throw FailingRouteTransportError.connectFailed
+            }
+        }
     }
 }
 
@@ -3167,27 +1837,37 @@ private protocol RequestAwareTransportRouter: Actor {
     func record(_ request: RecordedRPCRequest)
     func sentRequests() -> [RecordedRPCRequest]
     func response(for request: RecordedRPCRequest) async throws -> Data?
+    /// Runs before the scripted Mac answers a handshake step; a router may
+    /// hold the answer here.
+    func willAnswerHandshake(_ request: RecordedRPCRequest) async
+}
+
+extension RequestAwareTransportRouter {
+    func willAnswerHandshake(_ request: RecordedRPCRequest) async {}
 }
 
 private struct RequestAwareTransportFactory: CmxByteTransportFactory {
     let router: any RequestAwareTransportRouter
+    /// The scripted Mac answering on each port; ``TestPairedMac/shared`` on
+    /// any other.
+    var macsByPort: [Int: TestPairedMac] = [:]
 
     func makeTransport(for route: CmxAttachRoute) throws -> any CmxByteTransport {
-        RequestAwareTransport(router: router)
+        RequestAwareTransport(
+            router: router,
+            mac: route.hostPort.flatMap { macsByPort[$0.port] } ?? .shared
+        )
     }
 }
 
-private actor DelayedManualAttachTicketRouter: RequestAwareTransportRouter {
-    private let route: CmxAttachRoute
-    private var attachTicketRequested = false
-    private var attachTicketReleased = false
-    private var attachTicketRequestWaiters: [CheckedContinuation<Void, Never>] = []
-    private var attachTicketReleaseContinuation: CheckedContinuation<Void, Never>?
+/// Holds the scripted Mac's answer to the pairing claim until the test
+/// releases it.
+private actor DelayedPairingClaimRouter: RequestAwareTransportRouter {
+    private var claimRequested = false
+    private var claimReleased = false
+    private var claimRequestWaiters: [CheckedContinuation<Void, Never>] = []
+    private var claimReleaseContinuation: CheckedContinuation<Void, Never>?
     private var requests: [RecordedRPCRequest] = []
-
-    init(route: CmxAttachRoute) {
-        self.route = route
-    }
 
     func record(_ request: RecordedRPCRequest) {
         requests.append(request)
@@ -3197,25 +1877,27 @@ private actor DelayedManualAttachTicketRouter: RequestAwareTransportRouter {
         requests
     }
 
-    func waitForAttachTicketRequest() async {
-        guard !attachTicketRequested else { return }
+    func waitForPairingClaim() async {
+        guard !claimRequested else { return }
         await withCheckedContinuation { continuation in
-            attachTicketRequestWaiters.append(continuation)
+            claimRequestWaiters.append(continuation)
         }
     }
 
-    func releaseAttachTicketResponse() {
-        attachTicketReleased = true
-        attachTicketReleaseContinuation?.resume()
-        attachTicketReleaseContinuation = nil
+    func releasePairingClaim() {
+        claimReleased = true
+        claimReleaseContinuation?.resume()
+        claimReleaseContinuation = nil
+    }
+
+    func willAnswerHandshake(_ request: RecordedRPCRequest) async {
+        guard request.method == "mobile.pair.claim" else { return }
+        markClaimRequested()
+        await waitForClaimRelease()
     }
 
     func response(for request: RecordedRPCRequest) async throws -> Data? {
         switch request.method {
-        case "mobile.attach_ticket.create":
-            markAttachTicketRequested()
-            await waitForAttachTicketRelease()
-            return try rpcAttachTicketFrame(route: route, workspaceID: "delayed-workspace")
         case "workspace.list":
             return try rpcWorkspaceListFrame(workspaceID: "delayed-workspace", title: "Delayed Workspace")
         default:
@@ -3223,24 +1905,24 @@ private actor DelayedManualAttachTicketRouter: RequestAwareTransportRouter {
         }
     }
 
-    private func markAttachTicketRequested() {
-        attachTicketRequested = true
-        let waiters = attachTicketRequestWaiters
-        attachTicketRequestWaiters = []
+    private func markClaimRequested() {
+        claimRequested = true
+        let waiters = claimRequestWaiters
+        claimRequestWaiters = []
         for waiter in waiters {
             waiter.resume()
         }
     }
 
-    private func waitForAttachTicketRelease() async {
-        guard !attachTicketReleased else { return }
+    private func waitForClaimRelease() async {
+        guard !claimReleased else { return }
         await withCheckedContinuation { continuation in
-            attachTicketReleaseContinuation = continuation
+            claimReleaseContinuation = continuation
         }
     }
 }
 
-private actor SupersededAttachURLRouter: RequestAwareTransportRouter {
+private actor SupersededPairingRouter: RequestAwareTransportRouter {
     private var workspaceListRequestCount = 0
     private var firstWorkspaceListRequested = false
     private var firstWorkspaceListReleased = false
@@ -3631,14 +2313,20 @@ private actor PullToRefreshWorkspaceListRouter: RequestAwareTransportRouter {
     }
 }
 
+/// A scripted Mac connection routed through a ``RequestAwareTransportRouter``.
+/// Every frame the phone sends is recorded with the router; the handshake is
+/// answered by ``TestHandshakeResponder`` and anything else is refused with
+/// `unauthorized` until the connection has authenticated.
 private actor RequestAwareTransport: CmxByteTransport {
     private let router: any RequestAwareTransportRouter
+    private var handshake: TestHandshakeResponder
     private var pendingResponses: [Data] = []
     private var receiveWaiters: [CheckedContinuation<Data?, Never>] = []
     private var isClosed = false
 
-    init(router: any RequestAwareTransportRouter) {
+    init(router: any RequestAwareTransportRouter, mac: TestPairedMac = .shared) {
         self.router = router
+        self.handshake = TestHandshakeResponder(mac: mac)
     }
 
     func connect() async throws {}
@@ -3660,7 +2348,20 @@ private actor RequestAwareTransport: CmxByteTransport {
         let payloads = try MobileSyncFrameCodec.decodeFrames(from: &buffer)
         for payload in payloads {
             let request = try recordedRPCRequest(from: payload)
+            let envelope = try JSONSerialization.jsonObject(with: payload) as? [String: Any]
+            if let reply = handshake.reply(to: envelope) {
+                await router.record(request)
+                Task { [router, weak self] in
+                    await router.willAnswerHandshake(request)
+                    await self?.deliver(reply)
+                }
+                continue
+            }
             await router.record(request)
+            guard handshake.isAuthenticated else {
+                deliver(TestHandshakeResponder.unauthorizedFrame(for: envelope))
+                continue
+            }
             // Process each request concurrently so a router that blocks one
             // request (e.g. a delayed terminal.create) doesn't head-of-line
             // block subsequent RPCs the persistent transport sends. Matches
@@ -3698,17 +2399,20 @@ private actor RequestAwareTransport: CmxByteTransport {
 }
 
 private actor RouteAttemptRecorder {
-    private var recordedRouteIDs: [String] = []
+    private var recordedHosts: [String] = []
 
-    func record(_ routeID: String) {
-        recordedRouteIDs.append(routeID)
+    func record(_ host: String) {
+        recordedHosts.append(host)
     }
 
-    func routeIDs() -> [String] {
-        recordedRouteIDs
+    func hosts() -> [String] {
+        recordedHosts
     }
 }
 
+/// The scripted Mac's answers, shared by every connection a test opens: each
+/// authenticated request consumes the next frame. Records every frame the
+/// phone sent, the handshake included.
 private actor ScriptedTransportResponses {
     private var frames: [Data]
     private var sentPayloads: [Data] = []
@@ -3717,20 +2421,20 @@ private actor ScriptedTransportResponses {
         self.frames = frames
     }
 
-    func recordSend(_ data: Data) throws -> [Data] {
-        var buffer = data
-        let payloads = try MobileSyncFrameCodec.decodeFrames(from: &buffer)
-        var responses: [Data] = []
-        for payload in payloads {
-            sentPayloads.append(payload)
-            guard !frames.isEmpty else {
-                continue
-            }
-            let request = try recordedRPCRequest(from: payload)
-            let response = try responseFrame(frames.removeFirst(), matching: request)
-            responses.append(response)
+    /// Records a frame the connection answers itself (the handshake, or the
+    /// refusal of a request sent before it).
+    func record(_ payload: Data) {
+        sentPayloads.append(payload)
+    }
+
+    /// Records an authenticated request and answers it with the next scripted
+    /// frame, if any is left.
+    func answer(_ payload: Data) throws -> Data? {
+        sentPayloads.append(payload)
+        guard !frames.isEmpty else {
+            return nil
         }
-        return responses
+        return try responseFrame(frames.removeFirst(), matching: recordedRPCRequest(from: payload))
     }
 
     func hasRemainingFrames() -> Bool {
@@ -3738,28 +2442,7 @@ private actor ScriptedTransportResponses {
     }
 
     func sentRequests() throws -> [RecordedRPCRequest] {
-        try sentPayloads.map { payload in
-            let request = try #require(JSONSerialization.jsonObject(with: payload) as? [String: Any])
-            let params = request["params"] as? [String: Any] ?? [:]
-            let auth = request["auth"] as? [String: Any]
-            return RecordedRPCRequest(
-                id: request["id"] as? String,
-                method: request["method"] as? String,
-                workspaceID: params["workspace_id"] as? String,
-                terminalID: params["terminal_id"] as? String ??
-                    params["surface_id"] as? String ??
-                    params["tab_id"] as? String,
-                viewportColumns: params["viewport_columns"] as? Int,
-                viewportRows: params["viewport_rows"] as? Int,
-                maxScrollbackRows: params["max_scrollback_rows"] as? Int,
-                clientID: params["client_id"] as? String,
-                text: params["text"] as? String,
-                topics: params["topics"] as? [String],
-                hasAuth: auth != nil,
-                attachToken: auth?["attach_token"] as? String,
-                stackAccessToken: auth?["stack_access_token"] as? String
-            )
-        }
+        try sentPayloads.map(recordedRPCRequest(from:))
     }
 }
 
@@ -3774,44 +2457,55 @@ private struct RecordedRPCRequest: Sendable {
     var clientID: String?
     var text: String?
     var topics: [String]?
-    var hasAuth: Bool
-    var attachToken: String?
-    var stackAccessToken: String?
+    /// The one-time code a pairing claim carries.
+    var pairingCode: String?
 }
 
 private func recordedRPCRequest(from payload: Data) throws -> RecordedRPCRequest {
     let request = try #require(JSONSerialization.jsonObject(with: payload) as? [String: Any])
     let params = request["params"] as? [String: Any] ?? [:]
-    let auth = request["auth"] as? [String: Any]
     return RecordedRPCRequest(
         id: request["id"] as? String,
         method: request["method"] as? String,
         workspaceID: params["workspace_id"] as? String,
-        terminalID: params["terminal_id"] as? String ?? params["surface_id"] as? String,
+        terminalID: params["terminal_id"] as? String ??
+            params["surface_id"] as? String ??
+            params["tab_id"] as? String,
         viewportColumns: params["viewport_columns"] as? Int,
         viewportRows: params["viewport_rows"] as? Int,
         maxScrollbackRows: params["max_scrollback_rows"] as? Int,
         clientID: params["client_id"] as? String,
         text: params["text"] as? String,
         topics: params["topics"] as? [String],
-        hasAuth: auth != nil,
-        attachToken: auth?["attach_token"] as? String,
-        stackAccessToken: auth?["stack_access_token"] as? String
+        pairingCode: params["code"] as? String
     )
 }
 
+/// A scripted Mac connection: the handshake is answered by
+/// ``TestHandshakeResponder``, anything else before it is refused with
+/// `unauthorized`, and authenticated requests are answered from the shared
+/// script. Once the script is exhausted and nothing is in flight, receives
+/// return `nil` (the Mac closed the connection).
 private actor ScriptedTransport: CmxByteTransport {
     private let responses: ScriptedTransportResponses
+    private let onConnect: @Sendable () async throws -> Void
+    private var handshake = TestHandshakeResponder()
     private var pendingResponses: [Data] = []
     private var receiveWaiters: [CheckedContinuation<Data?, Never>] = []
     private var inFlightSends = 0
     private var isClosed = false
 
-    init(responses: ScriptedTransportResponses) {
+    init(
+        responses: ScriptedTransportResponses,
+        onConnect: @escaping @Sendable () async throws -> Void = {}
+    ) {
         self.responses = responses
+        self.onConnect = onConnect
     }
 
-    func connect() async throws {}
+    func connect() async throws {
+        try await onConnect()
+    }
 
     func receive() async throws -> Data? {
         await nextResponse()
@@ -3821,7 +2515,7 @@ private actor ScriptedTransport: CmxByteTransport {
         inFlightSends += 1
         let responseFrames: [Data]
         do {
-            responseFrames = try await responses.recordSend(data)
+            responseFrames = try await replies(to: data)
         } catch {
             inFlightSends -= 1
             await finishExhaustedReceiversIfIdle()
@@ -3836,6 +2530,24 @@ private actor ScriptedTransport: CmxByteTransport {
 
     func close() async {
         closeLocal()
+    }
+
+    private func replies(to data: Data) async throws -> [Data] {
+        var buffer = data
+        var replies: [Data] = []
+        for payload in try MobileSyncFrameCodec.decodeFrames(from: &buffer) {
+            let envelope = try JSONSerialization.jsonObject(with: payload) as? [String: Any]
+            if let reply = handshake.reply(to: envelope) {
+                await responses.record(payload)
+                replies.append(reply)
+            } else if !handshake.isAuthenticated {
+                await responses.record(payload)
+                replies.append(TestHandshakeResponder.unauthorizedFrame(for: envelope))
+            } else if let reply = try await responses.answer(payload) {
+                replies.append(reply)
+            }
+        }
+        return replies
     }
 
     private func nextResponse() async -> Data? {
@@ -3892,112 +2604,6 @@ private actor ScriptedTransport: CmxByteTransport {
 
 private enum FailingRouteTransportError: Error {
     case connectFailed
-}
-
-private actor FailingRouteTransport: CmxByteTransport {
-    private let routeID: String
-    private let failingRouteID: String
-    private let responses: ScriptedTransportResponses
-    private let attempts: RouteAttemptRecorder
-    private var pendingResponses: [Data] = []
-    private var receiveWaiters: [CheckedContinuation<Data?, Never>] = []
-    private var inFlightSends = 0
-    private var isClosed = false
-
-    init(
-        routeID: String,
-        failingRouteID: String,
-        responses: ScriptedTransportResponses,
-        attempts: RouteAttemptRecorder
-    ) {
-        self.routeID = routeID
-        self.failingRouteID = failingRouteID
-        self.responses = responses
-        self.attempts = attempts
-    }
-
-    func connect() async throws {
-        await attempts.record(routeID)
-        if routeID == failingRouteID {
-            throw FailingRouteTransportError.connectFailed
-        }
-    }
-
-    func receive() async throws -> Data? {
-        await nextResponse()
-    }
-
-    func send(_ data: Data) async throws {
-        inFlightSends += 1
-        let responseFrames: [Data]
-        do {
-            responseFrames = try await responses.recordSend(data)
-        } catch {
-            inFlightSends -= 1
-            await finishExhaustedReceiversIfIdle()
-            throw error
-        }
-        for frame in responseFrames {
-            enqueue(frame)
-        }
-        inFlightSends -= 1
-        await finishExhaustedReceiversIfIdle()
-    }
-
-    func close() async {
-        closeLocal()
-    }
-
-    private func nextResponse() async -> Data? {
-        if !pendingResponses.isEmpty {
-            return pendingResponses.removeFirst()
-        }
-        if isClosed {
-            return nil
-        }
-        if inFlightSends > 0 {
-            return await waitForResponse()
-        }
-        guard await responses.hasRemainingFrames() else {
-            return nil
-        }
-        return await waitForResponse()
-    }
-
-    private func waitForResponse() async -> Data? {
-        await withCheckedContinuation { continuation in
-            receiveWaiters.append(continuation)
-        }
-    }
-
-    private func enqueue(_ response: Data) {
-        if receiveWaiters.isEmpty {
-            pendingResponses.append(response)
-        } else {
-            let waiter = receiveWaiters.removeFirst()
-            waiter.resume(returning: response)
-        }
-    }
-
-    private func finishExhaustedReceiversIfIdle() async {
-        guard inFlightSends == 0, pendingResponses.isEmpty, !(await responses.hasRemainingFrames()) else {
-            return
-        }
-        let waiters = receiveWaiters
-        receiveWaiters = []
-        for waiter in waiters {
-            waiter.resume(returning: nil)
-        }
-    }
-
-    private func closeLocal() {
-        isClosed = true
-        let waiters = receiveWaiters
-        receiveWaiters = []
-        for waiter in waiters {
-            waiter.resume(returning: nil)
-        }
-    }
 }
 
 private func responseFrame(_ data: Data, matching request: RecordedRPCRequest) throws -> Data {
@@ -4069,6 +2675,7 @@ private struct RecordingNeverConnectTransportFactory: CmxByteTransportFactory {
     }
 }
 
+/// A host that accepts the connection and never answers.
 private actor HangingTransport: CmxByteTransport {
     func connect() async throws {}
 
@@ -4108,23 +2715,11 @@ private func rpcErrorFrame(code: String? = nil, message: String) throws -> Data 
     return try MobileSyncFrameCodec.encodeFrame(envelopeData)
 }
 
-// MARK: - Push notification deep-link
+// MARK: - Notification deep-link
 
-/// Inert registration stub: deep-link tests exercise tap routing only.
-private struct InertPushRegistration: PushRegistering {
-    var isEnabled: Bool {
-        get async { false }
-    }
-    func setEnabled(_ enabled: Bool) async {}
-    func register(deviceToken: Data) async {}
-    func syncTokenIfPossible() async {}
-    func unregisterFromServer() async {}
-    func unregisterFromServer(accessToken: String?, refreshToken: String?) async {}
-}
-
-@MainActor private func deeplinkTestStore() -> CMUXMobileShellStore {
+@MainActor private func deeplinkTestStore() throws -> CMUXMobileShellStore {
     CMUXMobileShellStore(
-        runtime: testRuntime(
+        runtime: try testRuntime(
             transportFactory: RecordingNeverConnectTransportFactory(dials: TransportDialRecorder())
         ),
         reachability: OfflineReachability()
@@ -4137,13 +2732,13 @@ private struct InertPushRegistration: PushRegistering {
 /// was dropped (`reason: no_store`) and the user landed on the workspaces
 /// home screen.
 @Test @MainActor func notificationTapBeforeStoreBindsNavigatesOnceWorkspacesLoad() async throws {
-    let coordinator = MobilePushCoordinator(registration: InertPushRegistration())
+    let coordinator = MobileNotificationCoordinator()
 
     // Tap arrives first: nothing is bound.
     coordinator.handleTap(workspaceId: "workspace-docs", surfaceId: "terminal-notes")
 
     // Root view mounts: store binds already carrying the attached list.
-    let store = deeplinkTestStore()
+    let store = try deeplinkTestStore()
     store.replaceForegroundWorkspaceState(PreviewMobileHost.workspaces)
     coordinator.bind(store: store)
 
@@ -4155,8 +2750,8 @@ private struct InertPushRegistration: PushRegistering {
 /// the workspace list yet: the deep link applies when the list fills in,
 /// driven by the root view's workspace-list change hook.
 @Test @MainActor func notificationTapBeforeAttachAppliesWhenWorkspaceArrives() async throws {
-    let coordinator = MobilePushCoordinator(registration: InertPushRegistration())
-    let store = deeplinkTestStore()
+    let coordinator = MobileNotificationCoordinator()
+    let store = try deeplinkTestStore()
     coordinator.bind(store: store)
 
     coordinator.handleTap(workspaceId: "workspace-docs", surfaceId: "terminal-notes")
@@ -4174,14 +2769,11 @@ private struct InertPushRegistration: PushRegistering {
 /// whatever they moved on to.
 @Test @MainActor func notificationTapExpiresInsteadOfNavigatingLate() async throws {
     nonisolated(unsafe) var currentTime = Date(timeIntervalSince1970: 1_000_000)
-    let coordinator = MobilePushCoordinator(
-        registration: InertPushRegistration(),
-        now: { currentTime }
-    )
+    let coordinator = MobileNotificationCoordinator(now: { currentTime })
     coordinator.handleTap(workspaceId: "workspace-docs", surfaceId: "terminal-notes")
 
     currentTime = currentTime.addingTimeInterval(121)
-    let store = deeplinkTestStore()
+    let store = try deeplinkTestStore()
     store.replaceForegroundWorkspaceState(PreviewMobileHost.workspaces)
     coordinator.bind(store: store)
 
@@ -4195,8 +2787,8 @@ private struct InertPushRegistration: PushRegistering {
 /// was selected against an empty store and the tap was discarded with no
 /// retry, stranding the user on the home screen.
 @Test @MainActor func surfaceOnlyNotificationTapWaitsForOwningWorkspace() async throws {
-    let coordinator = MobilePushCoordinator(registration: InertPushRegistration())
-    let store = deeplinkTestStore()
+    let coordinator = MobileNotificationCoordinator()
+    let store = try deeplinkTestStore()
     coordinator.bind(store: store)
 
     coordinator.handleTap(workspaceId: nil, surfaceId: "terminal-notes")
@@ -4215,8 +2807,8 @@ private struct InertPushRegistration: PushRegistering {
 /// terminal part parked, selecting it when its snapshot arrives instead of
 /// pointing the store at a non-existent surface.
 @Test @MainActor func notificationTapKeepsTerminalParkedUntilItsSnapshotArrives() async throws {
-    let coordinator = MobilePushCoordinator(registration: InertPushRegistration())
-    let store = deeplinkTestStore()
+    let coordinator = MobileNotificationCoordinator()
+    let store = try deeplinkTestStore()
     coordinator.bind(store: store)
 
     coordinator.handleTap(workspaceId: "workspace-docs", surfaceId: "terminal-notes")
@@ -4240,8 +2832,8 @@ private struct InertPushRegistration: PushRegistering {
 /// leaves an empty path untouched by design, which is what stranded
 /// cold-launch taps on the workspaces home screen.
 @Test @MainActor func notificationTapEmitsConsumableCompactNavigationIntent() async throws {
-    let coordinator = MobilePushCoordinator(registration: InertPushRegistration())
-    let store = deeplinkTestStore()
+    let coordinator = MobileNotificationCoordinator()
+    let store = try deeplinkTestStore()
     store.replaceForegroundWorkspaceState(PreviewMobileHost.workspaces)
     coordinator.bind(store: store)
 
