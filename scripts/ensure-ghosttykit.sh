@@ -78,6 +78,19 @@ fi
 GHOSTTY_SHA="$(git -C ghostty rev-parse HEAD)"
 GHOSTTYKIT_CRASH_REPORT_SUBDIR="${CMUX_GHOSTTYKIT_CRASH_REPORT_SUBDIR:-cmux/crash}"
 GHOSTTYKIT_BUILD_FLAVOR="crashsubdir-$(printf '%s' "$GHOSTTYKIT_CRASH_REPORT_SUBDIR" | tr '/=' '--')-v1"
+
+# universal (default): the macOS app's framework, macOS slices only.
+# mobile: universal plus iOS device + simulator slices, for the iPhone app
+# (ios/scripts). It is cached under its own key and never fetched prebuilt.
+GHOSTTYKIT_VARIANT="${CMUX_GHOSTTYKIT_VARIANT:-universal}"
+case "$GHOSTTYKIT_VARIANT" in
+  universal) ;;
+  mobile) GHOSTTYKIT_BUILD_FLAVOR="${GHOSTTYKIT_BUILD_FLAVOR}-mobile" ;;
+  *)
+    echo "error: CMUX_GHOSTTYKIT_VARIANT must be universal or mobile (got '$GHOSTTYKIT_VARIANT')." >&2
+    exit 1
+    ;;
+esac
 GHOSTTY_CLEAN_KEY="${GHOSTTY_SHA}-${GHOSTTYKIT_BUILD_FLAVOR}"
 GHOSTTY_KEY="$GHOSTTY_CLEAN_KEY"
 UNTRACKED_FILES="$(git -C ghostty ls-files --others --exclude-standard)"
@@ -134,6 +147,10 @@ try_fetch_prebuilt_xcframework() {
   # reviewed checksum manifest for the current ghostty submodule commit.
   # Unpinned or mismatched artifacts fall back to a local ReleaseFast build.
   if [[ "$GHOSTTY_KEY" != "$GHOSTTY_CLEAN_KEY" ]]; then
+    return 1
+  fi
+  # Published prebuilts contain only the macOS slices.
+  if [[ "$GHOSTTYKIT_VARIANT" != "universal" ]]; then
     return 1
   fi
   if [[ "${CMUX_GHOSTTYKIT_NO_PREBUILT:-0}" == "1" ]]; then
@@ -219,10 +236,14 @@ else
   elif try_fetch_prebuilt_xcframework; then
     echo "==> Seeding cache from prebuilt GhosttyKit.xcframework"
   else
-    echo "==> Building GhosttyKit.xcframework (this may take a few minutes)..."
+    echo "==> Building GhosttyKit.xcframework ($GHOSTTYKIT_VARIANT; this may take a few minutes)..."
     (
       cd ghostty
-      zig build -Dcrash-report-subdir="$GHOSTTYKIT_CRASH_REPORT_SUBDIR" -Demit-xcframework=true -Dxcframework-target=universal -Doptimize=ReleaseFast
+      if [[ "$GHOSTTYKIT_VARIANT" == "mobile" ]]; then
+        zig build -Dcrash-report-subdir="$GHOSTTYKIT_CRASH_REPORT_SUBDIR" -Demit-xcframework=true -Demit-macos-app=false -Dxcframework-target=mobile -Doptimize=ReleaseFast
+      else
+        zig build -Dcrash-report-subdir="$GHOSTTYKIT_CRASH_REPORT_SUBDIR" -Demit-xcframework=true -Dxcframework-target=universal -Doptimize=ReleaseFast
+      fi
     )
     echo "$GHOSTTY_KEY" > "$LOCAL_KEY_STAMP"
     echo "$GHOSTTY_SHA" > "$LEGACY_LOCAL_SHA_STAMP"
@@ -242,28 +263,36 @@ else
   echo "==> Cached GhosttyKit.xcframework at $CACHE_XCFRAMEWORK"
 fi
 
-# The archive name comes from the xcframework's own Info.plist: Ghostty 1.4
-# names it ghostty-internal.a (older pins: libghostty.a). A hardcoded name
-# silently skipped this refresh after the 1.4 bump.
-MACOS_LIBRARY="$(/usr/libexec/PlistBuddy -c 'Print :AvailableLibraries:0:LibraryPath' "$CACHE_XCFRAMEWORK/Info.plist" 2>/dev/null || true)"
-MACOS_ARCHIVE="$CACHE_XCFRAMEWORK/macos-arm64_x86_64/${MACOS_LIBRARY:-libghostty.a}"
-if [[ ! -f "$MACOS_ARCHIVE" ]]; then
-  echo "error: GhosttyKit macOS archive not found at $MACOS_ARCHIVE (LibraryPath: ${MACOS_LIBRARY:-unset})." >&2
+# Xcode 26 can fail to resolve symbols from Ghostty's static archives until
+# their ranlib index is refreshed after reuse or copy. Every slice listed in the
+# xcframework's own Info.plist is refreshed; the archive names come from there
+# too (Ghostty 1.4 names them ghostty-internal.a, older pins libghostty.a; a
+# hardcoded name silently skipped this refresh after the 1.4 bump).
+if ! command -v xcrun >/dev/null 2>&1; then
+  echo "error: xcrun is required to refresh libghostty archive index." >&2
   exit 1
 fi
-if [[ -f "$MACOS_ARCHIVE" ]]; then
-  # Xcode 26 can fail to resolve symbols from Ghostty's universal static archive
-  # until its ranlib index is refreshed after reuse or copy.
-  echo "==> Refreshing libghostty archive index..."
-  if ! command -v xcrun >/dev/null 2>&1; then
-    echo "error: xcrun is required to refresh libghostty archive index." >&2
+if ! XCODE_RANLIB="$(xcrun --find ranlib 2>/dev/null)"; then
+  echo "error: could not locate ranlib via xcrun." >&2
+  exit 1
+fi
+FOUND_MACOS_SLICE=0
+SLICE_INDEX=0
+while SLICE_ID="$(/usr/libexec/PlistBuddy -c "Print :AvailableLibraries:${SLICE_INDEX}:LibraryIdentifier" "$CACHE_XCFRAMEWORK/Info.plist" 2>/dev/null)"; do
+  SLICE_LIBRARY="$(/usr/libexec/PlistBuddy -c "Print :AvailableLibraries:${SLICE_INDEX}:LibraryPath" "$CACHE_XCFRAMEWORK/Info.plist")"
+  SLICE_ARCHIVE="$CACHE_XCFRAMEWORK/$SLICE_ID/$SLICE_LIBRARY"
+  if [[ ! -f "$SLICE_ARCHIVE" ]]; then
+    echo "error: GhosttyKit archive not found at $SLICE_ARCHIVE." >&2
     exit 1
   fi
-  if ! XCODE_RANLIB="$(xcrun --find ranlib 2>/dev/null)"; then
-    echo "error: could not locate ranlib via xcrun." >&2
-    exit 1
-  fi
-  "$XCODE_RANLIB" "$MACOS_ARCHIVE"
+  [[ "$SLICE_ID" == macos-* ]] && FOUND_MACOS_SLICE=1
+  echo "==> Refreshing libghostty archive index ($SLICE_ID)..."
+  "$XCODE_RANLIB" "$SLICE_ARCHIVE"
+  SLICE_INDEX=$((SLICE_INDEX + 1))
+done
+if [[ "$FOUND_MACOS_SLICE" != "1" ]]; then
+  echo "error: GhosttyKit.xcframework at $CACHE_XCFRAMEWORK has no macOS slice." >&2
+  exit 1
 fi
 
 echo "==> Creating symlink for GhosttyKit.xcframework..."
