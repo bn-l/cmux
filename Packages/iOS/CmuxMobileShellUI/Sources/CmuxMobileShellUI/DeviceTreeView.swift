@@ -63,8 +63,8 @@ struct DeviceTreeView: View {
                         }
                     } footer: {
                         Text(L10n.string(
-                            "mobile.computers.footer",
-                            defaultValue: "The computers signed in to your account. Use the workspace title picker to focus one computer or show All Computers."
+                            "mobile.computers.footer.paired",
+                            defaultValue: "The Macs this iPhone is paired with. Use the workspace title picker to focus one computer or show All Computers."
                         ))
                     }
                 }

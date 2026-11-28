@@ -199,8 +199,8 @@ extension MobilePairingFailureCategory {
             return ""
         case let .unknown(host, port):
             return Self.hostPortMessage(
-                key: "mobile.pairing.connectionFailedFormat",
-                defaultValue: "Could not reach %@:%d. Check that the host is reachable over Tailscale or LAN and that the port is correct.",
+                key: "mobile.pairing.connectionFailedFormat.tailscale",
+                defaultValue: "Could not reach %@:%d. Check that the Mac is reachable over Tailscale and that the port is correct.",
                 fallbackKey: "mobile.pairing.runtimeUnavailable",
                 fallbackDefaultValue: "Could not connect to your computer.",
                 host: host,
@@ -218,8 +218,8 @@ extension MobilePairingFailureCategory {
             return nil
         case .hostUnreachable, .dnsFailed, .handshakeTimedOut:
             return L10n.string(
-                "mobile.pairing.guidance.reachability",
-                defaultValue: "Check that this phone and your Mac are on the same Wi-Fi or both running Tailscale, that the Mac is awake, and that cmux is open on it."
+                "mobile.pairing.guidance.reachability.tailscale",
+                defaultValue: "Check that Tailscale is connected on this phone and on your Mac, that the Mac is awake, and that cmux is open on it with iPhone access on."
             )
         case .listenerNotRunning, .connectionDropped:
             return L10n.string(

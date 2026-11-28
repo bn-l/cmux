@@ -1464,6 +1464,35 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
             return
         }
 
+        // A new Mac needs its one-time code, and is only ever dialled inside
+        // Tailscale's tunnel (the same rule as a scanned code); loopback is the
+        // Mac only in the simulator. Both are input problems, caught before
+        // any connection.
+        let newMacPairingCode = pairingCode.flatMap(CmxLocalPairingCode.normalized)
+        if pairedMacDeviceID == nil {
+            let inputError: String? = if !CmxLocalPairingHost.isAcceptable(normalizedHost, allowLoopback: !Self.isPhysicalDevice) {
+                L10n.string(
+                    "mobile.addDevice.tailscaleHostRequired",
+                    defaultValue: "Enter the Mac's Tailscale address (100.x.y.z). The Mac only accepts phones over Tailscale."
+                )
+            } else if newMacPairingCode == nil {
+                L10n.string(
+                    "mobile.addDevice.codeRequired",
+                    defaultValue: "Enter the pairing code shown in the Mac's pairing window."
+                )
+            } else {
+                nil
+            }
+            if let inputError {
+                connectionError = inputError
+                connectionErrorGuidance = nil
+                connectionState = .disconnected
+                macConnectionStatus = .unavailable
+                clearRemoteConnectionContext()
+                return
+            }
+        }
+
         let directRoute = try? Self.manualHostRoute(host: normalizedHost, port: port)
         activeRoute = directRoute
         let attemptID = recordsPairingAttempt ? beginPairingAttempt(method: "manual") : beginPairingValidationAttempt()
@@ -1475,7 +1504,7 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
             let ticket: CmxAttachTicket
             if let pairedMacDeviceID {
                 ticket = try pairedMacTicket(name: trimmedName, host: normalizedHost, port: port, macDeviceID: pairedMacDeviceID)
-            } else if let pairingCode, let code = CmxLocalPairingCode.normalized(pairingCode), let directRoute {
+            } else if let code = newMacPairingCode, let directRoute {
                 ticket = try await claimPairing(
                     route: directRoute,
                     code: code,
@@ -1484,10 +1513,7 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
                     attemptStartedAt: pairingAttemptStartedAt
                 )
             } else {
-                throw MobileShellConnectionError.authorizationFailed(L10n.string(
-                    "mobile.addDevice.codeRequired",
-                    defaultValue: "Enter the pairing code shown in the Mac's pairing window."
-                ))
+                throw MobileShellConnectionError.invalidResponse
             }
             guard isCurrentPairingAttempt(attemptID) else { return }
             let noThrowFailure = try await connect(

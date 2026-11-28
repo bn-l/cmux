@@ -51,11 +51,9 @@ public actor MobilePairingCredentialStore: CmxPairingCredentialProviding {
         self.keyStorage = keyStorage
     }
 
-    /// `<Application Support>/cmux/pairing`.
-    public static func defaultDirectory(fileManager: FileManager = .default) throws -> URL {
-        try fileManager.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-            .appendingPathComponent("cmux", isDirectory: true)
-            .appendingPathComponent("pairing", isDirectory: true)
+    /// `<Application Support>/cmux/pairing`, created on the first write.
+    public static var defaultDirectory: URL {
+        URL.applicationSupportDirectory.appending(path: "cmux/pairing", directoryHint: .isDirectory)
     }
 
     public func credential(forMac macDeviceID: String) async -> CmxDevicePairingCredential? {

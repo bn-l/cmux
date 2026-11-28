@@ -12,14 +12,10 @@
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
-	<key>CMUXAuthEnvironment</key>
-	<string>$(CMUX_IOS_AUTH_ENV)</string>
 	<key>CMUXDevTag</key>
 	<string>$(CMUX_DEV_TAG)</string>
 	<key>CMUXGitSHA</key>
 	<string>$(CMUX_GIT_SHA)</string>
-	<key>CMUXPresenceBaseURL</key>
-	<string>$(CMUX_PRESENCE_BASE_URL)</string>
 	<key>CFBundleName</key>
 	<string>$(PRODUCT_NAME)</string>
 	<key>CFBundlePackageType</key>
@@ -32,25 +28,12 @@
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>CFBundleURLName</key>
-			<string>dev.cmux.ios.attach</string>
+			<string>com.benp.cmux.pair</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<!-- Channel-specific pairing scheme (CMUX_IOS_URL_SCHEME in
-				     Config/Shared.xcconfig + Config/Release.xcconfig): dev builds
-				     register cmux-ios-dev, Release (beta/prod) registers cmux-ios,
-				     so a beta/prod QR scanned with the Camera app can never open a
-				     dev build. Keep the values in sync with CmxPairingURLScheme. -->
+				<!-- CMUX_IOS_URL_SCHEME (Config/Shared.xcconfig): cmux-benp, the scheme of
+				     the Mac's pairing QR. -->
 				<string>$(CMUX_IOS_URL_SCHEME)</string>
-			</array>
-		</dict>
-		<dict>
-			<key>CFBundleTypeRole</key>
-			<string>Viewer</string>
-			<key>CFBundleURLName</key>
-			<string>dev.cmux.ios.stack-auth</string>
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<string>stack-auth-mobile-oauth-url</string>
 			</array>
 		</dict>
 	</array>
@@ -61,9 +44,9 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Scan cmux pairing QR codes from your Mac terminal.</string>
+	<string>Scan the pairing QR code your Mac shows.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Connect to your Mac on the local network for cmux mobile pairing and terminal sync.</string>
+	<string>Connect to your paired Mac over Tailscale.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Record audio to transcribe your voice into the message box.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
@@ -90,10 +73,6 @@
 	</dict>
 	<key>UIApplicationSupportsIndirectInputEvents</key>
 	<true/>
-	<key>UIBackgroundModes</key>
-	<array>
-		<string>remote-notification</string>
-	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UISupportedInterfaceOrientations</key>

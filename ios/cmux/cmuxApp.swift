@@ -1,20 +1,20 @@
 import CMUXMobileCore
+import CmuxMobilePairedMac
 import CmuxMobileTransport
 import SwiftUI
+import UIKit
 import cmuxFeature
 
 @main
 struct cmuxApp: App {
     @UIApplicationDelegateAdaptor(CmuxAppDelegate.self) private var appDelegate
-    @Environment(\.scenePhase) private var scenePhase
 
-    /// The de-singletonized composition root: built once, injected down.
+    /// The composition root: built once, injected down.
     @MainActor
     private static let root: AppCompositionRoot = {
-        // `debugLoopback` (127.0.0.1) backs the UI-test mock Mac. Enable it on
-        // the simulator and on DEBUG device builds so on-device XCUITests can
-        // attach to an in-runner mock host; release device builds keep only
-        // real transports.
+        // `debugLoopback` (127.0.0.1) is the Mac itself in the simulator
+        // (simulator end-to-end tests) and the UI-test mock host. Release
+        // device builds keep only Tailscale.
         #if targetEnvironment(simulator) || DEBUG
         let supportedKinds: [CmxAttachTransportKind] = [.debugLoopback, .tailscale]
         #else
@@ -31,37 +31,24 @@ struct cmuxApp: App {
             preconditionFailure("Invalid mobile transport registrations: \(error)")
         }
 
-        let reachability = ReachabilityService()
-        let auth = MobileAuthComposition(reachability: reachability)
-        auth.start()
-
         let runtime = CMUXMobileRuntime(
             transportFactory: transportFactory,
-            stackAccessTokenProvider: CMUXMobileRuntime.stackAccessTokenProvider(from: auth.coordinator),
-            stackAccessTokenForStatusProvider: CMUXMobileRuntime.stackAccessTokenForStatusProvider(from: auth.coordinator),
-            stackAccessTokenForceRefresher: CMUXMobileRuntime.stackAccessTokenForceRefresher(from: auth.coordinator)
+            pairingCredentials: MobilePairingCredentialStore(
+                directory: MobilePairingCredentialStore.defaultDirectory,
+                deviceName: UIDevice.current.name
+            )
         )
-
-        return AppCompositionRoot(runtime: runtime, auth: auth, reachability: reachability)
+        return AppCompositionRoot(runtime: runtime, reachability: ReachabilityService())
     }()
 
     init() {
-        Self.root.pushCoordinator.configure(delegate: appDelegate)
-        appDelegate.pushCoordinator = Self.root.pushCoordinator
-        appDelegate.analytics = Self.root.analytics.emitter
+        Self.root.notificationCoordinator.configure(delegate: appDelegate)
+        appDelegate.notificationCoordinator = Self.root.notificationCoordinator
     }
 
     var body: some Scene {
         WindowGroup {
             rootScene
-                // `initial: true` so the cold-launch `.active` value (which
-                // `onChange` otherwise skips) drives the first
-                // `ios_session_started` + `ios_app_foregrounded`. Without it the
-                // whole session funnel stays empty until the first
-                // background-and-return.
-                .onChange(of: scenePhase, initial: true) { _, newPhase in
-                    Self.root.handleScenePhase(newPhase)
-                }
         }
     }
 
@@ -70,10 +57,8 @@ struct cmuxApp: App {
         #if DEBUG
         CMUXMobileRootScene(
             runtime: Self.root.runtime,
-            auth: Self.root.auth,
             reachability: Self.root.reachability,
-            analytics: Self.root.analytics.emitter,
-            pushCoordinator: Self.root.pushCoordinator,
+            notificationCoordinator: Self.root.notificationCoordinator,
             displaySettings: Self.root.displaySettings,
             onboardingStore: Self.root.onboardingStore,
             tailscaleStatusMonitor: Self.root.tailscaleStatusMonitor,
@@ -82,10 +67,8 @@ struct cmuxApp: App {
         #else
         CMUXMobileRootScene(
             runtime: Self.root.runtime,
-            auth: Self.root.auth,
             reachability: Self.root.reachability,
-            analytics: Self.root.analytics.emitter,
-            pushCoordinator: Self.root.pushCoordinator,
+            notificationCoordinator: Self.root.notificationCoordinator,
             displaySettings: Self.root.displaySettings,
             onboardingStore: Self.root.onboardingStore,
             tailscaleStatusMonitor: Self.root.tailscaleStatusMonitor

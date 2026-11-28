@@ -110,7 +110,29 @@ import Testing
         // Assert
         #expect(store.connectionState == .disconnected)
         #expect(store.connectionError?.contains("pairing code") == true, "\(store.connectionError ?? "nil")")
+        #expect(!store.connectionRequiresReauth, "a missing code is an input problem, not the Mac refusing this phone")
         #expect(box.get() == nil, "no connection may be opened without a code or a stored pairing")
+    }
+
+    @Test func aCodeTypedForAHostOutsideTailscaleIsNotDialled() async throws {
+        // Arrange
+        let store = makeStore()
+
+        // Act
+        for host in ["192.168.1.20", "mac.tail1234.ts.net", "203.0.113.10"] {
+            await store.connectManualHost(
+                name: "Desk Mac",
+                host: host,
+                port: 56_584,
+                pairingCode: TestPairedMac.shared.pairingCode
+            )
+            // Assert
+            #expect(store.connectionState == .disconnected, "\(host)")
+            #expect(store.connectionError?.contains("Tailscale") == true, "\(host): \(store.connectionError ?? "nil")")
+            #expect(!store.connectionRequiresReauth, "\(host): a wrong address is an input problem, not the Mac refusing this phone")
+        }
+        #expect(box.get() == nil, "no connection may be opened to a non-Tailscale host")
+        #expect(await credentials.savedClaims().isEmpty)
     }
 
     @Test func aKnownMacWithoutAStoredCredentialIsRefused() async throws {
