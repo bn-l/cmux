@@ -294,6 +294,18 @@ enum MobileHostPortApplyOutcome: Equatable {
     case invalid
 }
 
+/// Why the Mac can't offer pairing right now.
+enum MobilePairingUnavailableReason: Equatable {
+    /// iOS Pairing is off in Settings > Mobile.
+    case pairingDisabled
+    /// No confirmed Tailscale address to listen on.
+    case tailscaleNotRunning
+    /// The host key or paired-device list could not be loaded.
+    case pairingDataUnreadable(String)
+    /// The listener is still binding.
+    case starting
+}
+
 /// The name a paired phone shows for this Mac.
 enum MobileHostIdentity {
     /// The user's override from Settings > Mobile > Display Name when set,
@@ -1304,6 +1316,15 @@ final class MobileHostService {
             hostKeyFingerprint: authenticator.hostKeyFingerprint
         )
         return (offer, issued.expiresAt)
+    }
+
+    /// Why the pairing window can't show a code right now, or `nil` when it can.
+    func pairingUnavailableReason() -> MobilePairingUnavailableReason? {
+        guard Self.isListeningEnabled else { return .pairingDisabled }
+        guard authenticator != nil else { return .pairingDataUnreadable(lastErrorDescription ?? "") }
+        guard boundHost != nil else { return .tailscaleNotRunning }
+        guard listenerPort != nil else { return .starting }
+        return nil
     }
 
     /// Withdraws the live pairing code (the pairing window closed).

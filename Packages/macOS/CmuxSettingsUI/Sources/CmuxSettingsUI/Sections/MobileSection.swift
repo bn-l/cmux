@@ -12,6 +12,9 @@ public struct MobileSection: View {
     @State private var port: DefaultsValueModel<Int>
     @State private var displayName: DefaultsValueModel<String>
     @State private var status: MobilePairingStatusModel
+    @State private var pairedDevices: MobilePairedDevicesModel
+    /// The device whose Remove button was clicked, pending confirmation.
+    @State private var deviceToRemove: MobilePairedDeviceSnapshot?
 
     /// The user's in-progress port edit, or `nil` when the field should track
     /// the persisted value. Local so editing does not rebind the listener; only
@@ -46,6 +49,7 @@ public struct MobileSection: View {
         _port = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.mobile.iOSPairingPort))
         _displayName = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.mobile.iOSPairingDisplayName))
         _status = State(initialValue: MobilePairingStatusModel(hostActions: hostActions))
+        _pairedDevices = State(initialValue: MobilePairedDevicesModel(hostActions: hostActions))
         self.hostActions = hostActions
     }
 
@@ -87,8 +91,74 @@ public struct MobileSection: View {
                     defaultValue: "Click Apply to change the port. cmux checks the port is free first: if it's in use, the current listener keeps running untouched; if it's free, it rebinds and connected devices reconnect on the new port."
                 ))
             }
+            pairedDevicesCard
         }
         .task { startObservingSettings() }
+        .confirmationDialog(
+            String(localized: "settings.mobile.pairedDevices.remove.title", defaultValue: "Remove this iPhone?"),
+            isPresented: Binding(get: { deviceToRemove != nil }, set: { if !$0 { deviceToRemove = nil } }),
+            presenting: deviceToRemove
+        ) { device in
+            Button(String(localized: "settings.mobile.pairedDevices.remove.confirm", defaultValue: "Remove"), role: .destructive) {
+                Task { _ = await hostActions.removeMobilePairedDevice(id: device.id) }
+            }
+        } message: { device in
+            Text(String(
+                localized: "settings.mobile.pairedDevices.remove.message",
+                defaultValue: "\(device.name) is disconnected now and has to pair again to connect to this Mac."
+            ))
+        }
+    }
+
+    /// The phones paired with this Mac, each with a Remove button.
+    @ViewBuilder
+    private var pairedDevicesCard: some View {
+        SettingsCard {
+            if pairedDevices.devices.isEmpty {
+                SettingsCardNote(String(
+                    localized: "settings.mobile.pairedDevices.empty",
+                    defaultValue: "No iPhones are paired with this Mac. Use Pair… to add one."
+                ))
+            } else {
+                ForEach(pairedDevices.devices) { device in
+                    pairedDeviceRow(device)
+                    if device.id != pairedDevices.devices.last?.id {
+                        SettingsCardDivider()
+                    }
+                }
+            }
+        }
+    }
+
+    private func pairedDeviceRow(_ device: MobilePairedDeviceSnapshot) -> some View {
+        SettingsCardRow(
+            configurationReview: .action,
+            searchAnchorID: nil,
+            device.name,
+            subtitle: Self.pairedDeviceSubtitle(device)
+        ) {
+            Button(String(localized: "settings.mobile.pairedDevices.remove", defaultValue: "Remove")) {
+                deviceToRemove = device
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .accessibilityIdentifier("SettingsMobileRemovePairedDevice")
+        }
+    }
+
+    static func pairedDeviceSubtitle(_ device: MobilePairedDeviceSnapshot) -> String {
+        let paired = device.pairedAt.formatted(date: .abbreviated, time: .omitted)
+        guard let lastSeen = device.lastSeenAt else {
+            return String(
+                localized: "settings.mobile.pairedDevices.subtitle.neverConnected",
+                defaultValue: "Paired \(paired). Not connected yet."
+            )
+        }
+        let seen = lastSeen.formatted(date: .abbreviated, time: .shortened)
+        return String(
+            localized: "settings.mobile.pairedDevices.subtitle",
+            defaultValue: "Paired \(paired). Last connected \(seen)."
+        )
     }
 
     private func startObservingSettings() {
@@ -97,6 +167,7 @@ public struct MobileSection: View {
             port,
             displayName,
             status,
+            pairedDevices,
         ]
         models.forEach { $0.startObserving() }
     }
@@ -107,7 +178,7 @@ public struct MobileSection: View {
             configurationReview: .action,
             searchAnchorID: "setting:mobile:pairDevice",
             String(localized: "settings.mobile.pairDevice", defaultValue: "Pair a Device"),
-            subtitle: String(localized: "settings.mobile.pairDevice.subtitle", defaultValue: "Show a QR code to pair your iPhone or iPad with this Mac.")
+            subtitle: String(localized: "settings.mobile.pairDevice.subtitle", defaultValue: "Show a one-time QR code to pair an iPhone with this Mac.")
         ) {
             Button(String(localized: "settings.mobile.pairDevice.button", defaultValue: "Pair…")) {
                 hostActions.openMobilePairingWindow()
@@ -125,7 +196,7 @@ public struct MobileSection: View {
             searchAnchorID: "setting:mobile:iOSPairingHost",
             String(localized: "settings.mobile.iOSPairingHost", defaultValue: "iOS Pairing"),
             subtitle: iOSPairingHost.current
-                ? String(localized: "settings.mobile.iOSPairingHost.subtitleOn", defaultValue: "Allows the iOS app to discover and sync with this Mac on your local network.")
+                ? String(localized: "settings.mobile.iOSPairingHost.subtitleOn", defaultValue: "Paired iPhones can connect to this Mac over Tailscale. Nothing listens on your local network.")
                 : String(localized: "settings.mobile.iOSPairingHost.subtitleOff", defaultValue: "Keeps the Mac-side iOS pairing listener off until you enable it here.")
         ) {
             Toggle("", isOn: Binding(get: { iOSPairingHost.current }, set: { iOSPairingHost.set($0) }))

@@ -324,6 +324,52 @@ final class HostSettingsActions: SettingsHostActions {
         )
     }
 
+    func openMobilePairingWindow() {
+        MobilePairingWindowController.shared.show()
+    }
+
+    func mobilePairedDevices() -> [MobilePairedDeviceSnapshot] {
+        Self.pairedDeviceSnapshots(MobileHostService.shared.pairedDevices)
+    }
+
+    func mobilePairedDeviceUpdates() -> AsyncStream<[MobilePairedDeviceSnapshot]> {
+        AsyncStream { continuation in
+            let (signals, signalContinuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            let observer = MobileHostStatusObserverToken(
+                NotificationCenter.default.addObserver(forName: .mobilePairedDevicesDidChange, object: nil, queue: nil) { _ in
+                    signalContinuation.yield(())
+                }
+            )
+            let drainTask = Task { @MainActor in
+                continuation.yield(Self.pairedDeviceSnapshots(MobileHostService.shared.pairedDevices))
+                for await _ in signals {
+                    if Task.isCancelled { break }
+                    continuation.yield(Self.pairedDeviceSnapshots(MobileHostService.shared.pairedDevices))
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in
+                drainTask.cancel()
+                signalContinuation.finish()
+                observer.remove()
+            }
+        }
+    }
+
+    func removeMobilePairedDevice(id: String) async -> Bool {
+        do {
+            try MobileHostService.shared.removePairedDevice(id: id)
+            return true
+        } catch {
+            hostSettingsLogger.error("removing paired device \(id, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+            return false
+        }
+    }
+
+    private static func pairedDeviceSnapshots(_ devices: [MobilePairedDevice]) -> [MobilePairedDeviceSnapshot] {
+        devices.map { MobilePairedDeviceSnapshot(id: $0.id, name: $0.name, pairedAt: $0.pairedAt, lastSeenAt: $0.lastSeenAt) }
+    }
+
     func mobilePairingDefaultDisplayName() -> String {
         // The Mac's system name, the pairing name used when no override is set.
         // Stable across override edits, so the placeholder never goes stale.
