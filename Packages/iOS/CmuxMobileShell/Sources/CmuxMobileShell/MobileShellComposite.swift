@@ -1480,6 +1480,8 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
                     "mobile.addDevice.codeRequired",
                     defaultValue: "Enter the pairing code shown in the Mac's pairing window."
                 )
+            } else if let route = try? Self.manualHostRoute(host: normalizedHost, port: port), !canDial(route) {
+                MobilePairingFailureCategory.noSupportedRoute.message
             } else {
                 nil
             }
@@ -3071,6 +3073,16 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
 
         let attemptID = beginPairingAttempt(method: "qr")
         activeRoute = route
+        // A code must not be claimed over a route this build cannot use
+        // afterwards: the Mac would record a pairing the phone never connects
+        // with.
+        guard canDial(route) else {
+            applyPairingFailure(.noSupportedRoute, phase: "validation")
+            connectionState = .disconnected
+            macConnectionStatus = .unavailable
+            clearRemoteConnectionContext()
+            return .failed
+        }
         // Offline preflight: fail fast instead of waiting out the connect timeout.
         switch await failPairingIfOffline(attemptID: attemptID, phase: "preflight", routes: [route]) {
         case .failedOffline: return .failed

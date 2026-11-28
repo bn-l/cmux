@@ -35,6 +35,12 @@ extension MobileShellComposite {
         return min(requestTimeout, attemptTimeout - elapsedNanoseconds)
     }
 
+    /// Whether this build has a transport for `route`'s kind. Previews (no
+    /// runtime) dial nothing, so they accept every route.
+    func canDial(_ route: CmxAttachRoute) -> Bool {
+        runtime?.supportedRouteKinds.contains(route.kind) ?? true
+    }
+
     /// The route bundle for the paired Mac `macDeviceID` (its host key
     /// fingerprint) at `host:port`.
     func pairedMacTicket(name: String, host: String, port: Int, macDeviceID: String) throws -> CmxAttachTicket {

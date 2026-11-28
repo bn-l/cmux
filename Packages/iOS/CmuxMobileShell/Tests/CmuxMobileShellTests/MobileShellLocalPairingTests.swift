@@ -135,6 +135,26 @@ import Testing
         #expect(await credentials.savedClaims().isEmpty)
     }
 
+    @Test func aCodeForARouteThisBuildCannotDialIsNotClaimed() async throws {
+        // Arrange: the test runtime dials loopback only; 100.64.0.5 is a Tailscale route.
+        let store = makeStore()
+
+        // Act
+        await store.connectManualHost(
+            name: "Desk Mac",
+            host: "100.64.0.5",
+            port: 56_584,
+            pairingCode: TestPairedMac.shared.pairingCode
+        )
+
+        // Assert
+        #expect(store.connectionState == .disconnected)
+        #expect(store.connectionError == MobilePairingFailureCategory.noSupportedRoute.message)
+        #expect(!store.connectionRequiresReauth)
+        #expect(box.get() == nil, "the code must not be claimed over a route the phone cannot use")
+        #expect(await credentials.savedClaims().isEmpty)
+    }
+
     @Test func aKnownMacWithoutAStoredCredentialIsRefused() async throws {
         // Arrange: the phone remembers the Mac but holds no credential for it.
         let store = makeStore()
