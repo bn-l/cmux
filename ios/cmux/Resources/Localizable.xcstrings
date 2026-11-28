@@ -9243,6 +9243,567 @@
         "en": { "stringUnit": { "state": "translated", "value": "your Mac doesn't support that action" } },
         "ja": { "stringUnit": { "state": "translated", "value": "Mac はその操作に対応していません" } }
       }
+    },
+    "mobile.addDevice.codePlaceholder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pairing code, e.g. ABCD-EFGH-…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリングコード(例: ABCD-EFGH-…)"
+          }
+        }
+      }
+    },
+    "mobile.addDevice.codeRequired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter the pairing code shown in the Mac's pairing window."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac のペアリングウインドウに表示されているペアリングコードを入力してください。"
+          }
+        }
+      }
+    },
+    "mobile.addDevice.help.local": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scanning the QR code is quickest. To pair by hand, enter the Tailscale address, port and code shown in the Mac's pairing window (Settings > Mobile > Pair…)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "QR コードをスキャンするのが最も簡単です。手動でペアリングするには、Mac のペアリングウインドウ(設定 > モバイル > ペアリング…)に表示されている Tailscale アドレス、ポート、コードを入力してください。"
+          }
+        }
+      }
+    },
+    "mobile.addDevice.hostPlaceholder.tailscaleIP": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tailscale address, e.g. 100.64.0.1"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tailscale アドレス(例: 100.64.0.1)"
+          }
+        }
+      }
+    },
+    "mobile.addDevice.invalidCode": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter the 26-character code shown in the Mac's pairing window."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac のペアリングウインドウに表示されている 26 文字のコードを入力してください。"
+          }
+        }
+      }
+    },
+    "mobile.addDevice.tailscaleHostRequired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter the Mac's Tailscale address (100.x.y.z). The Mac only accepts phones over Tailscale."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac の Tailscale アドレス(100.x.y.z)を入力してください。Mac は Tailscale 経由の接続しか受け付けません。"
+          }
+        }
+      }
+    },
+    "mobile.computers.buildLabelPrefix": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Build:"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ビルド:"
+          }
+        }
+      }
+    },
+    "mobile.computers.footer.paired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Macs this iPhone is paired with. Use the workspace title picker to focus one computer or show All Computers."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この iPhone とペアリング済みの Mac です。ワークスペースのタイトルピッカーで 1 台のコンピュータに絞り込むか、すべてのコンピュータを表示できます。"
+          }
+        }
+      }
+    },
+    "mobile.computers.removeTitlePrefix": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除:"
+          }
+        }
+      }
+    },
+    "mobile.onboarding.connectBody.tailscaleOnly": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your phone reaches your Mac over Tailscale: both devices join the same tailnet and connect directly, with no cloud relay. The Mac does not accept phones any other way."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone は Tailscale 経由で Mac に接続します。両方の端末が同じ tailnet に参加し、クラウドを中継せずに直接つながります。Mac はそれ以外の経路では iPhone を受け付けません。"
+          }
+        }
+      }
+    },
+    "mobile.onboarding.pairBody.local": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On the Mac, open cmux Settings > Mobile, turn on iOS Pairing, and click Pair…. Scan the QR code it shows (or type its address, port and code). You only do this once per Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac で cmux の設定 > モバイルを開き、「iOS ペアリング」をオンにして「ペアリング…」をクリックします。表示された QR コードをスキャンしてください(またはアドレス、ポート、コードを入力)。Mac ごとに一度だけ行います。"
+          }
+        }
+      }
+    },
+    "mobile.pairing.claimHostMismatch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer at this address is not the Mac that showed this pairing code."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このアドレスのコンピュータは、このペアリングコードを表示した Mac ではありません。"
+          }
+        }
+      }
+    },
+    "mobile.pairing.codeExpired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That code expired or was already used. Click New Code in the Mac's pairing window and try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このコードは期限切れか、すでに使用されています。Mac のペアリングウインドウで「新しいコード」をクリックして、もう一度お試しください。"
+          }
+        }
+      }
+    },
+    "mobile.pairing.codeRejected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "That pairing code is not valid. Check it against the code on the Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このペアリングコードは無効です。Mac に表示されているコードと照らし合わせてください。"
+          }
+        }
+      }
+    },
+    "mobile.pairing.guidance.pairAgain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On the Mac, open Settings > Mobile and click Pair…, then scan the new code."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac で設定 > モバイルを開いて「ペアリング…」をクリックし、新しいコードをスキャンしてください。"
+          }
+        }
+      }
+    },
+    "mobile.pairing.guidance.reachability.tailscale": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check that Tailscale is connected on this phone and on your Mac, that the Mac is awake, and that cmux is open on it with iOS Pairing on."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この iPhone と Mac の両方で Tailscale が接続されていること、Mac がスリープしていないこと、Mac で cmux が開いていて「iOS ペアリング」がオンになっていることを確認してください。"
+          }
+        }
+      }
+    },
+    "mobile.pairing.hostIdentityMismatch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer at this address is not the Mac this iPhone paired with."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このアドレスのコンピュータは、この iPhone がペアリングした Mac ではありません。"
+          }
+        }
+      }
+    },
+    "mobile.pairing.notPaired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This iPhone is no longer paired with that Mac. Pair it again from Settings > Mobile on the Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この iPhone はその Mac とのペアリングが解除されています。Mac の設定 > モバイルからもう一度ペアリングしてください。"
+          }
+        }
+      }
+    },
+    "mobile.recovery.notPaired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac no longer accepts this iPhone. Pair again from the Mac's pairing window."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この Mac はこの iPhone を受け付けなくなりました。Mac のペアリングウインドウからもう一度ペアリングしてください。"
+          }
+        }
+      }
+    },
+    "mobile.recovery.pairAgain": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pair Again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再ペアリング"
+          }
+        }
+      }
+    },
+    "mobile.settings.connection": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続"
+          }
+        }
+      }
+    },
+    "mobile.settings.notifications": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notifications"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知"
+          }
+        }
+      }
+    },
+    "mobile.settings.terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナル"
+          }
+        }
+      }
+    },
+    "mobile.setupHelp.intro.local": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To see your computer's terminals here, the phone and the Mac must both be on Tailscale, and this phone must be paired with the Mac. The step you are on is marked below."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ここにコンピュータのターミナルを表示するには、iPhone と Mac の両方が Tailscale に接続されていて、この iPhone が Mac とペアリングされている必要があります。現在のステップには下で印が付いています。"
+          }
+        }
+      }
+    },
+    "mobile.setupHelp.introReference.local": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To see your computer's terminals here, the phone and the Mac must both be on Tailscale, and this phone must be paired with the Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ここにコンピュータのターミナルを表示するには、iPhone と Mac の両方が Tailscale に接続されていて、この iPhone が Mac とペアリングされている必要があります。"
+          }
+        }
+      }
+    },
+    "mobile.setupHelp.networkBody.tailscaleOnly": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Mac only accepts this phone over Tailscale, and only shows a pairing code when it has a Tailscale address. Install Tailscale on both devices and sign both in to the same tailnet."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac は Tailscale 経由でしかこの iPhone を受け付けず、Tailscale アドレスがあるときだけペアリングコードを表示します。両方の端末に Tailscale をインストールし、同じ tailnet にサインインしてください。"
+          }
+        }
+      }
+    },
+    "mobile.setupHelp.notAcceptedBody": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The computer answered but no longer accepts this iPhone. It was removed in the Mac's Settings > Mobile, or the Mac's pairing data was reset. Pair again with a new code."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンピュータは応答しましたが、この iPhone を受け付けなくなっています。Mac の設定 > モバイルで削除されたか、Mac のペアリングデータがリセットされました。新しいコードでもう一度ペアリングしてください。"
+          }
+        }
+      }
+    },
+    "mobile.setupHelp.notAcceptedTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pair again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もう一度ペアリング"
+          }
+        }
+      }
+    },
+    "mobile.setupHelp.pairBody": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On the Mac, open cmux Settings > Mobile, turn on iOS Pairing, and click Pair…. Scan the code it shows with this phone, or type the code with the Mac's address and port."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac で cmux の設定 > モバイルを開き、「iOS ペアリング」をオンにして「ペアリング…」をクリックします。表示されたコードをこの iPhone でスキャンするか、Mac のアドレスとポートと一緒にコードを入力してください。"
+          }
+        }
+      }
+    },
+    "mobile.setupHelp.pairTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pair with your Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac とペアリング"
+          }
+        }
+      }
+    },
+    "mobile.setupHelp.unreachableBody.tailscale": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You have paired this computer before but it is not reachable now. Wake it, make sure cmux is running with iOS Pairing on, and check that Tailscale is connected on both devices. Then reconnect."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このコンピュータは以前ペアリング済みですが、今は届きません。コンピュータを起こし、cmux が起動していて「iOS ペアリング」がオンになっていること、両方の端末で Tailscale が接続されていることを確認してから再接続してください。"
+          }
+        }
+      }
+    },
+    "mobile.workspaces.rescan": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rescan QR"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "QR を再スキャン"
+          }
+        }
+      }
+    },
+    "mobile.workspaces.terminalShortcuts": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal Shortcuts"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナルショートカット"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
