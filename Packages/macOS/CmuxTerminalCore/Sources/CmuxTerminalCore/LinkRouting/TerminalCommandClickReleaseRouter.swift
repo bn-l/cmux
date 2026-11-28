@@ -18,6 +18,9 @@ public struct TerminalCommandClickReleaseRouter: Sendable {
 
     /// Resolves one release to exactly one action.
     ///
+    /// Path resolution is lazy so primary runtime actions can exclude local
+    /// filesystem probing altogether.
+    ///
     /// - Parameters:
     ///   - commandHeld: Whether Command was held for the release.
     ///   - pathFallbackSuppressed: Whether selection state suppresses path fallback.
@@ -31,15 +34,19 @@ public struct TerminalCommandClickReleaseRouter: Sendable {
         resolvePath: () -> ResolvedPath?
     ) -> Route {
         guard commandHeld, !pathFallbackSuppressed else { return .none }
-        guard let resolution = resolvePath() else { return .none }
 
         switch runtimeOutcome {
         case .unhandled:
+            guard let resolution = resolvePath() else { return .none }
             return .pathFallback(resolution)
-        case .consumed, .openURL:
-            // Legacy rule, extracted unchanged: any release the runtime
-            // handled still opens a path read from the pointer snapshot.
+        case .consumed:
+            guard let resolution = resolvePath() else { return .none }
+            // Preserve the legacy pointer-snapshot exception for consumed
+            // non-URL clicks. An explicit open-URL action is handled below and
+            // never reaches local path resolution.
             return resolution.source == .snapshot ? .pathFallback(resolution) : .none
+        case .openURL:
+            return .runtimeOpenURL
         }
     }
 }

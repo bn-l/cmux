@@ -3326,6 +3326,11 @@ class GhosttyApp {
             #if DEBUG
             cmuxDebugLog("link.openURL raw=\(urlString)")
             #endif
+            // Mark the URL action before routing it. Ghostty fires it
+            // synchronously inside `ghostty_surface_mouse_button`, and the
+            // release must know the URL owns the click even when routing
+            // below returns false (Ghostty then opens it with its own opener).
+            performOnMain { surfaceView.recordCommandClickReleaseRuntimeOutcome(.openURL) }
 
             // Try file-path resolution before URL classification. Ghostty's link detection can
             // match path-like text as URLs; route existing local files through cmux first.
@@ -3379,18 +3384,11 @@ class GhosttyApp {
                 #endif
                 return false
             }
-            #if DEBUG
-            if UITestCaptureSink().appendLineIfConfigured(
-                envKey: "CMUX_UI_TEST_CAPTURE_OPEN_URL_PATH",
-                line: target.url.absoluteString
-            ) {
-                return true
-            }
-            #endif
-            // Route local file paths into cmux when the file-routing toggle is on.
-            // Explicit URL schemes (including file://) stay on the URL route so
-            // the OS owns non-web schemes, while bare paths like `foo.md#L42`
-            // still route into the viewer when eligible.
+            // Route local files into cmux when a file-routing setting covers
+            // them: bare paths like `foo.md#L42` and local `file://` URLs (a
+            // program's OSC 8 link) alike. Other schemes, `file://` URLs naming
+            // another host, folders and files no setting covers stay on the
+            // URL route below.
             if TerminalOpenURLFileRoutingPolicy().shouldAttemptCmuxFileRouting(
                 rawOpenURLValue: trimmedUrlString,
                 target: target
@@ -3419,6 +3417,16 @@ class GhosttyApp {
                 // Fall through to the existing NSWorkspace path below.
             }
 
+            #if DEBUG
+            // UI tests record what leaves on the URL route instead of opening
+            // it; files cmux routed above never reach this point.
+            if UITestCaptureSink().appendLineIfConfigured(
+                envKey: "CMUX_UI_TEST_CAPTURE_OPEN_URL_PATH",
+                line: target.url.absoluteString
+            ) {
+                return true
+            }
+            #endif
             let sourceWorkspaceId = callbackTabId ?? surfaceView.tabId
             let sourcePanelId = callbackSurfaceId ?? surfaceView.terminalSurface?.id
             return performOnMain {
@@ -3859,6 +3867,11 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
     private var lastDrawableSize: CGSize = .zero
     private var isFindEscapeSuppressionArmed = false
     private var hasPendingLeftMouseRelease = false
+    private let commandClickReleaseRouter = TerminalCommandClickReleaseRouter()
+    /// True only while `dispatchCommandClickRelease` is inside Ghostty's
+    /// release call; the open-URL action handler records into it.
+    private var commandClickReleaseRoutingActive = false
+    private var commandClickReleaseRuntimeOutcome: TerminalCommandClickReleaseRouter.RuntimeOutcome?
     /// Timestamp of the left-button press recorded as a focus transfer. See
     /// `notePointerFocusTransferBeforeResponderChange(for:)`.
     var pointerFocusTransferEventTimestamp: TimeInterval?
@@ -6820,9 +6833,53 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
         hasPendingLeftMouseRelease = false
         guard let surface else { return false }
         let point = convert(event.locationInWindow, from: nil)
-        let consumed = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, mouseModsFromEvent(event))
-        _ = handleCommandClickRelease(at: point, modifierFlags: event.modifierFlags, ghosttyConsumed: consumed)
+        _ = dispatchCommandClickRelease(
+            surface: surface,
+            at: point,
+            modifierFlags: event.modifierFlags,
+            mouseMods: mouseModsFromEvent(event)
+        )
         return true
+    }
+
+    /// Records a URL action only while its originating mouse release is in
+    /// flight. Ghostty dispatches `open_url` synchronously inside
+    /// `ghostty_surface_mouse_button` (Surface.zig `processLinks` → `openUrl`
+    /// → `performAction`); a URL action from anywhere else, such as a keybind
+    /// `open` action, must not affect a later click.
+    fileprivate func recordCommandClickReleaseRuntimeOutcome(
+        _ outcome: TerminalCommandClickReleaseRouter.RuntimeOutcome
+    ) {
+        guard commandClickReleaseRoutingActive else { return }
+        commandClickReleaseRuntimeOutcome = outcome
+    }
+
+    /// Sends one left-button release to Ghostty and gives the click exactly
+    /// one owner: the URL Ghostty opened for it, or cmux's path fallback, or
+    /// nothing. Production releases and the debug click helpers share it.
+    @discardableResult
+    private func dispatchCommandClickRelease(
+        surface: ghostty_surface_t,
+        at point: NSPoint,
+        modifierFlags: NSEvent.ModifierFlags,
+        mouseMods: ghostty_input_mods_e
+    ) -> (
+        consumed: Bool,
+        runtimeOutcome: TerminalCommandClickReleaseRouter.RuntimeOutcome,
+        resolution: WordPathResolution?
+    ) {
+        commandClickReleaseRoutingActive = true
+        commandClickReleaseRuntimeOutcome = nil
+        let consumed = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, mouseMods)
+        let runtimeOutcome = commandClickReleaseRuntimeOutcome ?? (consumed ? .consumed : .unhandled)
+        commandClickReleaseRoutingActive = false
+        commandClickReleaseRuntimeOutcome = nil
+        let resolution = handleCommandClickRelease(
+            at: point,
+            modifierFlags: modifierFlags,
+            runtimeOutcome: runtimeOutcome
+        )
+        return (consumed, runtimeOutcome, resolution)
     }
 
     /// Attempt to open the word under the mouse cursor as a file path, resolved
@@ -7259,93 +7316,83 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
     private func handleCommandClickRelease(
         at point: NSPoint,
         modifierFlags: NSEvent.ModifierFlags,
-        ghosttyConsumed: Bool
+        runtimeOutcome: TerminalCommandClickReleaseRouter.RuntimeOutcome
     ) -> WordPathResolution? {
         guard let surface else { return nil }
         let suppressCommandPathHover = shouldSuppressCommandPathHover(for: modifierFlags)
         let cmdHeld = modifierFlags.contains(.command)
+        let ghosttyConsumed = runtimeOutcome != .unhandled
         let resolvedPoint = preferredPointerPoint(from: point)
-        guard cmdHeld, !suppressCommandPathHover else {
-#if DEBUG
-            if cmdHeld || suppressCommandPathHover {
-                runtimeDebugLog(
-                    hypothesisID: "h1",
-                    name: "command_click_release",
-                    expected: "cmd-click fallback only when selection is inactive",
-                    actual: suppressCommandPathHover ? "suppressed" : "not_cmd_click",
-                    data: [
-                        "flags": debugModifierString(modifierFlags),
-                        "ghostty_consumed": ghosttyConsumed,
-                        "point_x": point.x,
-                        "point_y": point.y,
-                        "resolved_point_x": resolvedPoint?.x ?? -1,
-                        "resolved_point_y": resolvedPoint?.y ?? -1,
-                        "suppress_path_hover": suppressCommandPathHover
-                    ]
+
+        var resolvedPath: WordPathResolution?
+        let route = commandClickReleaseRouter.route(
+            commandHeld: cmdHeld,
+            pathFallbackSuppressed: suppressCommandPathHover,
+            runtimeOutcome: runtimeOutcome
+        ) { [self] in
+            // Refresh ghostty's cached mouse position so quicklook_word reads
+            // up-to-date coordinates (mouseDown skips pos update on double-click).
+            if let resolvedPoint {
+                ghostty_surface_mouse_pos(
+                    surface,
+                    resolvedPoint.x,
+                    bounds.height - resolvedPoint.y,
+                    mouseModsFromFlags(modifierFlags)
                 )
             }
+            guard let resolution = resolveWordUnderCursorPath(at: resolvedPoint) else { return nil }
+            resolvedPath = resolution
+            return TerminalCommandClickReleaseRouter.ResolvedPath(
+                path: resolution.path,
+                source: resolution.source == .snapshot ? .snapshot : .quicklook
+            )
+        }
+
+        switch route {
+        case .runtimeOpenURL:
+            // Ghostty opened a URL for this release (an OSC 8 hyperlink or a
+            // matched link), so that URL owns the click. Opening the link's
+            // visible text as a path as well would open the same file twice.
+#if DEBUG
+            cmuxDebugLog("link.wordFallback skipped reason=runtime_open_url")
 #endif
             return nil
-        }
-
-        // Refresh ghostty's cached mouse position so quicklook_word reads
-        // up-to-date coordinates (mouseDown skips pos update on double-click).
-        if let resolvedPoint {
-            ghostty_surface_mouse_pos(
-                surface,
-                resolvedPoint.x,
-                bounds.height - resolvedPoint.y,
-                mouseModsFromFlags(modifierFlags)
-            )
-        }
-
-        guard let resolution = resolveWordUnderCursorPath(at: resolvedPoint) else {
-            attemptGitHubReferenceOpen(
-                at: resolvedPoint,
-                runtimeOutcome: ghosttyConsumed ? .consumed : .unhandled
-            )
+        case .none:
+            if resolvedPath == nil {
+                attemptGitHubReferenceOpen(at: resolvedPoint, runtimeOutcome: runtimeOutcome)
+            }
 #if DEBUG
-            runtimeDebugLog(
-                hypothesisID: "h2",
-                name: "command_click_release",
-                expected: "cmd-click should resolve the token under the pointer",
-                actual: "no_resolution",
-                data: [
+            if cmdHeld || suppressCommandPathHover {
+                var payload: [String: Any] = [
                     "flags": debugModifierString(modifierFlags),
                     "ghostty_consumed": ghosttyConsumed,
                     "point_x": point.x,
                     "point_y": point.y,
                     "resolved_point_x": resolvedPoint?.x ?? -1,
-                    "resolved_point_y": resolvedPoint?.y ?? -1
+                    "resolved_point_y": resolvedPoint?.y ?? -1,
+                    "suppress_path_hover": suppressCommandPathHover
                 ]
-            )
-#endif
-            return nil
-        }
-        guard !ghosttyConsumed || resolution.source == .snapshot else {
-#if DEBUG
-            var payload: [String: Any] = [
-                "flags": debugModifierString(modifierFlags),
-                "ghostty_consumed": ghosttyConsumed,
-                "point_x": point.x,
-                "point_y": point.y,
-                "resolved_point_x": resolvedPoint?.x ?? -1,
-                "resolved_point_y": resolvedPoint?.y ?? -1,
-                "suppress_path_hover": suppressCommandPathHover
-            ]
-            for (key, value) in runtimeDebugResolutionPayload(resolution) {
-                payload[key] = value
+                if let resolvedPath {
+                    for (key, value) in runtimeDebugResolutionPayload(resolvedPath) {
+                        payload[key] = value
+                    }
+                }
+                runtimeDebugLog(
+                    hypothesisID: resolvedPath == nil ? "h2" : "h3",
+                    name: "command_click_release",
+                    expected: "cmd-click fallback only for an unowned release with a resolved path",
+                    actual: !cmdHeld || suppressCommandPathHover
+                        ? (suppressCommandPathHover ? "suppressed" : "not_cmd_click")
+                        : (resolvedPath == nil ? "no_resolution" : "consumed_quicklook_resolution_skipped"),
+                    data: payload
+                )
             }
-            runtimeDebugLog(
-                hypothesisID: "h3",
-                name: "command_click_release",
-                expected: "ghostty-consumed clicks should only skip fallback for real ghostty targets",
-                actual: "consumed_quicklook_resolution_skipped",
-                data: payload
-            )
 #endif
             return nil
+        case .pathFallback:
+            break
         }
+        guard let resolution = resolvedPath else { return nil }
 
         #if DEBUG
         cmuxDebugLog(
@@ -7632,16 +7679,18 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
 
         ghostty_surface_mouse_pos(surface, clampedPoint.x, bounds.height - clampedPoint.y, mods)
         let pressHandled = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, mods)
-        let releaseConsumed = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, mods)
-        let resolution = handleCommandClickRelease(
+        let release = dispatchCommandClickRelease(
+            surface: surface,
             at: clampedPoint,
             modifierFlags: flags,
-            ghosttyConsumed: releaseConsumed
+            mouseMods: mods
         )
+        let resolution = release.resolution
 
         var payload: [String: Any] = [
             "pressHandled": pressHandled ? "1" : "0",
-            "releaseConsumed": releaseConsumed ? "1" : "0",
+            "releaseConsumed": release.consumed ? "1" : "0",
+            "runtimeOutcome": "\(release.runtimeOutcome)",
         ]
         if let resolution {
             payload["openedPath"] = resolution.path
@@ -7676,23 +7725,24 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
         ghostty_surface_mouse_pos(surface, clampedPoint.x, bounds.height - clampedPoint.y, noMods)
         flagsChanged(with: cmdDown)
         let pressHandled = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, commandMods)
-        // Finish the release the way `completePendingLeftMouseRelease` does,
-        // so the cmd-click path fallback and GitHub-reference opener run too:
-        // a helper that stopped at the runtime release could never see a
-        // second handler acting on the same click.
-        let releaseConsumed = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, commandMods)
-        let resolution = handleCommandClickRelease(
+        // Finish the release through the same dispatch as
+        // `completePendingLeftMouseRelease`, so the path fallback and the
+        // GitHub-reference opener run too: a helper that stopped at the
+        // runtime release could never see a second handler on the same click.
+        let release = dispatchCommandClickRelease(
+            surface: surface,
             at: clampedPoint,
             modifierFlags: flags,
-            ghosttyConsumed: releaseConsumed
+            mouseMods: commandMods
         )
         flagsChanged(with: cmdUp)
 
         var payload: [String: Any] = [
             "pressHandled": pressHandled ? "1" : "0",
-            "releaseConsumed": releaseConsumed ? "1" : "0",
+            "releaseConsumed": release.consumed ? "1" : "0",
+            "runtimeOutcome": "\(release.runtimeOutcome)",
         ]
-        if let resolution {
+        if let resolution = release.resolution {
             payload["fallbackOpenedPath"] = resolution.path
             payload["resolutionSource"] = resolution.source.rawValue
         }
