@@ -626,4 +626,14 @@ final class AppearanceSettingsTests: XCTestCase {
         )
         XCTAssertEqual(applied, [.darkAqua, nil])
     }
+
+    // The release must run as part of app launch: this test host launched
+    // through the same applicationDidFinishLaunching as the app.
+    func testAppLaunchReleasesTheSystemModeAppearancePin() {
+        XCTAssertTrue(AppIconLaunchState.isApplicationFinishedLaunching())
+        XCTAssertTrue(
+            AppearanceSettings.launchPinReleaseSourcesForTesting.contains("AppDelegate.didFinishLaunching"),
+            "applicationDidFinishLaunching never released the launch appearance pin"
+        )
+    }
 }

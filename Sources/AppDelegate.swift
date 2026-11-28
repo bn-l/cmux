@@ -1111,6 +1111,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         AppIconLaunchState.markDidFinishLaunching()
         AppearanceSettingsUserDefaultsObserver.shared.startObserving()
         systemAppearanceObserver.startObserving()
+        // After the observer starts, so releasing the launch pin reaches the
+        // chrome and terminal through the normal appearance-change path.
+        AppearanceSettings.releaseLaunchAppearancePin(source: "AppDelegate.didFinishLaunching")
         BrowserSystemProxyWatcher.shared.startObserving()
         if isRunningUnderXCTest {
             NSApp.setActivationPolicy(UnitTestHostActivation.isBlocked ? .prohibited : .regular)

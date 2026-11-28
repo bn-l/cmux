@@ -1,5 +1,8 @@
 import AppKit
 import Foundation
+import os
+
+nonisolated private let systemAppearanceLogger = Logger(subsystem: "com.cmuxterm.app", category: "appearance")
 
 extension Notification.Name {
     /// Posted by SystemAppearanceObserver when NSApp.effectiveAppearance changes (#6385).
@@ -80,6 +83,7 @@ final class SystemAppearanceObserver {
 #if DEBUG
         cmuxDebugLog("systemAppearance.observer.change prefersDark=\(prefersDark)")
 #endif
+        systemAppearanceLogger.notice("change prefersDark=\(prefersDark, privacy: .public)")
         environment.synchronizeTerminalTheme()
         environment.postSystemAppearanceDidChange()
     }
