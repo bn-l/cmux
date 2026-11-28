@@ -7676,13 +7676,27 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
         ghostty_surface_mouse_pos(surface, clampedPoint.x, bounds.height - clampedPoint.y, noMods)
         flagsChanged(with: cmdDown)
         let pressHandled = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, commandMods)
+        // Finish the release the way `completePendingLeftMouseRelease` does,
+        // so the cmd-click path fallback and GitHub-reference opener run too:
+        // a helper that stopped at the runtime release could never see a
+        // second handler acting on the same click.
         let releaseConsumed = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, commandMods)
+        let resolution = handleCommandClickRelease(
+            at: clampedPoint,
+            modifierFlags: flags,
+            ghosttyConsumed: releaseConsumed
+        )
         flagsChanged(with: cmdUp)
 
-        return [
+        var payload: [String: Any] = [
             "pressHandled": pressHandled ? "1" : "0",
             "releaseConsumed": releaseConsumed ? "1" : "0",
         ]
+        if let resolution {
+            payload["fallbackOpenedPath"] = resolution.path
+            payload["resolutionSource"] = resolution.source.rawValue
+        }
+        return payload
     }
 
     private func debugFlagsChangedEvent(commandDown: Bool, at pointInView: NSPoint) -> NSEvent? {

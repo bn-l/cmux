@@ -188,14 +188,22 @@ final class TerminalCmdClickUITests: XCTestCase {
         )
     }
 
-    func testStationaryCmdClickOsc8FileHyperlinkOpensURL() throws {
+    // With both cmux file routes off, a program's OSC 8 `file://` link goes
+    // to the URL route (macOS opens it) and nothing else acts on the click.
+    // The fixture shell sits in the fixture directory, so the link's visible
+    // text also resolves to the same file: before click routing became
+    // exclusive, the path fallback opened it a second time in the preferred
+    // editor.
+    func testStationaryCmdClickOsc8FileHyperlinkOpensURLOnlyWhenCmuxRoutesAreOff() throws {
         let fileName = "Issue 3557 Link.md"
         let app = launchApp(
             displayMode: .raw,
             lineFormat: .osc8,
             fileName: fileName,
-            captureOpenPaths: false,
-            captureHoverDiagnostics: false
+            captureOpenPaths: true,
+            captureHoverDiagnostics: false,
+            openSupportedFilesInCmux: false,
+            openMarkdownInCmuxViewer: false
         )
         defer { app.terminate() }
 
@@ -220,10 +228,129 @@ final class TerminalCmdClickUITests: XCTestCase {
             XCTFail("Expected open capture after stationary OSC 8 cmd-click. result=\(result)")
             return
         }
-        XCTAssertTrue(
-            openedURLs.contains(expectedURL),
-            "Expected stationary OSC 8 cmd-click to open \(expectedURL). opened=\(openedURLs)"
+        XCTAssertEqual(
+            openedURLs,
+            [expectedURL],
+            "Expected stationary OSC 8 cmd-click to open \(expectedURL) exactly once. opened=\(openedURLs)"
         )
+        XCTAssertTrue(
+            waitForOpenCountToStay(0, timeout: 1.0),
+            "Expected no second opener (preferred editor) for the same click. opened=\(loadCapturedOpenPaths())"
+        )
+        let panels = try openPanels()
+        XCTAssertEqual(panels.markdown, [], "Expected no cmux Markdown viewer with routes off. panels=\(panels)")
+        XCTAssertEqual(panels.filePreview, [], "Expected no cmux file preview with routes off. panels=\(panels)")
+    }
+
+    // agy prints `file:///abs/path.md` OSC 8 links. With the Markdown route
+    // on, the click opens the cmux Markdown viewer and nothing else: not the
+    // macOS default app (the URL route) and not the preferred editor.
+    func testStationaryCmdClickOsc8MarkdownFileHyperlinkOpensOnlyInMarkdownViewer() throws {
+        let fileName = "Agy Assessment.md"
+        let app = launchApp(
+            displayMode: .raw,
+            lineFormat: .osc8,
+            fileName: fileName,
+            captureOpenPaths: true,
+            captureHoverDiagnostics: false,
+            openSupportedFilesInCmux: false,
+            openMarkdownInCmuxViewer: true
+        )
+        defer { app.terminate() }
+
+        let setup = try waitForReadySetup()
+        let expectedResolvedPath = canonicalPath(expectedPath(for: fileName))
+        XCTAssertEqual(canonicalPath(setup.expectedPath), expectedResolvedPath)
+
+        _ = try runCommand(action: "stationary_cmd_click_token")
+
+        let panels = try waitForOpenPanels(timeout: 5.0) { !$0.markdown.isEmpty }
+        XCTAssertEqual(
+            panels.markdown,
+            [expectedResolvedPath],
+            "Expected the OSC 8 file link to open once in the cmux Markdown viewer. panels=\(panels)"
+        )
+        XCTAssertEqual(panels.filePreview, [], "Expected no generic file preview. panels=\(panels)")
+        XCTAssertEqual(
+            loadCapturedOpenPaths(path: openURLCapturePath),
+            [],
+            "Expected the OSC 8 file link not to reach the URL route (macOS default app)."
+        )
+        XCTAssertTrue(
+            waitForOpenCountToStay(0, timeout: 1.0),
+            "Expected no preferred-editor open for the same click. opened=\(loadCapturedOpenPaths())"
+        )
+    }
+
+    func testStationaryCmdClickOsc8PngFileHyperlinkOpensOnlyInFilePreview() throws {
+        let fileName = "Agy Screenshot.png"
+        let app = launchApp(
+            displayMode: .raw,
+            lineFormat: .osc8,
+            fileName: fileName,
+            captureOpenPaths: true,
+            captureHoverDiagnostics: false,
+            openSupportedFilesInCmux: true,
+            openMarkdownInCmuxViewer: false
+        )
+        defer { app.terminate() }
+
+        _ = try waitForReadySetup()
+        let expectedResolvedPath = canonicalPath(expectedPath(for: fileName))
+
+        _ = try runCommand(action: "stationary_cmd_click_token")
+
+        let panels = try waitForOpenPanels(timeout: 5.0) { !$0.filePreview.isEmpty }
+        XCTAssertEqual(
+            panels.filePreview,
+            [expectedResolvedPath],
+            "Expected the OSC 8 file link to open once in the cmux file preview. panels=\(panels)"
+        )
+        XCTAssertEqual(panels.markdown, [], "Expected no Markdown viewer for a PNG. panels=\(panels)")
+        XCTAssertEqual(
+            loadCapturedOpenPaths(path: openURLCapturePath),
+            [],
+            "Expected the OSC 8 file link not to reach the URL route (macOS default app)."
+        )
+        XCTAssertTrue(
+            waitForOpenCountToStay(0, timeout: 1.0),
+            "Expected no preferred-editor open for the same click. opened=\(loadCapturedOpenPaths())"
+        )
+    }
+
+    // A link to a folder is not a file cmux can show, so it stays on the URL
+    // route (Finder) even with both cmux routes on.
+    func testStationaryCmdClickOsc8FolderHyperlinkStaysOnURLRoute() throws {
+        let folderName = "Agy Output Folder"
+        let app = launchApp(
+            displayMode: .raw,
+            lineFormat: .osc8,
+            fileName: folderName,
+            fixtureIsDirectory: true,
+            captureOpenPaths: true,
+            captureHoverDiagnostics: false,
+            openSupportedFilesInCmux: true,
+            openMarkdownInCmuxViewer: true
+        )
+        defer { app.terminate() }
+
+        let setup = try waitForReadySetup()
+        let expectedResolvedPath = canonicalPath(expectedPath(for: folderName))
+        XCTAssertEqual(canonicalPath(setup.expectedPath), expectedResolvedPath)
+
+        let result = try runCommand(action: "stationary_cmd_click_token")
+        let openedURL = (result["lastCommandOpenedURL"] as? String).flatMap(URL.init(string:))
+        XCTAssertEqual(
+            openedURL.map { canonicalPath($0.path) },
+            expectedResolvedPath,
+            "Expected the folder link to stay on the URL route. result=\(result)"
+        )
+        XCTAssertTrue(
+            waitForOpenCountToStay(0, timeout: 1.0),
+            "Expected no preferred-editor open for the folder. opened=\(loadCapturedOpenPaths())"
+        )
+        let panels = try openPanels()
+        XCTAssertEqual(panels.markdown + panels.filePreview, [], "Expected no cmux panel for a folder. panels=\(panels)")
     }
 
     func testCmdClickRawLsStylePathPrefersSnapshotWhenQuicklookDisagrees() throws {
@@ -1075,6 +1202,7 @@ final class TerminalCmdClickUITests: XCTestCase {
         displayMode: DisplayMode = .escaped,
         lineFormat: LineFormat = .grid,
         fileName: String = "Cmd Click Fixture.txt",
+        fixtureIsDirectory: Bool = false,
         linePrefix: String = "",
         displaySuffix: String = "",
         displayAsAbsolutePath: Bool = false,
@@ -1096,6 +1224,9 @@ final class TerminalCmdClickUITests: XCTestCase {
         app.launchEnvironment["CMUX_UI_TEST_TERMINAL_CMD_CLICK_COMMAND_PATH"] = commandPath
         app.launchEnvironment["CMUX_UI_TEST_TERMINAL_CMD_CLICK_FIXTURE_DIR"] = fixtureDirectoryURL.path
         app.launchEnvironment["CMUX_UI_TEST_TERMINAL_CMD_CLICK_FILE_NAME"] = fileName
+        if fixtureIsDirectory {
+            app.launchEnvironment["CMUX_UI_TEST_TERMINAL_CMD_CLICK_FILE_IS_DIRECTORY"] = "1"
+        }
         app.launchEnvironment["CMUX_UI_TEST_TERMINAL_CMD_CLICK_DISPLAY_MODE"] = displayMode.rawValue
         app.launchEnvironment["CMUX_UI_TEST_TERMINAL_CMD_CLICK_LINE_FORMAT"] = lineFormat.rawValue
         app.launchEnvironment["CMUX_UI_TEST_OPEN_SUPPORTED_FILES_IN_CMUX"] = openSupportedFilesInCmux ? "1" : "0"
@@ -1259,6 +1390,42 @@ final class TerminalCmdClickUITests: XCTestCase {
             ])
         }
         return result
+    }
+
+    private struct OpenPanels: CustomStringConvertible {
+        let markdown: [String]
+        let filePreview: [String]
+
+        var description: String { "markdown=\(markdown) filePreview=\(filePreview)" }
+    }
+
+    private func canonicalPath(_ path: String) -> String {
+        (path as NSString).resolvingSymlinksInPath
+    }
+
+    private func openPanels() throws -> OpenPanels {
+        let result = try runCommand(action: "report_open_panels")
+        guard result["lastCommandSucceeded"] as? String == "1",
+              let markdown = result["lastCommandMarkdownPanelPaths"] as? [String],
+              let filePreview = result["lastCommandFilePreviewPanelPaths"] as? [String] else {
+            throw NSError(domain: "TerminalCmdClickUITests", code: 5, userInfo: [
+                NSLocalizedDescriptionKey: "Expected open panel report. result=\(result)"
+            ])
+        }
+        return OpenPanels(markdown: markdown, filePreview: filePreview)
+    }
+
+    private func waitForOpenPanels(
+        timeout: TimeInterval,
+        until predicate: (OpenPanels) -> Bool
+    ) throws -> OpenPanels {
+        let deadline = Date().addingTimeInterval(timeout)
+        var panels = try openPanels()
+        while !predicate(panels), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+            panels = try openPanels()
+        }
+        return panels
     }
 
     private func loadSetupData() -> [String: Any]? {

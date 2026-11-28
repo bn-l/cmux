@@ -1906,6 +1906,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let lineFormat = env["CMUX_UI_TEST_TERMINAL_CMD_CLICK_LINE_FORMAT"]?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let linePrefix = env["CMUX_UI_TEST_TERMINAL_CMD_CLICK_LINE_PREFIX"] ?? ""
+        let fixtureIsDirectory = env["CMUX_UI_TEST_TERMINAL_CMD_CLICK_FILE_IS_DIRECTORY"] == "1"
         let displaySuffix = env["CMUX_UI_TEST_TERMINAL_CMD_CLICK_DISPLAY_SUFFIX"] ?? ""
         let displayAsAbsolutePath = env["CMUX_UI_TEST_TERMINAL_CMD_CLICK_DISPLAY_AS_ABSOLUTE_PATH"] == "1"
         if let rawOpenSupportedFiles = env["CMUX_UI_TEST_OPEN_SUPPORTED_FILES_IN_CMUX"]?
@@ -2509,6 +2510,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     payload["lastCommandError"] = "Stationary command click did not open a URL"
                 }
 
+            case "report_open_panels":
+                // cmux opens routed files one main-loop turn after the click
+                // (`CommandClickFileOpenRouter.deferredOpenFileInCmux`), so
+                // tests poll this instead of reading the click's own result.
+                let canonicalPaths: ([String]) -> [String] = { paths in
+                    paths.map { ($0 as NSString).resolvingSymlinksInPath }.sorted()
+                }
+                payload["lastCommandMarkdownPanelPaths"] = canonicalPaths(
+                    workspace.panels.values.compactMap { ($0 as? MarkdownPanel)?.filePath }
+                )
+                payload["lastCommandFilePreviewPanelPaths"] = canonicalPaths(
+                    workspace.panels.values.compactMap { ($0 as? FilePreviewPanel)?.filePath }
+                )
+                payload["lastCommandSucceeded"] = "1"
+
             case "select_token_and_hold_command":
                 guard let selectionStart = pointFromPayload("tokenSelectionStartInTerminal", in: terminalPanel),
                       let selectionEnd = pointFromPayload("tokenSelectionEndInTerminal", in: terminalPanel) else {
@@ -2640,7 +2656,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     at: expectedFileURL.deletingLastPathComponent(),
                     withIntermediateDirectories: true
                 )
-                if !FileManager.default.fileExists(atPath: expectedFileURL.path) {
+                if fixtureIsDirectory {
+                    try FileManager.default.createDirectory(at: expectedFileURL, withIntermediateDirectories: true)
+                } else if !FileManager.default.fileExists(atPath: expectedFileURL.path) {
                     try "fixture\n".write(to: expectedFileURL, atomically: true, encoding: .utf8)
                 }
                 if !FileManager.default.fileExists(atPath: siblingFileURL.path) {
