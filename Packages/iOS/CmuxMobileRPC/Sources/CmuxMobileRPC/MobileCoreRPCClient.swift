@@ -95,6 +95,15 @@ public final class MobileCoreRPCClient: MobileSyncing, Sendable {
         return try JSONSerialization.data(withJSONObject: request)
     }
 
+    /// Opens the connection and runs its authentication step, without
+    /// sending a request. The timeout is a hard deadline for both.
+    public func connect(timeoutNanoseconds: UInt64? = nil) async throws {
+        let deadline = RPCRequestDeadline(
+            timeoutNanoseconds: timeoutNanoseconds ?? runtime.rpcRequestTimeoutNanoseconds
+        )
+        try await session.connect(deadlineUptimeNanoseconds: deadline.uptimeNanoseconds)
+    }
+
     /// Sends one JSON-RPC request over the paired Mac connection. The timeout
     /// is a hard end-to-end deadline covering connection setup (including the
     /// pairing handshake) and the response wait.

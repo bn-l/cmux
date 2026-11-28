@@ -1,53 +1,46 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import CMUXMobileCore
 
-/// The pairing/attach URL scheme is channel-specific so the system Camera app
-/// can never hand a beta/prod QR to a dev build that also claimed the scheme:
-/// dev (Debug/tagged) builds register + emit `cmux-ios-dev`, Release (beta +
-/// prod) registers + emits `cmux-ios`. Parsers accept every channel's scheme so
-/// cross-channel pairing still works from inside the app.
+/// This build has one pairing scheme, the one the Mac's pairing offer emits.
+/// It must not be the upstream App Store app's scheme, or the Camera app could
+/// hand this Mac's QR to that app.
 @Suite struct CmxPairingURLSchemeTests {
-    @Test func developmentBuildsEmitDevScheme() {
-        #expect(CmxPairingURLScheme.scheme(isDevelopmentBuild: true) == "cmux-ios-dev")
+    @Test func theSchemeIsTheOneTheMacsOfferEmits() throws {
+        let offer = CmxLocalPairingOffer(
+            host: "100.64.0.5",
+            port: 58465,
+            code: CmxLocalPairingCode.generate(),
+            hostKeyFingerprint: CmxHostKeyFingerprint.of(P256.Signing.PrivateKey().publicKey)
+        )
+        let url = try #require(URL(string: offer.urlString))
+
+        #expect(CmxPairingURLScheme.current == "cmux-benp")
+        #expect(url.scheme == CmxPairingURLScheme.current)
+        #expect(CmxPairingURLScheme.isPairingScheme(url.scheme))
+        #expect(CmxPairingURLScheme.hasPairingScheme(offer.urlString))
     }
 
-    @Test func releaseBuildsEmitReleaseScheme() {
-        #expect(CmxPairingURLScheme.scheme(isDevelopmentBuild: false) == "cmux-ios")
+    @Test func upstreamAppSchemesAreNotPairingSchemes() {
+        for scheme in ["cmux-ios", "cmux-ios-dev"] {
+            #expect(!CmxPairingURLScheme.isPairingScheme(scheme), "\(scheme)")
+            #expect(!CmxPairingURLScheme.hasPairingScheme("\(scheme)://attach?v=2&r=100.64.0.5:58465"), "\(scheme)")
+        }
     }
 
-    @Test func currentMatchesThisBuildsCompileChannel() {
-        // `current` derives from the DEBUG compile flag, so a Debug test run
-        // emits the dev scheme and a Release test run emits the release scheme.
-        #if DEBUG
-        #expect(CmxPairingURLScheme.current == "cmux-ios-dev")
-        #else
-        #expect(CmxPairingURLScheme.current == "cmux-ios")
-        #endif
+    @Test func matchingIsCaseInsensitive() {
+        #expect(CmxPairingURLScheme.isPairingScheme("CMUX-BENP"))
+        #expect(CmxPairingURLScheme.hasPairingScheme("CMUX-BENP://pair?v=1"))
     }
 
-    @Test func parserAcceptsEverySchemeRegardlessOfChannel() {
-        // Both channels' schemes parse, case-insensitively, so a phone on
-        // either channel can pair from a QR minted by either channel's Mac.
-        #expect(CmxPairingURLScheme.isPairingScheme("cmux-ios"))
-        #expect(CmxPairingURLScheme.isPairingScheme("cmux-ios-dev"))
-        #expect(CmxPairingURLScheme.isPairingScheme("CMUX-IOS-DEV"))
-    }
-
-    @Test func parserRejectsForeignSchemes() {
+    @Test func foreignAndIncompleteInputIsRejected() {
         #expect(!CmxPairingURLScheme.isPairingScheme(nil))
         #expect(!CmxPairingURLScheme.isPairingScheme(""))
         #expect(!CmxPairingURLScheme.isPairingScheme("https"))
-        // A different cmux scheme that is not a pairing scheme must not match.
-        #expect(!CmxPairingURLScheme.isPairingScheme("cmux-ios-staging"))
-    }
-
-    @Test func prefixCheckAcceptsBothChannelsAndRejectsOthers() {
-        #expect(CmxPairingURLScheme.hasPairingScheme("cmux-ios://attach?v=2&r=100.64.0.5:58465"))
-        #expect(CmxPairingURLScheme.hasPairingScheme("cmux-ios-dev://attach?v=2&r=100.64.0.5:58465"))
-        #expect(CmxPairingURLScheme.hasPairingScheme("CMUX-IOS://attach?v=2"))
+        #expect(!CmxPairingURLScheme.isPairingScheme("cmux-benp-staging"))
         #expect(!CmxPairingURLScheme.hasPairingScheme("https://example.com"))
-        // A bare scheme name without "://" is not a deep link.
-        #expect(!CmxPairingURLScheme.hasPairingScheme("cmux-ios"))
+        // A bare scheme name without "://" is not a link.
+        #expect(!CmxPairingURLScheme.hasPairingScheme("cmux-benp"))
     }
 }

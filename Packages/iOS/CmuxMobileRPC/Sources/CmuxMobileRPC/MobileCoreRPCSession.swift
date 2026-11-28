@@ -77,6 +77,13 @@ actor MobileCoreRPCSession {
         writeQueue?.finish()
     }
 
+    /// Opens and authenticates the connection without sending a request.
+    func connect(deadlineUptimeNanoseconds: UInt64) async throws {
+        _ = try await ensureConnected(
+            timeoutNanoseconds: try taskTimeout.remainingNanoseconds(until: deadlineUptimeNanoseconds)
+        )
+    }
+
     func send(payload: Data, requestID: String, deadlineUptimeNanoseconds: UInt64) async throws -> Data {
         _ = try await ensureConnected(
             timeoutNanoseconds: try taskTimeout.remainingNanoseconds(until: deadlineUptimeNanoseconds)
@@ -467,11 +474,6 @@ actor MobileCoreRPCSession {
         switch code {
         case "unauthorized":
             cont.resume(returning: .failure(.authorizationFailed(message)))
-        case "account_mismatch":
-            // The Mac is signed in to a different cmux account. Surface a
-            // distinct error so the shell drives a re-auth flow into the owner's
-            // account rather than retrying with this account's fresh token.
-            cont.resume(returning: .failure(.accountMismatch(message)))
         default:
             cont.resume(returning: .failure(.rpcError(code, message)))
         }

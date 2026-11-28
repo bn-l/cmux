@@ -92,7 +92,7 @@ extension MobileShellComposite {
                     return .failure(.notConnected(hostDisplayName: connectedHostName))
                 case .requestTimedOut:
                     return .failure(.requestTimedOut(hostDisplayName: connectedHostName))
-                case .attachTicketExpired, .authorizationFailed, .accountMismatch, .insecureManualRoute:
+                case .authorizationFailed, .insecureManualRoute:
                     return .failure(.authorizationFailed(hostDisplayName: connectedHostName))
                 case let .rpcError(code, _):
                     let normalizedCode = code?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

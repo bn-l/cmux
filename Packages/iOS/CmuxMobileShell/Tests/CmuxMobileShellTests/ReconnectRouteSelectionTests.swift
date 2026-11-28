@@ -203,7 +203,9 @@ import Testing
 
         #expect(connected)
         #expect(store.connectionState == .connected)
-        #expect(factory.attemptedPorts() == [51000, 51001, 51001])
+        // One dial per route: a paired Mac's route bundle is built locally, so
+        // no extra connection precedes the connect.
+        #expect(factory.attemptedPorts() == [51000, 51001])
     }
 
     @Test func supersededReconnectGenerationAbortsRouteIteration() async throws {
@@ -245,7 +247,8 @@ import Testing
 
         #expect(!firstConnected)
         #expect(secondConnected)
-        #expect(factory.attemptedPorts() == [51000, 51001, 51001])
+        // The superseded first attempt never moved on to the good route.
+        #expect(factory.attemptedPorts() == [51000, 51001])
     }
 
     private func loopbackRoute(id: String, port: Int) throws -> CmxAttachRoute {

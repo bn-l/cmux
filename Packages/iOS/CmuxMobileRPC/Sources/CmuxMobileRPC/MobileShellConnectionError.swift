@@ -11,14 +11,10 @@ public enum MobileShellConnectionError: LocalizedError {
     case requestTimedOut
     /// A manual host did not advertise a secure route.
     case insecureManualRoute
-    /// The attach ticket expired and no fallback was available.
-    case attachTicketExpired
-    /// Authorization failed; the associated value is a user-facing message.
+    /// The Mac refused this phone (not paired, or the pairing was removed),
+    /// or the host could not prove it is the paired Mac. The associated value
+    /// is a user-facing message.
     case authorizationFailed(String)
-    /// The Mac is signed in to a different cmux account than this device. The
-    /// associated value is a user-facing message; the caller should drive a
-    /// re-authentication flow into the owner's account rather than retry.
-    case accountMismatch(String)
     /// A server-reported RPC error: optional code plus a message.
     case rpcError(String?, String)
 
@@ -32,11 +28,7 @@ public enum MobileShellConnectionError: LocalizedError {
             return "Mobile sync request timed out"
         case .insecureManualRoute:
             return "Manual host did not advertise a secure mobile sync route"
-        case .attachTicketExpired:
-            return "Mobile attach ticket expired"
         case let .authorizationFailed(message):
-            return message
-        case let .accountMismatch(message):
             return message
         case let .rpcError(_, message):
             return message

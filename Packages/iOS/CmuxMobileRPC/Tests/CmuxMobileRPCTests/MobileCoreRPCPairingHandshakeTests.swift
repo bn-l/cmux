@@ -99,8 +99,7 @@ import Testing
             macDeviceID: "paired-mac",
             macDisplayName: nil,
             routes: [route],
-            expiresAt: nil,
-            authToken: nil
+            expiresAt: nil
         )
     }
 
@@ -126,6 +125,24 @@ import Testing
         // Assert
         #expect(host.methods == ["mobile.auth.hello", "mobile.auth.prove", "mobile.workspace.list"])
         #expect(!host.sentAnyAuthObject, "requests must not carry credentials")
+    }
+
+    @Test func connectAuthenticatesWithoutSendingARequest() async throws {
+        // Arrange
+        let host = PairedHostTransport(signingKey: hostKey, devicePublicKey: deviceKey.publicKey, verifyingHostKey: hostKey.publicKey)
+        let credential = CmxDevicePairingCredential(deviceID: "device-1", hostPublicKey: hostKey.publicKey, signingKey: deviceKey)
+        let rpc = client(host: host, credential: credential)
+
+        // Act
+        try await rpc.connect()
+        try await rpc.connect()
+        let methodsAfterConnect = host.methods
+        _ = try await rpc.sendRequest(try MobileCoreRPCClient.requestData(method: "mobile.workspace.list"))
+        await rpc.disconnect()
+
+        // Assert: one handshake, reused by the later request.
+        #expect(methodsAfterConnect == ["mobile.auth.hello", "mobile.auth.prove"])
+        #expect(host.methods == ["mobile.auth.hello", "mobile.auth.prove", "mobile.workspace.list"])
     }
 
     @Test func anUnpairedPhoneSendsNothing() async throws {

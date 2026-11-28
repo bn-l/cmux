@@ -177,6 +177,9 @@ extension MobileShellComposite {
                     stackUserID: scope.userID,
                     teamID: scope.teamID
                 )
+                // Without its credential the phone can no longer prove the
+                // pairing, so a forgotten Mac stays forgotten until re-paired.
+                await runtime?.pairingCredentials.forget(macDeviceID: id)
                 removedIDs.insert(id)
             } catch {
                 failedIDs.insert(id)

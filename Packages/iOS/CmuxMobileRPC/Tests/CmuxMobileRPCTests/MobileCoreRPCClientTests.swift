@@ -18,8 +18,7 @@ import Testing
             macDeviceID: "test-mac",
             macDisplayName: "Test Mac",
             routes: [route],
-            expiresAt: Date().addingTimeInterval(60),
-            authToken: "ticket-secret"
+            expiresAt: Date().addingTimeInterval(60)
         )
         // A transport queue/cancellation test: the scripted transport does not
         // speak the pairing handshake, so connections skip it here
@@ -269,34 +268,6 @@ import Testing
         #expect(params["group_id"] as? String == "group-target")
         #expect(params["action"] as? String == "rename")
         #expect(params["title"] as? String == "Project Alpha")
-    }
-
-    @Test func attachTicketInputDecodesAttachURL() throws {
-        let route = try CmxAttachRoute(
-            id: "tailscale",
-            kind: .tailscale,
-            endpoint: .hostPort(host: "100.64.0.5", port: 8443)
-        )
-        let ticket = try CmxAttachTicket(
-            workspaceID: "workspace-main",
-            terminalID: nil,
-            macDeviceID: "mac-1",
-            macDisplayName: "Mac",
-            routes: [route],
-            expiresAt: Date().addingTimeInterval(600),
-            authToken: "tok"
-        )
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        let payload = try encoder.encode(ticket).base64EncodedString()
-            .replacingOccurrences(of: "+", with: "-")
-            .replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
-        let url = "cmux-ios://attach?v=\(ticket.version)&payload=\(payload)"
-
-        let decoded = try CmxAttachTicketInput.decode(url)
-        #expect(decoded.macDeviceID == "mac-1")
-        #expect(decoded.routes.first?.kind == .tailscale)
     }
 
 }

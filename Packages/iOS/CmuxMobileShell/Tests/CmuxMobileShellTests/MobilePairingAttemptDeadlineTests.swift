@@ -45,46 +45,25 @@ import Testing
         #expect(store.connectionState == .disconnected)
     }
 
-    @Test func mixedTrustedAndUntrustedRoutesStillConnectOverTrustedRoute() async throws {
-        let clock = TestClock()
-        let router = LivenessHostRouter()
-        let box = TransportBox()
-        let runtime = LivenessTestRuntime(
-            transportFactory: LivenessTransportFactory(router: router, box: box),
-            now: { clock.now },
-            supportedRouteKinds: [.tailscale]
-        )
-        let store = makeStore(runtime: runtime)
-        let trustedRoute = try CmxAttachRoute(
-            id: "a-trusted-tailscale",
-            kind: .tailscale,
-            endpoint: .hostPort(host: "100.64.0.5", port: 58_465),
-            priority: 0
-        )
-        let untrustedRoute = try CmxAttachRoute(
-            id: "b-public-fallback",
-            kind: .tailscale,
-            endpoint: .hostPort(host: "203.0.113.10", port: 58_465),
-            priority: 1
-        )
-        let ticket = try CmxAttachTicket(
-            workspaceID: "live-workspace",
-            terminalID: "live-terminal",
-            macDeviceID: "test-mac",
-            macDisplayName: "Test Mac",
-            macPairingCompatibilityVersion: CmxMobileDefaults.pairingCompatibilityVersion,
-            routes: [trustedRoute, untrustedRoute],
-            expiresAt: clock.now.addingTimeInterval(3600)
-        )
+    /// The phone only ever dials a Mac inside Tailscale's tunnel: an offer for
+    /// any other address is refused before a connection is made.
+    @Test func anOfferForAHostOutsideTailscaleIsRefusedWithoutDialing() async throws {
+        let transport = CountingSlowIgnoringCancellationTransport()
+        let store = makeStore(runtime: PairingDeadlineRuntime(
+            transportFactory: CountingSlowIgnoringCancellationTransportFactory(transport: transport)
+        ))
 
-        let result = await store.connectPairingURLResult(try attachURL(for: ticket))
+        for host in ["203.0.113.10", "192.168.1.20", "mac.example.com"] {
+            let result = await store.connectPairingURLResult(TestPairedMac.shared.offerURL(host: host, port: 58_465))
+            #expect(result == .failed, "\(host)")
+        }
 
-        #expect(result == .connected)
-        #expect(store.connectionState == .connected)
-        #expect(store.selectedWorkspace?.id.rawValue == "live-workspace")
+        #expect(await transport.connectCount() == 0)
+        #expect(store.connectionState == .disconnected)
+        #expect(store.connectionError?.isEmpty == false)
     }
 
-    private static let qrURL = "cmux-ios://attach?v=2&pc=1&r=100.64.0.5:58465"
+    private static let qrURL = TestPairedMac.shared.offerURL(host: "100.64.0.5", port: 58_465)
 
     private func makeStore(
         runtime: any MobileSyncRuntime = PairingDeadlineRuntime(),

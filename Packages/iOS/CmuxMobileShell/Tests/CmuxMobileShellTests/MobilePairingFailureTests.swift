@@ -102,35 +102,41 @@ import Testing
         #expect(category.analyticsReason == "timeout")
     }
 
-    @Test func expiredTicketIsAuthorizationFailureNeedingRescan() {
+    @Test func aRefusalKeepsItsSpecificMessage() {
         let category = MobilePairingFailureCategory.classify(
-            error: MobileShellConnectionError.attachTicketExpired,
+            error: MobileShellConnectionError.authorizationFailed("That pairing code is not valid."),
             route: nil
         )
-        #expect(category == .ticketExpired)
-        #expect(category.analyticsReason == "ticket_expired")
+        #expect(category == .authFailed(detail: "That pairing code is not valid."))
+        #expect(category.message == "That pairing code is not valid.")
+        #expect(category.analyticsReason == "auth")
         #expect(category.isAuthorizationFailure)
     }
 
-    @Test func accountMismatchIsAuthorizationFailure() {
-        let category = MobilePairingFailureCategory.classify(
-            error: MobileShellConnectionError.accountMismatch("different account"),
-            route: nil
-        )
-        #expect(category == .accountMismatch)
-        #expect(category.analyticsReason == "account_mismatch")
-        #expect(category.isAuthorizationFailure)
+    @Test func aRefusalWithoutAMessageSaysToPairAgain() {
+        for category in [MobilePairingFailureCategory.authFailed(detail: nil), .authFailed(detail: "")] {
+            #expect(category.message.contains("isn't paired"), "\(category.message)")
+            #expect(category.guidance?.contains("Pair…") == true)
+        }
     }
 
-    @Test func emailMismatchIsAuthorizationFailure() {
-        let category = MobilePairingFailureCategory.emailMismatch(
-            expected: "mac@example.com",
-            actual: "phone@example.com"
-        )
-        #expect(category.analyticsReason == "email_mismatch")
-        #expect(category.isAuthorizationFailure)
-        #expect(category.message.contains("mac@example.com"))
-        #expect(category.message.contains("phone@example.com"))
+    @Test func noFailureMentionsAccountsOrEmail() throws {
+        let route = try route()
+        let categories: [MobilePairingFailureCategory] = [
+            .authFailed(detail: nil),
+            .classify(error: MobileShellConnectionError.rpcError("unauthorized", "nope"), route: route),
+            .classify(error: MobileShellConnectionError.authorizationFailed(""), route: route),
+            .invalidCode,
+            .unsupportedRoute,
+            .noSupportedRoute,
+            .unknown(host: "h", port: 1),
+        ]
+        for category in categories {
+            let copy = [category.message, category.guidance ?? ""].joined(separator: " ").lowercased()
+            for word in ["account", "email", "signed in", "sign in"] {
+                #expect(!copy.contains(word), "\(category): \(copy)")
+            }
+        }
     }
 
     @Test func insecureManualRouteIsUnsupportedRoute() {
@@ -142,51 +148,13 @@ import Testing
         #expect(category.analyticsReason == "unsupported_route")
     }
 
-    @Test func authEnvironmentMismatchTellsTheTruthAboutTheChannel() {
-        // A dev-channel build failing a release Mac's QR user-id binding: the
-        // emails DO match, so the copy must name the auth-environment cause and
-        // the --prod-auth remedy instead of the authFailed "same email" advice
-        // (https://github.com/manaflow-ai/cmux/issues/7145).
-        let category = MobilePairingFailureCategory.authEnvironmentMismatch(macChannelIsRelease: true)
-        #expect(category.analyticsReason == "auth_environment_mismatch")
-        #expect(category.message.contains("development auth environment"))
-        #expect(category.message != MobilePairingFailureCategory.authFailed.message)
-        #expect(!category.message.contains("Make sure both devices are signed in"))
-        #expect(category.guidance?.contains("--prod-auth") == true)
-        // Signing out cannot move the account to another Stack project, so this
-        // must not drive the re-auth (Sign Out) prompt.
-        #expect(!category.isAuthorizationFailure)
-    }
-
-    @Test func authEnvironmentMismatchReverseDirectionHasItsOwnCopy() {
-        // A production-auth phone scanning a dev Mac's QR: same per-project
-        // impossibility, opposite direction — the copy must describe the dev
-        // Mac (not claim this build is a dev build) and point at release-Mac
-        // pairing rather than --prod-auth.
-        let category = MobilePairingFailureCategory.authEnvironmentMismatch(macChannelIsRelease: false)
-        #expect(category.analyticsReason == "auth_environment_mismatch")
-        #expect(category.message.contains("development auth environment"))
-        #expect(category.message != MobilePairingFailureCategory.authEnvironmentMismatch(macChannelIsRelease: true).message)
-        #expect(!category.message.contains("Make sure both devices are signed in"))
-        #expect(category.guidance?.contains("release cmux app") == true)
-        #expect(!category.isAuthorizationFailure)
-    }
-
     @Test func rpcUnauthorizedCodeMapsToAuthFailed() {
         let category = MobilePairingFailureCategory.classify(
             error: MobileShellConnectionError.rpcError("unauthorized", "nope"),
             route: nil
         )
-        #expect(category == .authFailed)
+        #expect(category == .authFailed(detail: nil))
         #expect(category.analyticsReason == "auth")
-    }
-
-    @Test func rpcAccountMismatchCodeMapsToAccountMismatch() {
-        let category = MobilePairingFailureCategory.classify(
-            error: MobileShellConnectionError.rpcError("account_mismatch", "different"),
-            route: nil
-        )
-        #expect(category == .accountMismatch)
     }
 
     @Test func unrecognizedRPCErrorIsActionableUnknownNotEmpty() throws {
@@ -230,12 +198,7 @@ import Testing
             .dnsFailed(host: "h", port: 1),
             .handshakeTimedOut(host: "h", port: 1),
             .connectionDropped(host: "h", port: 1),
-            .accountMismatch,
-            .emailMismatch(expected: "mac@example.com", actual: "phone@example.com"),
-            .authFailed,
-            .authEnvironmentMismatch(macChannelIsRelease: true),
-            .authEnvironmentMismatch(macChannelIsRelease: false),
-            .ticketExpired,
+            .authFailed(detail: nil),
             .invalidCode,
             .unrecognizedVersion,
             .unsupportedRoute,

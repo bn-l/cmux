@@ -10,14 +10,8 @@ extension CmxAttachTicket {
             terminalID: terminalID,
             macDeviceID: macDeviceID,
             macDisplayName: macDisplayName ?? fallbackDisplayName,
-            macUserEmail: macUserEmail,
-            macUserID: macUserID,
-            macPairingCompatibilityVersion: macPairingCompatibilityVersion,
-            macAppVersion: macAppVersion,
-            macAppBuild: macAppBuild,
             routes: routes,
-            expiresAt: expiresAt,
-            authToken: authToken
+            expiresAt: expiresAt
         )
     }
 }

@@ -15,8 +15,7 @@ import Testing
 
 private struct RoutingTestRuntime: MobileSyncRuntime {
     var transportFactory: any CmxByteTransportFactory
-    var stackAccessTokenProvider: @Sendable () async throws -> String = { "test-stack-token" }
-    var stackAccessTokenForceRefresher: @Sendable () async throws -> String = { "test-stack-token" }
+    var pairingCredentials: any CmxPairingCredentialProviding = TestShellPairingCredentials()
     var rpcRequestTimeoutNanoseconds: UInt64 = 30 * 1_000_000_000
     var now: @Sendable () -> Date = { Date() }
     var supportedRouteKinds: [CmxAttachTransportKind] = [.debugLoopback]
@@ -283,6 +282,7 @@ private actor RoutingTransport: CmxByteTransport {
     private var pendingFrames: [Data] = []
     private var receiveWaiters: [CheckedContinuation<Data?, Never>] = []
     private var isClosed = false
+    private var handshake = TestHandshakeResponder()
 
     init(router: RoutingHostRouter) {
         self.router = router
@@ -307,6 +307,14 @@ private actor RoutingTransport: CmxByteTransport {
         let payloads = try MobileSyncFrameCodec.decodeFrames(from: &buffer)
         for payload in payloads {
             let parsed = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any]
+            if let reply = handshake.reply(to: parsed) {
+                deliver(reply)
+                continue
+            }
+            guard handshake.isAuthenticated else {
+                deliver(TestHandshakeResponder.unauthorizedFrame(for: parsed))
+                continue
+            }
             let params = parsed?["params"] as? [String: Any]
             // Extract only the Sendable fields the router needs BEFORE the Task,
             // so the non-Sendable params dictionary never crosses the boundary.
@@ -352,10 +360,10 @@ private actor RoutingTransport: CmxByteTransport {
 
 /// Build a store with a workspace of two terminals (term-a selected) and a real
 /// `MobileCoreRPCClient` wired DIRECTLY onto the store, backed by the recording
-/// transport. This deliberately bypasses the pairing/connect handshake (which
-/// the scripted-host harness cannot complete in this environment): the composer
-/// send path only needs a live `remoteClient` to reach the wire, and the
-/// session connects its transport lazily on the first request. The result is a
+/// transport. This skips pairing and the shell's connect flow: the composer
+/// send path only needs a live `remoteClient` to reach the wire. The session
+/// connects lazily on the first request and authenticates with the scripted
+/// Mac's handshake like any connection. The result is a
 /// deterministic end-to-end exercise of submitComposer's routing over the real
 /// terminal.paste / terminal.paste_image RPC frames.
 @MainActor
@@ -385,9 +393,6 @@ func makeRoutingConnectedStore(
         ],
         pendingDismissQueue: pendingDismissQueue
     )
-    // 127.0.0.1 is a Stack-auth-trusted route, so authorized requests carry the
-    // Stack token and do not throw insecureManualRoute before reaching the
-    // transport. Enable the fallback to match the trusted-route production path.
     let route = try CmxAttachRoute(
         id: "debug_loopback",
         kind: .debugLoopback,
@@ -399,14 +404,12 @@ func makeRoutingConnectedStore(
         macDeviceID: "test-mac",
         macDisplayName: "Test Mac",
         routes: [route],
-        expiresAt: Date().addingTimeInterval(3600),
-        authToken: macScopedWorkspaceMutations ? "ticket-secret" : nil
+        expiresAt: Date().addingTimeInterval(3600)
     )
     store.remoteClient = MobileCoreRPCClient(
         runtime: runtime,
         route: route,
-        ticket: ticket,
-        allowsStackAuthFallback: true
+        ticket: ticket
     )
     store.foregroundMacDeviceID = "test-mac"
     return store
@@ -437,8 +440,7 @@ func installFreshRemoteClient(on store: MobileShellComposite, router: RoutingHos
     store.remoteClient = MobileCoreRPCClient(
         runtime: runtime,
         route: route,
-        ticket: ticket,
-        allowsStackAuthFallback: true
+        ticket: ticket
     )
     store.foregroundMacDeviceID = "test-mac-2"
 }
@@ -469,8 +471,7 @@ func installSecondaryClient(
     let client = MobileCoreRPCClient(
         runtime: runtime,
         route: route,
-        ticket: ticket,
-        allowsStackAuthFallback: true
+        ticket: ticket
     )
     store.secondaryMacSubscriptions[macDeviceID] = SecondaryMacSubscription(
         macDeviceID: macDeviceID,

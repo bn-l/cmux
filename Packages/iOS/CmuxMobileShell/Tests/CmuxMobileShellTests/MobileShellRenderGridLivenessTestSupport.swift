@@ -32,8 +32,7 @@ final class TestClock: @unchecked Sendable {
 
 struct LivenessTestRuntime: MobileSyncRuntime {
     var transportFactory: any CmxByteTransportFactory
-    var stackAccessTokenProvider: @Sendable () async throws -> String = { "test-stack-token" }
-    var stackAccessTokenForceRefresher: @Sendable () async throws -> String = { "test-stack-token" }
+    var pairingCredentials: any CmxPairingCredentialProviding = TestShellPairingCredentials()
     var rpcRequestTimeoutNanoseconds: UInt64 = 30 * 1_000_000_000
     var now: @Sendable () -> Date
     var supportedRouteKinds: [CmxAttachTransportKind] = [.debugLoopback]
@@ -268,8 +267,6 @@ actor LivenessHostRouter {
 
     func response(method: String?, id: String?, viewportReport: LivenessViewportReport? = nil) async -> Data? {
         switch method {
-        case "mobile.attach_ticket.create":
-            return try? Self.resultFrame(id: id, result: ["ticket": Self.attachTicketObject()])
         case "workspace.list", "mobile.workspace.list":
             return try? Self.resultFrame(id: id, result: [
                 "workspaces": [
@@ -438,6 +435,7 @@ actor LivenessTransport: CmxByteTransport {
     private var pendingFrames: [Data] = []
     private var receiveWaiters: [CheckedContinuation<Data?, Never>] = []
     private var isClosed = false
+    private var handshake = TestHandshakeResponder()
 
     init(router: LivenessHostRouter) {
         self.router = router
@@ -462,6 +460,14 @@ actor LivenessTransport: CmxByteTransport {
         let payloads = try MobileSyncFrameCodec.decodeFrames(from: &buffer)
         for payload in payloads {
             let parsed = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any]
+            if let reply = handshake.reply(to: parsed) {
+                deliver(reply)
+                continue
+            }
+            guard handshake.isAuthenticated else {
+                deliver(TestHandshakeResponder.unauthorizedFrame(for: parsed))
+                continue
+            }
             let method = parsed?["method"] as? String
             let id = parsed?["id"] as? String
             let params = parsed?["params"] as? [String: Any]
@@ -546,21 +552,21 @@ func makeTicket(clock: TestClock) throws -> CmxAttachTicket {
         terminalID: "live-terminal",
         macDeviceID: "test-mac",
         macDisplayName: "Test Mac",
-        macPairingCompatibilityVersion: CmxMobileDefaults.pairingCompatibilityVersion,
         routes: [route],
         expiresAt: clock.now.addingTimeInterval(3600)
     )
 }
 
-func attachURL(for ticket: CmxAttachTicket) throws -> String {
-    let encoder = JSONEncoder()
-    encoder.dateEncodingStrategy = .iso8601
-    let payload = try encoder.encode(ticket)
-        .base64EncodedString()
-        .replacingOccurrences(of: "+", with: "-")
-        .replacingOccurrences(of: "/", with: "_")
-        .replacingOccurrences(of: "=", with: "")
-    return "cmux-ios://attach?v=\(ticket.version)&payload=\(payload)"
+/// The scripted Mac's pairing offer for the host and port of `ticket`'s first
+/// route, as its pairing window would show it.
+func pairingURL(for ticket: CmxAttachTicket) throws -> String {
+    let route = try #require(ticket.routes.first)
+    let hostPort: (host: String, port: Int)? = {
+        guard case let .hostPort(host, port) = route.endpoint else { return nil }
+        return (host, port)
+    }()
+    let endpoint = try #require(hostPort, "a pairing offer carries a host and port")
+    return TestPairedMac.shared.offerURL(host: endpoint.host, port: endpoint.port)
 }
 
 /// Poll until `condition` is true, bounded at `attempts` x 10ms. Returns the
@@ -606,7 +612,7 @@ func makeConnectedStore(
     let store = MobileShellComposite.preview(runtime: runtime)
     store.signIn()
     let ticket = try makeTicket(clock: clock)
-    let connected = await store.connectPairingURL(try attachURL(for: ticket))
+    let connected = await store.connectPairingURL(try pairingURL(for: ticket))
     #expect(connected, "scripted connect must succeed")
     let capabilitiesResolved = try await pollUntil {
         !store.supportedHostCapabilities.isEmpty
@@ -631,7 +637,6 @@ func installFreshLivenessRemoteClient(
     store.remoteClient = MobileCoreRPCClient(
         runtime: runtime,
         route: route,
-        ticket: ticket,
-        allowsStackAuthFallback: true
+        ticket: ticket
     )
 }

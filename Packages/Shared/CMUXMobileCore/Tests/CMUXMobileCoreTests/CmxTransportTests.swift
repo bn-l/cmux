@@ -60,7 +60,8 @@ import Testing
     #expect(ticket.preferredRoute(supportedKinds: [.tailscale]) == tailscale)
 }
 
-@Test func attachTicketRoundTripsAllEndpointKinds() throws {
+/// The paired-Mac store persists routes as JSON.
+@Test func attachRoutesRoundTripAllEndpointKinds() throws {
     let routes = try [
         CmxAttachRoute(
             id: "tailscale",
@@ -83,45 +84,13 @@ import Testing
             endpoint: .url("wss://cmux.example.test/terminal")
         ),
     ]
-    let ticket = try CmxAttachTicket(
-        workspaceID: "workspace-1",
-        terminalID: nil,
-        macDeviceID: "mac-1",
-        macDisplayName: nil,
-        routes: routes,
-        expiresAt: Date(timeIntervalSince1970: 2_000_000_000),
-        authToken: "ticket-secret"
-    )
     let encoder = JSONEncoder()
-    encoder.dateEncodingStrategy = .iso8601
     encoder.outputFormatting = [.sortedKeys]
-    let data = try encoder.encode(ticket)
-    let decoder = JSONDecoder()
-    decoder.dateDecodingStrategy = .iso8601
+    let data = try encoder.encode(routes)
 
-    let decoded = try decoder.decode(CmxAttachTicket.self, from: data)
+    let decoded = try JSONDecoder().decode([CmxAttachRoute].self, from: data)
 
-    #expect(decoded == ticket)
-}
-
-@Test func attachTicketRejectsEmptyAuthToken() throws {
-    let route = try CmxAttachRoute(
-        id: "tailscale",
-        kind: .tailscale,
-        endpoint: .hostPort(host: "100.64.1.2", port: 49831)
-    )
-
-    #expect(throws: CmxAttachTicketError.emptyAuthToken) {
-        _ = try CmxAttachTicket(
-            workspaceID: "workspace-1",
-            terminalID: nil,
-            macDeviceID: "mac-1",
-            macDisplayName: nil,
-            routes: [route],
-            expiresAt: Date(timeIntervalSince1970: 2_000_000_000),
-            authToken: "  "
-        )
-    }
+    #expect(decoded == routes)
 }
 
 @Test func attachTicketConstructsWithPastExpiryAndReportsExpired() throws {
@@ -273,121 +242,9 @@ import Testing
     }
 }
 
-@Test func attachTicketDecoderRejectsNoRoutes() throws {
-    let data = Data("""
-    {
-      "version": 1,
-      "workspaceID": "workspace-1",
-      "terminalID": null,
-      "macDeviceID": "mac-1",
-      "macDisplayName": null,
-      "routes": [],
-      "expiresAt": "2033-05-18T03:33:20Z"
-    }
-    """.utf8)
-    let decoder = JSONDecoder()
-    decoder.dateDecodingStrategy = .iso8601
-
+@Test func attachTicketRejectsNoRoutes() throws {
     #expect(throws: CmxAttachTicketError.noRoutes) {
-        _ = try decoder.decode(CmxAttachTicket.self, from: data)
-    }
-}
-
-@Test func attachTicketDecoderAcceptsExpiredTicketAndPreservesExpiry() throws {
-    // A legacy full-key QR scanned long after it was shown must keep
-    // decoding; expiry is preserved as data for token consumers, not
-    // enforced at decode time.
-    let data = Data("""
-    {
-      "version": 1,
-      "workspaceID": "workspace-1",
-      "terminalID": null,
-      "macDeviceID": "mac-1",
-      "macDisplayName": null,
-      "routes": [
-        {
-          "id": "tailscale",
-          "kind": "tailscale",
-          "endpoint": {
-            "type": "host_port",
-            "host": "100.64.1.2",
-            "port": 49831
-          },
-          "priority": 0
-        }
-      ],
-      "expiresAt": "2001-01-01T00:00:00Z"
-    }
-    """.utf8)
-    let decoder = JSONDecoder()
-    decoder.dateDecodingStrategy = .iso8601
-
-    let ticket = try decoder.decode(CmxAttachTicket.self, from: data)
-    #expect(ticket.expiresAt == Date(timeIntervalSince1970: 978_307_200))
-    #expect(ticket.isExpired(at: Date()))
-}
-
-@Test func attachTicketDecoderAcceptsMissingExpiry() throws {
-    let data = Data("""
-    {
-      "version": 1,
-      "workspaceID": "workspace-1",
-      "terminalID": null,
-      "macDeviceID": "mac-1",
-      "macDisplayName": null,
-      "routes": [
-        {
-          "id": "tailscale",
-          "kind": "tailscale",
-          "endpoint": {
-            "type": "host_port",
-            "host": "100.64.1.2",
-            "port": 49831
-          },
-          "priority": 0
-        }
-      ]
-    }
-    """.utf8)
-    let decoder = JSONDecoder()
-    decoder.dateDecodingStrategy = .iso8601
-
-    let ticket = try decoder.decode(CmxAttachTicket.self, from: data)
-    #expect(ticket.expiresAt == nil)
-    #expect(!ticket.isExpired(at: Date()))
-}
-
-@Test func attachTicketDecoderRejectsInvalidNestedRoute() throws {
-    let data = Data("""
-    {
-      "version": 1,
-      "workspaceID": "workspace-1",
-      "terminalID": null,
-      "macDeviceID": "mac-1",
-      "macDisplayName": null,
-      "routes": [
-        {
-          "id": "bad",
-          "kind": "iroh",
-          "endpoint": {
-            "type": "host_port",
-            "host": "100.64.1.2",
-            "port": 49831
-          },
-          "priority": 0
-        }
-      ],
-      "expiresAt": "2033-05-18T03:33:20Z"
-    }
-    """.utf8)
-    let decoder = JSONDecoder()
-    decoder.dateDecodingStrategy = .iso8601
-
-    #expect(throws: CmxAttachRouteError.endpointMismatch(
-        kind: .iroh,
-        endpoint: .hostPort(host: "100.64.1.2", port: 49831)
-    )) {
-        _ = try decoder.decode(CmxAttachTicket.self, from: data)
+        _ = try CmxAttachTicket(workspaceID: "", terminalID: nil, macDeviceID: "mac-1", macDisplayName: nil, routes: [])
     }
 }
 

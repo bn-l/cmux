@@ -380,7 +380,7 @@ extension MobileShellComposite {
             return .notConnected(hostDisplayName: hostDisplayName)
         case .requestTimedOut:
             return .requestTimedOut(hostDisplayName: hostDisplayName)
-        case .attachTicketExpired, .authorizationFailed, .accountMismatch, .insecureManualRoute:
+        case .authorizationFailed, .insecureManualRoute:
             return .authorizationFailed(hostDisplayName: hostDisplayName)
         case let .rpcError(code, _):
             let normalizedCode = code?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

@@ -172,9 +172,6 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
     /// "Check that both devices are on the same Tailscale"). Set and cleared
     /// together with the error by the pairing-failure classifier sink.
     public private(set) var connectionErrorGuidance: String?
-    /// A warning that must be accepted before pairing continues, currently used
-    /// for Mac/iPhone app-version skew.
-    public private(set) var pairingVersionWarning: String?
     public private(set) var activeTicket: CmxAttachTicket?
     public private(set) var activeRoute: CmxAttachRoute?
 
@@ -221,12 +218,9 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
     /// resolve the restoring-gate flags, so a superseded older attempt can't clear
     /// the gate while a newer reconnect is still in progress.
     var storedMacReconnectGeneration = 0
-    /// Whether the current attach ticket has a non-empty auth token and has not expired.
+    /// Whether there is a current route bundle and it has not expired.
     public var hasActiveUnexpiredAttachTicket: Bool {
-        guard let activeTicket,
-              activeTicket.authToken?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else {
-            return false
-        }
+        guard let activeTicket else { return false }
         return Self.attachTicketIsUnexpired(activeTicket, now: runtime?.now() ?? Date())
     }
     /// User-entered pairing code or pairing URL text for the current connection attempt.
@@ -623,8 +617,6 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
     /// ``NoopAnalytics`` so previews/tests inject nothing.
     private let analytics: any AnalyticsEmitting
     let connectAttemptRegistry = MobileRPCConnectAttemptRegistry()
-    let stackTokenGate = RPCStackTokenGate()
-    let stackTokenForceRefreshGate = RPCStackTokenGate()
     /// Collapses connection-state edges into one-per-outage lost/recovered events.
     private var connectionOutageThrottle = ConnectionOutageThrottle()
     /// When the current outage began, for the recovered event's duration.
@@ -644,7 +636,6 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
     /// reading it again would report the first successful pair as `is_first_pair:
     /// false` and break the first-pair funnel.
     private var pairingAttemptIsFirstPair = false
-    private var pendingPairingVersionWarningURL: String?
 
     /// The structured diagnostic log, injected from the app composition root.
     ///
@@ -958,7 +949,6 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
         self.terminalInputText = ""
         self.connectionError = nil
         self.connectionErrorGuidance = nil
-        self.pairingVersionWarning = nil
         self.activeTicket = nil
         self.activeRoute = nil
         self.selectedWorkspaceID = workspaces.first?.id
@@ -1081,7 +1071,6 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
         macConnectionStatus = .unavailable
         connectedHostName = ""
         pairingCode = ""
-        clearPairingVersionWarning()
         // Wipe every saved draft so the next account never sees the previous
         // user's unsent text. Guard the in-memory clear (and the selection resets
         // below) so the per-terminal draft hooks do not write partial state into a
@@ -1538,12 +1527,14 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
         name: String,
         host: String,
         port: Int,
+        pairingCode: String? = nil,
         pairedMacDeviceID: String? = nil
     ) async {
         await connectManualHost(
             name: name,
             host: host,
             port: port,
+            pairingCode: pairingCode,
             pairedMacDeviceID: pairedMacDeviceID,
             recordsPairingAttempt: true
         )
@@ -1566,15 +1557,16 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
         )
     }
 
-    /// - Parameter pairedMacDeviceID: the REAL paired-Mac device id when the caller
-    ///   knows it (switch/reconnect/device-row paths). A manual host whose Mac lacks
-    ///   `mobile.attach_ticket.create` connects via a synthetic `manual-…` ticket;
-    ///   passing the real id keys the foreground aggregate state under it instead of
-    ///   the synthetic id. `nil` for a genuinely manual/unknown host.
+    /// - Parameters:
+    ///   - pairingCode: the Mac's one-time code, for pairing a new Mac by hand.
+    ///   - pairedMacDeviceID: the paired Mac's id (its host key fingerprint)
+    ///     when reconnecting to a known Mac; its stored credential authenticates
+    ///     the connection. One of the two is required.
     private func connectManualHost(
         name: String,
         host: String,
         port: Int,
+        pairingCode: String? = nil,
         pairedMacDeviceID: String? = nil,
         recordsPairingAttempt: Bool,
         ifStillCurrent: (() -> Bool)? = nil
@@ -1617,16 +1609,26 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
         let manualRoutes = directRoute.map { [$0] } ?? []
         guard await failPairingIfOffline(attemptID: attemptID, phase: "preflight", routes: manualRoutes) == .proceed else { return }
         do {
-            let ticket = try await manualHostTicket(
-                name: trimmedName,
-                host: normalizedHost,
-                port: port,
-                attemptStartedAt: pairingAttemptStartedAt
-            )
+            let ticket: CmxAttachTicket
+            if let pairedMacDeviceID {
+                ticket = try pairedMacTicket(name: trimmedName, host: normalizedHost, port: port, macDeviceID: pairedMacDeviceID)
+            } else if let pairingCode, let code = CmxLocalPairingCode.normalized(pairingCode), let directRoute {
+                ticket = try await claimPairing(
+                    route: directRoute,
+                    code: code,
+                    expectedHostKeyFingerprint: nil,
+                    displayName: trimmedName.isEmpty ? normalizedHost : trimmedName,
+                    attemptStartedAt: pairingAttemptStartedAt
+                )
+            } else {
+                throw MobileShellConnectionError.authorizationFailed(L10n.string(
+                    "mobile.addDevice.codeRequired",
+                    defaultValue: "Enter the pairing code shown in the Mac's pairing window."
+                ))
+            }
             guard isCurrentPairingAttempt(attemptID) else { return }
             let noThrowFailure = try await connect(
                 ticket: ticket,
-                allowsStackAuthFallback: true,
                 pairedMacDeviceID: pairedMacDeviceID,
                 ifStillCurrent: ifStillCurrent
             )
@@ -3036,19 +3038,12 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
            let ticket = activeTicket,
            ticket.macDeviceID.isEmpty,
            let adopted = try? CmxAttachTicket(
-               version: ticket.version,
                workspaceID: ticket.workspaceID,
                terminalID: ticket.terminalID,
                macDeviceID: reportedID,
                macDisplayName: ticket.macDisplayName,
-               macUserEmail: ticket.macUserEmail,
-               macUserID: ticket.macUserID,
-               macPairingCompatibilityVersion: ticket.macPairingCompatibilityVersion,
-               macAppVersion: ticket.macAppVersion,
-               macAppBuild: ticket.macAppBuild,
                routes: ticket.routes,
-               expiresAt: ticket.expiresAt,
-               authToken: ticket.authToken
+               expiresAt: ticket.expiresAt
            ) {
             activeTicket = adopted
             // Move the foreground aggregate key from the anonymous key to the real
@@ -3147,16 +3142,10 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
         await connectPairingURLResult(rawValue).didConnect
     }
 
+    /// Pairs with the Mac whose pairing window showed `rawValue` (a scanned or
+    /// pasted ``CmxLocalPairingOffer``), then connects to it.
     @discardableResult
     public func connectPairingURLResult(_ rawValue: String? = nil) async -> MobilePairingURLConnectionResult {
-        await connectPairingURLResult(rawValue, acceptedVersionWarning: false)
-    }
-
-    @discardableResult
-    private func connectPairingURLResult(
-        _ rawValue: String? = nil,
-        acceptedVersionWarning: Bool
-    ) async -> MobilePairingURLConnectionResult {
         let rawURL = Self.normalizedPairingURL(rawValue ?? pairingCode)
         _ = beginPairingValidationAttempt()
         connectionAttemptGeneration = UUID()
@@ -3166,37 +3155,21 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
             replaceRemoteClient(with: nil)
         }
         clearPairingError()
-        clearPairingVersionWarning()
-        let ticket: CmxAttachTicket
+        let offer: CmxLocalPairingOffer
+        let route: CmxAttachRoute
         do {
-            ticket = try CmxAttachTicketInput.decode(rawURL)
-            // The v2 grammar rejects loopback inside the decoder; the legacy
-            // grammars must keep decoding loopback for the simulator dev flow
-            // (where 127.0.0.1 IS the host Mac). On a physical phone no
-            // grammar may pair to loopback: the route would dial the phone
-            // itself, and loopback is Stack-auth-trusted, so the bearer token
-            // would be handed to whatever local process answers. Pure policy,
-            // unit tested for both device values; only this wiring is
-            // compile-time.
-            if MobileShellRouteAuthPolicy.ticketRejectsLoopbackRoutes(
-                ticket.routes,
-                isPhysicalDevice: Self.isPhysicalDevice
-            ) {
-                throw MobileSyncPairingPayloadError.loopbackRouteRejected
-            }
+            // Loopback only pairs in the simulator, where 127.0.0.1 is the
+            // Mac. On a phone it would dial the phone itself.
+            offer = try CmxLocalPairingOffer(urlString: rawURL, allowLoopback: !Self.isPhysicalDevice)
+            route = try Self.manualHostRoute(host: offer.host, port: offer.port)
         } catch {
-            if case MobileSyncPairingPayloadError.loopbackRouteRejected = error {
-                // A scanned/pasted code that only points back at the Mac
-                // itself (127.0.0.1) would make the phone dial itself. Name
-                // the actual fix (Tailscale on the Mac) instead of the
-                // generic invalid-code copy.
-                applyPairingValidationFailure(.loopbackRejected)
-            } else if case MobileSyncPairingPayloadError.unrecognizedURLVersion = error {
-                // A real cmux QR whose grammar version this build predates: the
-                // fix is updating the app, not re-scanning, so say so instead of
-                // the generic "not a valid code" copy.
+            mobileShellLog.error("pairing code rejected: \(String(describing: error), privacy: .public)")
+            switch error {
+            case CmxLocalPairingOfferError.unsupportedVersion:
                 applyPairingValidationFailure(.unrecognizedVersion)
-            } else {
+            case CmxLocalPairingOfferError.invalidHost("127.0.0.1"):
+                applyPairingValidationFailure(.loopbackRejected)
+            default:
                 applyPairingValidationFailure(.invalidCode)
             }
             if connectionState != .connected {
@@ -3207,50 +3180,26 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
             return .failed
         }
 
-        let accountPreflight = MobilePairingAccountPreflight(
-            scannedScheme: URLComponents(string: rawURL)?.scheme,
-            actualUserID: identityProvider?.currentUserID,
-            actualEmail: identityProvider?.currentUserEmail,
-            isDevelopmentAuthEnvironment: identityProvider?.isDevelopmentAuthEnvironment ?? false
-        )
-        if let emailFailure = accountPreflight.failure(for: ticket) {
-            applyPairingValidationFailure(emailFailure)
-            if connectionState != .connected {
-                connectionState = .disconnected
-                macConnectionStatus = .unavailable
-                clearRemoteConnectionContext()
-            }
-            return .failed
-        }
-
-        if !acceptedVersionWarning,
-           let warning = versionWarning(for: ticket) {
-            pendingPairingVersionWarningURL = rawURL
-            pairingVersionWarning = warning
-            return .needsUserApproval
-        }
-
         let attemptID = beginPairingAttempt(method: "qr")
-
-        // Offline preflight: fail fast instead of stacking per-route connect
-        // timeouts into the opaque ~60s wait. Skipped only when no route is
-        // dialable so `connect()` classifies that as `no_supported_route`.
-        // Ticket expiry deliberately does NOT gate this: a stale QR is a valid
-        // pairing input now (expiry is enforced solely where the RPC attach
-        // token is used), so an expired legacy code scanned offline must say
-        // "offline", not crawl the route loop's stacked timeouts.
-        let candidateRoutes = Self.supportedRoutes(for: ticket, supportedKinds: runtime?.supportedRouteKinds ?? [])
-        if !candidateRoutes.isEmpty {
-            switch await failPairingIfOffline(attemptID: attemptID, phase: "preflight", routes: candidateRoutes) {
-            case .failedOffline: return .failed
-            case .superseded: return .superseded
-            case .proceed: break
-            }
+        activeRoute = route
+        // Offline preflight: fail fast instead of waiting out the connect timeout.
+        switch await failPairingIfOffline(attemptID: attemptID, phase: "preflight", routes: [route]) {
+        case .failedOffline: return .failed
+        case .superseded: return .superseded
+        case .proceed: break
         }
 
         do {
             guard isCurrentPairingAttempt(attemptID) else { return .superseded }
-            let noThrowFailure = try await connect(ticket: ticket)
+            let ticket = try await claimPairing(
+                route: route,
+                code: offer.code,
+                expectedHostKeyFingerprint: offer.hostKeyFingerprint,
+                displayName: offer.host,
+                attemptStartedAt: pairingAttemptStartedAt
+            )
+            guard isCurrentPairingAttempt(attemptID) else { return .superseded }
+            let noThrowFailure = try await connect(ticket: ticket, pairedMacDeviceID: ticket.macDeviceID)
             guard isCurrentPairingAttempt(attemptID) else { return .superseded }
             if connectionState == .connected && activeTicket != nil {
                 recordPairingSucceeded()
@@ -3269,9 +3218,6 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
         } catch {
             guard isCurrentPairingAttempt(attemptID) else { return .superseded }
             mobileShellLog.error("pairing failed: \(String(describing: error), privacy: .private)")
-            // Definitive auth failures drive the re-auth prompt rather than a
-            // generic connection error (matches the manual-host path); the
-            // helper records the analytics failure + guidance.
             if disconnectForAuthorizationFailureIfNeeded(error) { return .failed }
             let category = MobilePairingFailureCategory.classify(error: error, route: activeRoute)
             applyPairingFailure(category, phase: "connect")
@@ -3285,11 +3231,6 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
     public func cancelPairing() {
         invalidatePairingAttempt()
         clearPairingError()
-        if pairingVersionWarning != nil || pendingPairingVersionWarningURL != nil {
-            clearPairingVersionWarning()
-            return
-        }
-        clearPairingVersionWarning()
         connectionState = .disconnected
         macConnectionStatus = .unavailable
         clearRemoteConnectionContext()
@@ -3335,21 +3276,6 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
             }
         }
         return nil
-    }
-
-    /// Accepts the pending version mismatch warning and retries the stored pairing URL.
-    ///
-    /// Returns the retry result so the UI can clear temporary attach-ticket
-    /// authentication only after the accepted pairing flow reaches a terminal
-    /// state.
-    @discardableResult
-    public func acceptPairingVersionWarning() async -> MobilePairingURLConnectionResult {
-        guard let rawURL = pendingPairingVersionWarningURL else {
-            clearPairingVersionWarning()
-            return .failed
-        }
-        clearPairingVersionWarning()
-        return await connectPairingURLResult(rawURL, acceptedVersionWarning: true)
     }
 
     /// Tear down the live connection and reset connection UI state, without
@@ -3418,12 +3344,7 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
         }
         let ticket: CmxAttachTicket
         do {
-            ticket = try await manualHostTicket(
-                name: mac.displayName ?? host,
-                host: host,
-                port: port,
-                attemptStartedAt: nil
-            )
+            ticket = try pairedMacTicket(name: mac.displayName ?? host, host: host, port: port, macDeviceID: mac.macDeviceID)
         } catch {
             mobileShellLog.warning(
                 "secondary client: ticket failed mac=\(mac.macDeviceID, privacy: .public) error=\(String(describing: error), privacy: .public)"
@@ -3449,10 +3370,7 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
             runtime: runtime,
             route: route,
             ticket: ticket,
-            allowsStackAuthFallback: MobileShellRouteAuthPolicy.routeAllowsStackAuth(route),
-            connectAttemptRegistry: connectAttemptRegistry,
-            stackTokenGate: stackTokenGate,
-            stackTokenForceRefreshGate: stackTokenForceRefreshGate
+            connectAttemptRegistry: connectAttemptRegistry
         )
         let capabilities = await fetchSecondaryHostCapabilities(on: client)
         return SecondaryClientHandle(
@@ -4957,7 +4875,6 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
     @discardableResult
     private func connect(
         ticket: CmxAttachTicket,
-        allowsStackAuthFallback: Bool? = nil,
         pairedMacDeviceID: String? = nil,
         ifStillCurrent: (() -> Bool)? = nil
     ) async throws -> MobilePairingFailureCategory? {
@@ -5001,10 +4918,6 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
         }
 
         let workspaceListRequests = try Self.initialWorkspaceListRequests(for: ticket)
-        // Stack auth is now the authorization gate for every request. Decide the
-        // fallback per attempted route so an untrusted fallback route cannot
-        // disable auth for a trusted Tailscale/loopback/iroh route.
-        let routeAllowsStackAuthFallbackOverride = allowsStackAuthFallback
         let connectionAttemptStartedAt = pairingAttemptStartedAt
         var lastError: (any Error)?
         for route in supportedRoutes {
@@ -5014,11 +4927,7 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
                 runtime: runtime,
                 route: route,
                 ticket: ticket,
-                allowsStackAuthFallback: routeAllowsStackAuthFallbackOverride
-                    ?? MobileShellRouteAuthPolicy.routeAllowsStackAuth(route),
-                connectAttemptRegistry: connectAttemptRegistry,
-                stackTokenGate: stackTokenGate,
-                stackTokenForceRefreshGate: stackTokenForceRefreshGate
+                connectAttemptRegistry: connectAttemptRegistry
             )
             for workspaceListRequest in workspaceListRequests {
                 do {
@@ -5162,36 +5071,22 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
         return params
     }
 
+    /// The whole Mac's list first (every paired connection may read it), then
+    /// the ticket's own workspace scope, if it has one, as a fallback.
     private static func initialWorkspaceListRequests(for ticket: CmxAttachTicket) throws -> [WorkspaceListRequest] {
+        var requests = [
+            WorkspaceListRequest(
+                data: try MobileCoreRPCClient.requestData(method: "workspace.list", params: [:]),
+                isScoped: false,
+                preferActiveTicketTarget: true
+            ),
+        ]
         let scopedParams = initialWorkspaceListParams(for: ticket)
-        let hasAttachToken = ticket.authToken?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-
-        var requests: [WorkspaceListRequest] = []
-        if hasAttachToken {
-            requests.append(
-                WorkspaceListRequest(
-                    data: try MobileCoreRPCClient.requestData(method: "workspace.list", params: [:]),
-                    isScoped: false,
-                    preferActiveTicketTarget: true
-                )
-            )
-        }
-
         if !scopedParams.isEmpty {
             requests.append(
                 WorkspaceListRequest(
                     data: try MobileCoreRPCClient.requestData(method: "workspace.list", params: scopedParams),
-                    isScoped: !scopedParams.isEmpty,
-                    preferActiveTicketTarget: true
-                )
-            )
-        }
-
-        if requests.isEmpty {
-            requests.append(
-                WorkspaceListRequest(
-                    data: try MobileCoreRPCClient.requestData(method: "workspace.list", params: [:]),
-                    isScoped: false,
+                    isScoped: true,
                     preferActiveTicketTarget: true
                 )
             )
@@ -5208,7 +5103,7 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
         workspaceListRefreshTask = Task { @MainActor [weak self] in
             guard let self else { return }
             defer { self.workspaceListRefreshTask = nil }
-            _ = await self.refreshAllWorkspacesWithAttachTokenIfAvailable(
+            _ = await self.refreshAllWorkspaces(
                 client: client,
                 route: route,
                 generation: generation,
@@ -5217,17 +5112,12 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
         }
     }
 
-    private func refreshAllWorkspacesWithAttachTokenIfAvailable(
+    private func refreshAllWorkspaces(
         client: MobileCoreRPCClient,
         route: CmxAttachRoute,
         generation: UUID,
         timeoutNanoseconds: UInt64? = nil
     ) async -> Bool {
-        guard MobileShellRouteAuthPolicy.routeAllowsStackAuth(route),
-              let attachToken = activeTicket?.authToken?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !attachToken.isEmpty else {
-            return false
-        }
         do {
             let resultData = try await client.sendRequest(
                 MobileCoreRPCClient.requestData(
@@ -5384,7 +5274,6 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
         cancelRemoteOperationTasks()
         rawTerminalInputBuffer.clear()
         clearPairingError()
-        clearPairingVersionWarning()
         return attemptID
     }
 
@@ -5557,38 +5446,6 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
     private func clearPairingError() {
         connectionError = nil
         connectionErrorGuidance = nil
-    }
-
-    private func clearPairingVersionWarning() {
-        pairingVersionWarning = nil
-        pendingPairingVersionWarningURL = nil
-    }
-
-    private func versionWarning(for ticket: CmxAttachTicket) -> String? {
-        guard let macCompatibilityVersion = ticket.macPairingCompatibilityVersion,
-              macCompatibilityVersion != CmxMobileDefaults.pairingCompatibilityVersion else {
-            return nil
-        }
-        let phoneStamp = feedbackStampProvider()
-        let phoneVersion = Self.mobileShellNormalizedNonEmpty(phoneStamp.appVersion)
-        let macVersion = Self.mobileShellNormalizedNonEmpty(ticket.macAppVersion)
-        let format = L10n.string(
-            "mobile.pairing.versionWarningFormat",
-            defaultValue: "This iPhone is running cmux %@, but the Mac is running cmux %@. Pairing across different compatibility levels can break terminal input, workspace sync, or notifications. Continue only if you trust this Mac and accept that some features may fail."
-        )
-        return String(
-            format: format,
-            Self.mobileShellVersionDisplay(
-                version: phoneVersion,
-                build: phoneStamp.appBuild,
-                compatibilityVersion: CmxMobileDefaults.pairingCompatibilityVersion
-            ),
-            Self.mobileShellVersionDisplay(
-                version: macVersion,
-                build: ticket.macAppBuild,
-                compatibilityVersion: macCompatibilityVersion
-            )
-        )
     }
 
     /// Record an `ios_pairing_failed` for a `connect()` that returned without
@@ -7632,7 +7489,7 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
             return false
         }
         switch connectionError {
-        case .attachTicketExpired, .authorizationFailed, .accountMismatch, .insecureManualRoute:
+        case .authorizationFailed, .insecureManualRoute:
             return true
         case let .rpcError(code, message):
             let normalizedCode = code?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

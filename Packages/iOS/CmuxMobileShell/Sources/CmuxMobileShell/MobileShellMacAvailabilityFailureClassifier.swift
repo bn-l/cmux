@@ -12,9 +12,9 @@ struct MobileShellMacAvailabilityFailureClassifier {
         switch shellError {
         case .connectionClosed, .requestTimedOut:
             return true
-        case .invalidResponse, .insecureManualRoute, .attachTicketExpired, .authorizationFailed, .accountMismatch, .rpcError:
-            // .accountMismatch means the Mac is reachable but signed in to a
-            // different account; that is an auth problem, not a Mac-availability one.
+        case .invalidResponse, .insecureManualRoute, .authorizationFailed, .rpcError:
+            // An authorization failure means the Mac answered and refused this
+            // phone: a pairing problem, not a Mac-availability one.
             return false
         }
     }

@@ -6,8 +6,7 @@ import Foundation
 
 struct PairingDeadlineRuntime: MobileSyncRuntime {
     var transportFactory: any CmxByteTransportFactory = SlowIgnoringCancellationTransportFactory()
-    var stackAccessTokenProvider: @Sendable () async throws -> String = { "test-stack-token" }
-    var stackAccessTokenForceRefresher: @Sendable () async throws -> String = { "test-stack-token" }
+    var pairingCredentials: any CmxPairingCredentialProviding = TestShellPairingCredentials()
     var rpcRequestTimeoutNanoseconds: UInt64 = 30 * 1_000_000_000
     var now: @Sendable () -> Date = { Date() }
     var supportedRouteKinds: [CmxAttachTransportKind] = [.tailscale]

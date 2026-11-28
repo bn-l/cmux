@@ -182,7 +182,7 @@ import Testing
         "mounting before a remote client exists must not send an inert replay request"
     )
 
-    let connected = await store.connectPairingURL(try attachURL(for: makeTicket(clock: clock)))
+    let connected = await store.connectPairingURL(try pairingURL(for: makeTicket(clock: clock)))
     #expect(connected, "scripted connect must succeed")
     let capabilitiesResolved = try await pollUntil {
         store.supportedHostCapabilities.contains("terminal.replay.v1")
@@ -352,7 +352,7 @@ import Testing
         "mounting before a remote client exists must not send an inert replay request"
     )
 
-    let connected = await store.connectPairingURL(try attachURL(for: makeTicket(clock: clock)))
+    let connected = await store.connectPairingURL(try pairingURL(for: makeTicket(clock: clock)))
     #expect(connected, "scripted connect must succeed")
     let capabilitiesResolved = try await pollUntil {
         !store.supportedHostCapabilities.isEmpty

@@ -41,33 +41,10 @@ public enum MobilePairingFailureCategory: Equatable, Sendable {
     case handshakeTimedOut(host: String?, port: Int?)
     /// Connected, then the host dropped the connection mid-handshake.
     case connectionDropped(host: String?, port: Int?)
-    /// The Mac is signed in to a different cmux account than this device.
-    case accountMismatch
-    /// The pairing code was minted for a different email than this device.
-    case emailMismatch(expected: String, actual: String?)
-    /// The owner's account could not be verified with the Mac (stale/invalid
-    /// token, or a release-vs-development build mismatch).
-    case authFailed
-    /// The QR's account binding (`ub`) cannot match because the two auth
-    /// channels are DECLARED to differ: the scanned URL's scheme names the
-    /// Mac's channel (release Macs emit `cmux-ios`, dev Macs `cmux-ios-dev`,
-    /// #6038) and it is the opposite of this build's resolved auth
-    /// environment. Stack user ids are per-project, so a development-project
-    /// id never equals a production-project id — even for the same email.
-    /// Telling the user to "sign in with the same email" would be wrong; the
-    /// copy names the actual channel conflict per direction
-    /// (https://github.com/manaflow-ai/cmux/issues/7145). Same-channel
-    /// (dev↔dev, prod↔prod) user-id mismatches are genuine different-account
-    /// failures and stay ``authFailed``.
-    ///
-    /// `macChannelIsRelease` is the direction: `true` = development-auth
-    /// phone scanning a release Mac's QR (the sideloaded-dogfood bug; remedy
-    /// `--prod-auth`), `false` = production-auth phone (TestFlight/App Store,
-    /// or a `--prod-auth` dev build) scanning a dev Mac's QR (remedy: pair
-    /// with a release Mac, or use a development-auth phone build).
-    case authEnvironmentMismatch(macChannelIsRelease: Bool)
-    /// The pairing link/QR expired; a fresh one is needed.
-    case ticketExpired
+    /// The Mac refused this phone, or the host could not prove it is the Mac
+    /// this phone paired with. `detail` is the specific explanation when the
+    /// failure carried one (a rejected or expired code, an impostor host).
+    case authFailed(detail: String?)
     /// The scanned/typed input was not a pairing QR cmux recognizes (malformed,
     /// not a cmux code, or an unreadable URL).
     case invalidCode
@@ -103,11 +80,7 @@ extension MobilePairingFailureCategory {
         case .dnsFailed: return "dns_failed"
         case .handshakeTimedOut: return "timeout"
         case .connectionDropped: return "connection_dropped"
-        case .accountMismatch: return "account_mismatch"
-        case .emailMismatch: return "email_mismatch"
         case .authFailed: return "auth"
-        case .authEnvironmentMismatch: return "auth_environment_mismatch"
-        case .ticketExpired: return "ticket_expired"
         case .invalidCode: return "invalid_code"
         case .unrecognizedVersion: return "unrecognized_version"
         case .loopbackRejected: return "loopback_rejected"
@@ -118,14 +91,11 @@ extension MobilePairingFailureCategory {
         }
     }
 
-    /// Whether a definitive auth failure that should drive the re-auth prompt
-    /// (Sign Out) instead of a "could not connect / Retry" banner.
-    /// ``authEnvironmentMismatch`` is deliberately NOT one: re-authenticating
-    /// cannot move the account to another Stack project — the remedy is a
-    /// build-level change (rebuild with `--prod-auth`), not signing out.
+    /// Whether the Mac refused this phone, so retrying cannot help and the
+    /// remedy is pairing again, rather than a "could not connect / Retry" one.
     public var isAuthorizationFailure: Bool {
         switch self {
-        case .accountMismatch, .emailMismatch, .authFailed, .ticketExpired:
+        case .authFailed:
             return true
         default:
             return false
@@ -192,47 +162,13 @@ extension MobilePairingFailureCategory {
                 host: host,
                 port: port
             )
-        case .accountMismatch:
-            return L10n.string(
-                "mobile.pairing.accountMismatch",
-                defaultValue: "This Mac is signed in to a different cmux account. Sign out and sign back in with the account that owns this Mac."
-            )
-        case let .emailMismatch(expected, actual):
-            let format = if let actual, !actual.isEmpty {
-                L10n.string(
-                    "mobile.pairing.emailMismatchFormat",
-                    defaultValue: "This QR is for %@, but this iPhone is signed in as %@. Sign in with the same email as the Mac, then scan again."
-                )
-            } else {
-                L10n.string(
-                    "mobile.pairing.emailMissingFormat",
-                    defaultValue: "This QR is for %@. Sign in with the same email as the Mac, then scan again."
-                )
-            }
-            if let actual, !actual.isEmpty {
-                return String(format: format, expected, actual)
-            }
-            return String(format: format, expected)
-        case .authFailed:
-            return L10n.string(
-                "mobile.pairing.authorizationFailed",
-                defaultValue: "Couldn't verify your account with this Mac. Make sure both devices are signed in with the same email, then try again."
-            )
-        case let .authEnvironmentMismatch(macChannelIsRelease):
-            if macChannelIsRelease {
-                return L10n.string(
-                    "mobile.pairing.authEnvironmentMismatch",
-                    defaultValue: "This dev build is signed in to cmux's development auth environment, so its account can never match a Mac running the release app — even with the same email."
-                )
+        case let .authFailed(detail):
+            if let detail, !detail.isEmpty {
+                return detail
             }
             return L10n.string(
-                "mobile.pairing.authEnvironmentMismatch.devMac",
-                defaultValue: "This iPhone uses cmux's production sign-in, but this Mac runs a dev build on the development auth environment, so their accounts can never match — even with the same email."
-            )
-        case .ticketExpired:
-            return L10n.string(
-                "mobile.pairing.attachTicketExpired",
-                defaultValue: "This pairing link expired. Pair again with a fresh QR/link from that computer."
+                "mobile.pairing.notPaired",
+                defaultValue: "This iPhone isn't paired with this Mac, or the Mac removed it."
             )
         case .invalidCode:
             return L10n.string(
@@ -295,25 +231,12 @@ extension MobilePairingFailureCategory {
                 "mobile.pairing.guidance.localNetwork",
                 defaultValue: "Settings > cmux > Local Network, then try again."
             )
-        case .accountMismatch, .emailMismatch, .authFailed:
+        case .authFailed:
             return L10n.string(
-                "mobile.pairing.guidance.sameAccount",
-                defaultValue: "Both devices must be signed in to the same cmux account."
+                "mobile.pairing.guidance.pairAgain",
+                defaultValue: "On the Mac, open Settings > Mobile and click Pair…, then scan the new code."
             )
-        case let .authEnvironmentMismatch(macChannelIsRelease):
-            if macChannelIsRelease {
-                return L10n.string(
-                    "mobile.pairing.guidance.authEnvironment",
-                    defaultValue: "Rebuild this app with production auth (ios/scripts/reload.sh --prod-auth), or pair with a dev-channel Mac signed in to the same account."
-                )
-            }
-            // Reaches production users (TestFlight/App Store scanning a dev
-            // Mac's QR), so product terms only — no script paths or flags.
-            return L10n.string(
-                "mobile.pairing.guidance.authEnvironment.devMac",
-                defaultValue: "Pair with a Mac running the release cmux app, or use a development-channel iPhone build for dev Macs."
-            )
-        case .ticketExpired, .unsupportedRoute, .noSupportedRoute:
+        case .unsupportedRoute, .noSupportedRoute:
             return L10n.string(
                 "mobile.pairing.guidance.rescanFresh",
                 defaultValue: "Open the pairing window on your Mac and scan a fresh QR or link."
@@ -373,12 +296,8 @@ extension MobilePairingFailureCategory {
                 return .handshakeTimedOut(host: host, port: port)
             case .insecureManualRoute:
                 return .unsupportedRoute
-            case .attachTicketExpired:
-                return .ticketExpired
-            case .authorizationFailed:
-                return .authFailed
-            case .accountMismatch:
-                return .accountMismatch
+            case let .authorizationFailed(message):
+                return .authFailed(detail: message)
             case .connectionClosed:
                 return .connectionDropped(host: host, port: port)
             case .invalidResponse:
@@ -405,22 +324,8 @@ extension MobilePairingFailureCategory {
         port: Int?
     ) -> MobilePairingFailureCategory {
         let normalizedCode = code?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if let normalizedCode {
-            if normalizedCode == "account_mismatch" {
-                return .accountMismatch
-            }
-            if ["unauthorized", "forbidden", "invalid_token", "token_expired",
-                "expired_token", "auth_required"].contains(normalizedCode) {
-                return .authFailed
-            }
-        }
-        let normalizedMessage = message.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if normalizedMessage.contains("unauthorized")
-            || normalizedMessage.contains("forbidden")
-            || normalizedMessage.contains("invalid token")
-            || normalizedMessage.contains("expired token")
-            || normalizedMessage.contains("token expired") {
-            return .authFailed
+        if let normalizedCode, ["unauthorized", "forbidden"].contains(normalizedCode) {
+            return .authFailed(detail: nil)
         }
         return .unknown(host: host, port: port)
     }

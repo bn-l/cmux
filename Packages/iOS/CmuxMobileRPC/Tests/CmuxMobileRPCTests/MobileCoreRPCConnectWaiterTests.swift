@@ -17,8 +17,7 @@ import Testing
             macDeviceID: "test-mac",
             macDisplayName: "Test Mac",
             routes: [route],
-            expiresAt: Date().addingTimeInterval(60),
-            authToken: "ticket-secret"
+            expiresAt: Date().addingTimeInterval(60)
         )
         let client = MobileCoreRPCClient(
             runtime: runtime,
