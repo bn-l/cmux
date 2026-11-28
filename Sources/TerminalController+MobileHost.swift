@@ -50,8 +50,6 @@ extension TerminalController {
             result = v2MobileWorkspaceMove(params: request.params)
         case "workspace.group.action":
             result = v2MobileWorkspaceGroupAction(params: request.params)
-        case let method where method.hasPrefix("mobile.chat."):
-            result = await v2MobileChatDispatch(method: method, params: request.params)
         case "workspace.close":
             result = v2MobileWorkspaceClose(params: request.params)
         case "workspace.group.collapse":
@@ -62,28 +60,12 @@ extension TerminalController {
             result = v2MobileNotificationDismiss(params: request.params)
         case "notification.reconcile":
             result = v2MobileNotificationReconcile(params: request.params)
-        case "dogfood.feedback.submit":
-            result = await v2MobileDogfoodFeedbackSubmit(params: request.params)
         default:
             result = .err(code: "method_not_found", message: "Unknown mobile method", data: [
                 "method": request.method
             ])
         }
         return mobileHostResult(result)
-    }
-
-    /// Former privileged agent feedback sink (the Mac↔phone feedback loop).
-    ///
-    /// The local dogfood feedback bundle writer lived in the removed feedback
-    /// package, so this fork no longer persists submissions. The
-    /// `dogfood.feedback.submit` verb stays registered for mobile-plane protocol
-    /// stability but now reports the sink as unavailable.
-    func v2MobileDogfoodFeedbackSubmit(params: [String: Any]) async -> V2CallResult {
-        .err(
-            code: "unsupported",
-            message: "Dogfood feedback sink was removed from this build",
-            data: nil
-        )
     }
 
     /// Publish a `terminal.set_font` event to connected iOS device(s) so the

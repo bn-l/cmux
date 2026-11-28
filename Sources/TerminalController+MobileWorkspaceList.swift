@@ -412,4 +412,34 @@ extension TerminalController {
             ]
         }
     }
+
+    /// Mobile `workspace.create`: creates the workspace without focusing it or
+    /// eagerly loading its terminal, then answers with the refreshed list.
+    /// Moved verbatim from the July TerminalController+WorkspaceCreate.swift.
+    func v2MobileWorkspaceCreate(params: [String: Any]) -> V2CallResult {
+        guard let tabManager = v2ResolveTabManager(params: params) else {
+            return .err(code: "unavailable", message: "Workspace context is unavailable", data: nil)
+        }
+        var createParams = params
+        createParams["focus"] = false
+        createParams["eager_load_terminal"] = false
+        createParams["auto_refresh_metadata"] = false
+        let createResult = v2WorkspaceCreate(params: createParams, tabManager: tabManager)
+        switch createResult {
+        case let .ok(payload):
+            let createdWorkspaceID = (payload as? [String: Any])?["workspace_id"] as? String
+            if let createdWorkspaceID {
+                createParams["workspace_id"] = createdWorkspaceID
+            }
+            // workspace.updated emit is handled by MobileWorkspaceListObserver
+            // which watches TabManager.tabsPublisher directly. Don't fire here.
+            return v2MobileWorkspaceList(
+                params: createParams,
+                tabManager: tabManager,
+                createdWorkspaceID: createdWorkspaceID
+            )
+        case .err:
+            return createResult
+        }
+    }
 }

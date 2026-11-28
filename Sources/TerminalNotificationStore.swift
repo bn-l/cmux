@@ -279,6 +279,22 @@ final class TerminalNotificationStore: ObservableObject {
     var lastNotificationHookFailureDateByKey: [NotificationHookFailureThrottleKey: Date] = [:]
     private var indexes = NotificationIndexes()
 
+    /// Unread notification entries, the count a paired phone's badge mirrors.
+    /// The phone's banners mirror notification entries, so this excludes the
+    /// workspace-level manual unread indicators the Dock badge also counts.
+    var unreadNotificationCount: Int { indexes.unreadCount }
+
+    /// Which of a paired phone's delivered banner ids are handled on this Mac:
+    /// still in the store and read. Ids this Mac has never seen are not
+    /// reported, so the phone leaves banners from another Mac alone.
+    /// Notifications already removed from the store are not reported yet; the
+    /// dismiss tombstones for them come with phone notification sync
+    /// (PLAN_ios_app_without_servers.md, phase 5a).
+    func reconcileHandledNotificationIDs(deliveredIDs: [UUID]) -> [String] {
+        let readIDs = Set(notifications.lazy.filter(\.isRead).map(\.id))
+        return deliveredIDs.filter(readIDs.contains).map(\.uuidString)
+    }
+
     private init(userNotificationCenter: UserNotificationCenterService) {
         self.userNotificationCenter = userNotificationCenter
         nativeNotificationDeliveryHooks = NativeNotificationDeliveryHooks(

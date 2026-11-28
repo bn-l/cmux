@@ -1,6 +1,9 @@
 import CMUXMobileCore
 import Darwin
 import Foundation
+import OSLog
+
+private let mobileRouteResolverLog = Logger(subsystem: "com.cmuxterm.app", category: "mobile-route-resolver")
 
 struct MobileHostRouteSnapshot: Sendable {
     let routes: [CmxAttachRoute]
@@ -95,7 +98,7 @@ final class MobileRouteResolver: @unchecked Sendable {
         return MobileHostRouteSnapshot(routes: resolved)
     }
 
-    private struct TailscaleAddressCandidate {
+    struct TailscaleAddressCandidate {
         let interfaceName: String
         let address: String
         let dnsName: String?
@@ -295,11 +298,37 @@ final class MobileRouteResolver: @unchecked Sendable {
             }
         }
 
-        let confirmedCandidates = cgnatCandidates.filter { candidate in
+        let confirmedCandidates = confirmedTailscaleCandidates(
+            cgnat: cgnatCandidates,
+            tailscaleInterfaceNames: tailscaleInterfaceNames
+        )
+        if confirmedCandidates.isEmpty, !cgnatCandidates.isEmpty {
+            let interfaces = cgnatCandidates.map(\.interfaceName).joined(separator: ",")
+            mobileRouteResolverLog.error("100.64.0.0/10 address on \(interfaces, privacy: .public) without a Tailscale IPv6 (fd7a:115c:a1e0::) address on the same interface; not using it")
+        }
+        return confirmedCandidates
+    }
+
+    /// The CGNAT (100.64.0.0/10) candidates whose interface is confirmed as
+    /// Tailscale: it also carries a Tailscale fd7a:115c:a1e0:: address, or is
+    /// named for Tailscale. There is deliberately no fallback to an unconfirmed
+    /// candidate: carrier-grade NAT hands out addresses in the same range, and
+    /// the mobile host must never advertise or listen on a network that is not
+    /// Tailscale's (its traffic would be unencrypted there).
+    static func confirmedTailscaleCandidates(
+        cgnat: [TailscaleAddressCandidate],
+        tailscaleInterfaceNames: Set<String>
+    ) -> [TailscaleAddressCandidate] {
+        cgnat.filter { candidate in
             tailscaleInterfaceNames.contains(candidate.interfaceName) ||
                 isTailscaleInterfaceName(candidate.interfaceName)
         }
-        return confirmedCandidates.isEmpty ? cgnatCandidates : confirmedCandidates
+    }
+
+    /// The address the mobile host listener binds to: this Mac's confirmed
+    /// Tailscale IPv4 address, or `nil` when Tailscale is not up.
+    static func confirmedTailscaleBindAddress() -> String? {
+        tailscaleAddressCandidates(resolveDNS: false).first?.address
     }
 
     private static func numericHost(for address: UnsafeMutablePointer<sockaddr>) -> String? {

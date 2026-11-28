@@ -1,15 +1,13 @@
 import CMUXMobileCore
-import CmuxAuthRuntime
 import CmuxSettings
 import CmuxTerminalCore
 import CryptoKit
 import Foundation
 @preconcurrency import Network
 import OSLog
-import StackAuth
 import os
 
-private let mobileHostLog = Logger(subsystem: "dev.cmux", category: "mobile-host")
+private let mobileHostLog = Logger(subsystem: "com.cmuxterm.app", category: "mobile-host")
 
 extension Notification.Name {
     static let mobileHostEventSubscriptionsDidChange = Notification.Name(
@@ -319,7 +317,7 @@ final class MobileHostService {
     }
 
     /// `publicStatusPayload` plus the Mac's identity, for a caller that has
-    /// proven same-account Stack ownership. The pairing QR no longer carries
+    /// proven it is a paired device. The pairing QR no longer carries
     /// the display name or the device id, so this reply is where a freshly
     /// paired phone learns what to call this Mac and which paired-Mac record
     /// the connection belongs to.
@@ -342,39 +340,13 @@ final class MobileHostService {
     /// The `mobile.host.status` reply for a network caller.
     ///
     /// Status is the one unauthenticated verb (a phone probes reachability
-    /// before it has anything to present), so a tokenless request gets the
-    /// cached identity-free payload without touching the main actor or the
-    /// Stack verifier — the DoS posture of the public probe is unchanged, and
-    /// an arbitrary process that can reach the port learns nothing that
-    /// identifies or fingerprints this Mac. A request that does present the
-    /// owner's same-account Stack token (the iOS client attaches it to status
-    /// whenever it has one) is verified and answered with the Mac's identity,
-    /// which is what a freshly QR-paired phone needs to key its paired-Mac
-    /// record. A token that fails verification degrades to the identity-free
-    /// payload rather than an error: reachability stays observable, and the
-    /// authorized verbs that follow surface the auth failure properly.
-    /// Verification goes through the same gate as the authorized verbs
-    /// (``verifiedStackCaller(for:)``), so a DEBUG dev-token client that can
-    /// list workspaces also sees identity.
-    ///
-    /// Because status is unauthenticated, the network verifications a
-    /// token-bearing status request can trigger are bounded: an
-    /// already-verified token answers from the verifier's cache, and
-    /// cache-miss lookups are capped by
-    /// ``MobileHostStatusVerificationLimiter`` (over the cap the reply
-    /// degrades to identity-free and the phone's identity-recovery retry
-    /// picks it up later). A flood of unique garbage tokens therefore cannot
-    /// queue unbounded Stack lookups behind this verb.
+    /// before it has anything to present), so it always gets the cached
+    /// identity-free payload without touching the main actor: an arbitrary
+    /// process that can reach the port learns nothing that identifies or
+    /// fingerprints this Mac. The Mac's identity is only for a paired device
+    /// (PLAN_ios_app_without_servers.md, phase 2).
     nonisolated static func networkStatusResult(for request: MobileHostRPCRequest) async -> MobileHostRPCResult {
-        let trimmedToken = request.auth?.stackAccessToken?.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmedToken?.isEmpty == false else {
-            return MobileHostPublicStatusCache.result(includeIdentity: false)
-        }
-        let verified = await MobileHostService.shared.verifiedStackCaller(for: request)
-        if !verified {
-            mobileHostLog.error("mobile host status identity withheld: stack verification failed")
-        }
-        return MobileHostPublicStatusCache.result(includeIdentity: verified)
+        MobileHostPublicStatusCache.result(includeIdentity: false)
     }
 
     private let callbackQueue = DispatchQueue(label: "dev.cmux.mobile.host-listener")
@@ -384,6 +356,9 @@ final class MobileHostService {
     private var listenerGeneration = UUID()
     private var listenerUsesEphemeralFallback = false
     private var listenerPort: Int?
+    /// The address the live listener is bound to (``listenerBindHost(environment:)``),
+    /// so a network change that moves or removes it can rebind. `nil` while stopped.
+    private var boundHost: String?
     /// The preferred port the active start-sequence targeted (regardless of an
     /// ephemeral fallback). Used to decide whether a settings change needs a
     /// restart. `nil` while stopped.
@@ -397,46 +372,10 @@ final class MobileHostService {
     /// networks or Tailscale flips, not only when the listener restarts.
     /// `nil` while stopped.
     private var pathMonitor: MobileHostNetworkPathMonitor?
-    /// Injected once via `configure(auth:)` at app startup, before the
-    /// listener starts accepting connections.
-    private var auth: AuthCoordinator?
     private var readinessWaiters: [CheckedContinuation<MobileHostServiceStatus, Never>] = []
     private var readinessTimeoutTask: Task<Void, Never>?
-    #if DEBUG
-    private var debugAcceptedStackAuthToken: String?
-    #endif
 
     private init() {}
-
-    /// Inject the auth dependency. Call once at the composition root.
-    func configure(auth: AuthCoordinator) {
-        self.auth = auth
-    }
-
-    /// The signed-in local user's id, awaiting launch session restore first so
-    /// pairing checks can't race it. `nil` when signed out (or before the auth
-    /// graph is configured), which the authorization policy rejects.
-    func currentAuthenticatedLocalUserID() async -> String? {
-        guard let auth else { return nil }
-        await auth.awaitBootstrapped()
-        guard auth.isAuthenticated else { return nil }
-        return auth.currentUser?.id
-    }
-
-    /// This Mac's authenticated Stack email, or `nil` when signed out or before
-    /// the auth graph is configured.
-    ///
-    /// The mobile data plane only accepts same-account connections, so the
-    /// caller is this Mac's own Stack account. The privileged agent feedback
-    /// sink (`dogfood.feedback.submit`) checks this email's domain at the trust
-    /// boundary, so a crafted RPC from a non-privileged account is rejected
-    /// regardless of which route the phone UI chose.
-    func currentAuthenticatedLocalUserEmail() async -> String? {
-        guard let auth else { return nil }
-        await auth.awaitBootstrapped()
-        guard auth.isAuthenticated else { return nil }
-        return auth.currentUser?.primaryEmail
-    }
 
     /// Fan out a server-pushed event to every connection subscribed to `topic`.
     /// Safe to call from any actor/queue.
@@ -624,11 +563,13 @@ final class MobileHostService {
     /// guarantees the call can't hang; on timeout/failure the candidate is torn
     /// down and `nil` returned, leaving the live listener untouched.
     private func bindReadyCandidate(on endpointPort: NWEndpoint.Port, generation: UUID) async -> (listener: NWListener, generation: UUID)? {
-        let tcpOptions = NWProtocolTCP.Options()
-        tcpOptions.noDelay = true
+        guard let bindHost = Self.listenerBindHost() else {
+            mobileHostLog.error("mobile host port apply: no Tailscale address to bind")
+            return nil
+        }
         let candidate: NWListener
         do {
-            candidate = try NWListener(using: NWParameters(tls: nil, tcp: tcpOptions), on: endpointPort)
+            candidate = try NWListener(using: Self.listenerParameters(bindHost: bindHost), on: endpointPort)
         } catch {
             return nil
         }
@@ -764,13 +705,49 @@ final class MobileHostService {
     }
     #endif
 
+    /// Where the listener may bind: this Mac's confirmed Tailscale IPv4
+    /// address, or loopback for DEBUG UI tests that set
+    /// `CMUX_UI_TEST_MOBILE_LOOPBACK=1`. `nil` means do not listen at all: the
+    /// host never accepts connections on the LAN or any other interface,
+    /// because its traffic is only encrypted inside Tailscale's tunnel.
+    nonisolated static func listenerBindHost(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String? {
+        #if DEBUG
+        if environment["CMUX_UI_TEST_MOBILE_LOOPBACK"] == "1" {
+            return "127.0.0.1"
+        }
+        #endif
+        return MobileRouteResolver.confirmedTailscaleBindAddress()
+    }
+
+    /// TCP listener parameters restricted to `bindHost`. The kernel then only
+    /// accepts connections addressed to that address (verified in phase 0:
+    /// LAN and loopback connections are refused when bound to the Tailscale
+    /// address).
+    nonisolated static func listenerParameters(bindHost: String) -> NWParameters {
+        let tcpOptions = NWProtocolTCP.Options()
+        tcpOptions.noDelay = true
+        let parameters = NWParameters(tls: nil, tcp: tcpOptions)
+        parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(bindHost), port: .any)
+        return parameters
+    }
+
     private func startListener(usePreferredPort: Bool) {
         let desiredPort = Self.configuredPort()
         appliedPreferredPort = desiredPort
+        guard let bindHost = Self.listenerBindHost() else {
+            boundHost = nil
+            lastErrorDescription = "Tailscale is not running on this Mac"
+            mobileHostLog.error("mobile host listener not started: no confirmed Tailscale address")
+            // Keep watching the network so the listener starts once Tailscale is up.
+            startNetworkPathMonitorIfNeeded()
+            drainReadinessWaiters()
+            return
+        }
+        boundHost = bindHost
         do {
-            let tcpOptions = NWProtocolTCP.Options()
-            tcpOptions.noDelay = true
-            let parameters = NWParameters(tls: nil, tcp: tcpOptions)
+            let parameters = Self.listenerParameters(bindHost: bindHost)
             let nextListener = try makeListener(
                 parameters: parameters,
                 usePreferredPort: usePreferredPort,
@@ -828,6 +805,7 @@ final class MobileHostService {
         listener?.cancel()
         listener = nil
         listenerPort = nil
+        boundHost = nil
         appliedPreferredPort = nil
         for connection in activeConnections.values {
             Task { await connection.close(reason: "service stopped") }
@@ -1086,8 +1064,10 @@ final class MobileHostService {
             terminalID: terminalID,
             routes: selectedRoutes,
             ttl: ttl,
-            macUserEmail: await currentAuthenticatedLocalUserEmail(),
-            macUserID: await currentAuthenticatedLocalUserID(),
+            // No account: this fork pairs devices directly (phase 2 replaces
+            // attach tickets), so tickets carry no account binding.
+            macUserEmail: nil,
+            macUserID: nil,
             macPairingCompatibilityVersion: CmxMobileDefaults.pairingCompatibilityVersion,
             macAppVersion: MobileHostBuildIdentity.current().appVersion,
             macAppBuild: MobileHostBuildIdentity.current().appBuild
@@ -1230,94 +1210,19 @@ final class MobileHostService {
         await authorizationError(for: request)
     }
 
-    /// Whether `request`'s Stack token passes the DEBUG dev-token policy.
-    /// Always `false` in release builds. Shared by the authorization gate and
-    /// the status identity gate so a dev-token client is treated identically
-    /// on both.
-    private func devStackTokenAuthorized(_ request: MobileHostRPCRequest) -> Bool {
-        #if DEBUG
-        if let stackAccessToken = request.auth?.stackAccessToken {
-            return MobileHostDevStackAuthPolicy.authorize(
-                providedToken: stackAccessToken,
-                acceptedToken: debugAcceptedStackAuthToken
-            )
-        }
-        #endif
-        return false
-    }
-
-    /// Whether `request` presents credentials that pass the same Stack gate
-    /// as the authorized verbs (including the DEBUG dev-token policy),
-    /// independent of whether the method itself requires authorization. The
-    /// status path uses this to decide if the caller may see the Mac's
-    /// identity.
-    ///
-    /// Unlike ``authorizationError(for:)`` (whose verbs are authorized, so a
-    /// caller burning a network verification is at least failing auth), this
-    /// gate is reachable from the UNAUTHENTICATED status verb. It therefore
-    /// answers from the verifier's cache when it can, and caps concurrent
-    /// cache-miss network lookups: saturated means "withhold identity now",
-    /// never an unbounded queue of attacker-minted token verifications. The
-    /// legitimate client recovers via its identity-recovery retry once its
-    /// token is cache-verified by the authorized verbs that follow connect.
-    func verifiedStackCaller(for request: MobileHostRPCRequest) async -> Bool {
-        if devStackTokenAuthorized(request) {
-            return true
-        }
-        if let cachedVerdict = await MobileHostStackAuthVerifier.shared.cachedVerdict(auth: request.auth) {
-            return cachedVerdict
-        }
-        guard await MobileHostStatusVerificationLimiter.shared.acquire() else {
-            mobileHostLog.error("mobile host status identity withheld: verification limiter saturated")
-            return false
-        }
-        let verified: Bool
-        do {
-            try await Self.verifyStackAuthOffMainActor(auth: request.auth)
-            verified = true
-        } catch {
-            verified = false
-        }
-        // Non-throwing actor call: runs even if this task was cancelled
-        // mid-verification, so a slot can never leak.
-        await MobileHostStatusVerificationLimiter.shared.release()
-        return verified
-    }
-
     private func authorizationError(for request: MobileHostRPCRequest) async -> MobileHostRPCResult? {
         guard Self.requiresAuthorization(method: request.method) else {
             return nil
         }
-        // Stack auth is the SOLE authorization gate for the mobile data plane.
-        // The attach ticket is route-discovery and workspace-selection only; it
-        // never authorizes on its own. Every operation must present the Mac
-        // owner's same-account Stack access token. Consequences: a leaked or
-        // photographed QR is useless without the owner's signed-in account, and
-        // pairing is bound to "who is signed in on this Mac" rather than a stored
-        // ticket, so it survives Mac restarts and ticket expiry.
-        if devStackTokenAuthorized(request) {
-            return ticketAuthorizationResultIfNeeded(for: request)
-        }
-        do {
-            try await Self.verifyStackAuthOffMainActor(auth: request.auth)
-            return ticketAuthorizationResultIfNeeded(for: request)
-        } catch MobileHostAuthorizationError.accountMismatch {
-            // The presented Stack token is valid but belongs to a different
-            // account than the one signed in on this Mac. Surface a distinct code
-            // so the client can drive a re-authentication flow into the right
-            // account rather than showing a generic failure.
-            mobileHostLog.error("mobile host authorization rejected: account mismatch method=\(request.method, privacy: .public)")
-            return .failure(MobileHostRPCError(
-                code: "account_mismatch",
-                message: "Sign in with the account that owns this Mac to continue."
-            ))
-        } catch {
-            mobileHostLog.error("mobile host authorization failed method=\(request.method, privacy: .public) error=\(String(describing: error), privacy: .public)")
-            return .failure(MobileHostRPCError(
-                code: "unauthorized",
-                message: "Mobile sync authorization failed."
-            ))
-        }
+        // July's only gate was the upstream cmux account, which this fork
+        // removed. Until paired-device authorization lands
+        // (PLAN_ios_app_without_servers.md, phase 2) every authorized verb is
+        // refused, so nothing is reachable without proof of pairing.
+        mobileHostLog.error("mobile host authorization refused method=\(request.method, privacy: .public): no paired-device authorization")
+        return .failure(MobileHostRPCError(
+            code: "unauthorized",
+            message: "This device is not paired with this Mac."
+        ))
     }
 
     private func ticketAuthorizationResultIfNeeded(for request: MobileHostRPCRequest) -> MobileHostRPCResult? {
@@ -1332,12 +1237,6 @@ final class MobileHostService {
         }
         if let error = Self.ticketAuthorizationError(authorization: authorization, request: request) { return .failure(error) }
         return nil
-    }
-
-    private nonisolated static func verifyStackAuthOffMainActor(auth: MobileHostRPCAuth?) async throws {
-        try await Task.detached(priority: .utility) {
-            try await MobileHostStackAuthVerifier.shared.verify(auth: auth)
-        }.value
     }
 
     private func recordCreatedResourcesIfNeeded(
@@ -1634,6 +1533,15 @@ final class MobileHostService {
         pathMonitor = nil
     }
 
+    /// Tears down the listener and its connections and starts again on the
+    /// current bind address, keeping the path monitor alive so a later change
+    /// (e.g. Tailscale coming back) triggers another attempt.
+    private func restartListenerForBindHostChange() {
+        stop()
+        startListener(usePreferredPort: true)
+        startNetworkPathMonitorIfNeeded()
+    }
+
     private func handleNetworkPathChange() {
         // The cached Tailscale hosts (and any in-flight resolution) may describe
         // the previous network; drop them on EVERY path observation so no later
@@ -1644,6 +1552,16 @@ final class MobileHostService {
         // TTL-fresh cache from the previous network with no further path
         // callback coming to correct it.
         routeResolver.invalidateResolvedTailscaleHostCache()
+        // The listener is bound to one Tailscale address. If that address went
+        // away or changed (Tailscale stopped, re-addressed, or just came up),
+        // rebind; with no Tailscale address the listener stays down until the
+        // next path change brings one back.
+        let currentBindHost = Self.listenerBindHost()
+        if Self.isListeningEnabled, currentBindHost != boundHost {
+            mobileHostLog.notice("mobile host bind address changed from \(self.boundHost ?? "none", privacy: .public) to \(currentBindHost ?? "none", privacy: .public); rebinding")
+            restartListenerForBindHostChange()
+            return
+        }
         guard let port = listenerPort else {
             // Mid-bind (no port yet): the `.ready` handler publishes against the
             // current path when the bind completes, and the invalidation above
@@ -1713,14 +1631,6 @@ extension MobileHostService {
         listenerUsesEphemeralFallback
     }
 
-    func debugConfigureAcceptedStackAuthTokenForTesting(_ token: String?) {
-        debugAcceptedStackAuthToken = MobileHostDevStackAuthPolicy.normalizedToken(token)
-    }
-
-    func debugAcceptedStackAuthTokenForTesting() -> String? {
-        debugAcceptedStackAuthToken
-    }
-
     nonisolated static func debugHasEventSubscribersForTesting(topic: String) -> Bool {
         MobileHostEventSubscriptionTracker.hasSubscribers(topic: topic)
     }
@@ -1730,218 +1640,6 @@ extension MobileHostService {
     }
 }
 #endif
-
-private enum MobileHostAuthorizationError: Error {
-    case missingStackTokens
-    case invalidStackUser
-    case missingLocalUser
-    case accountMismatch
-    case verificationTimedOut
-}
-
-enum MobileHostAuthorizationPolicy {
-    static func authorizeStackUserID(localUserID: String?, remoteUserID: String?) throws {
-        guard let localUserID = normalizedUserID(localUserID) else {
-            throw MobileHostAuthorizationError.missingLocalUser
-        }
-        guard normalizedUserID(remoteUserID) == localUserID else {
-            throw MobileHostAuthorizationError.accountMismatch
-        }
-    }
-
-    private static func normalizedUserID(_ value: String?) -> String? {
-        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed?.isEmpty == false ? trimmed : nil
-    }
-}
-
-#if DEBUG
-enum MobileHostDevStackAuthPolicy {
-    static func normalizedToken(_ token: String?) -> String? {
-        let trimmed = token?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed?.isEmpty == false ? trimmed : nil
-    }
-
-    static func authorize(providedToken: String, acceptedToken: String?) -> Bool {
-        guard let acceptedToken = normalizedToken(acceptedToken) else {
-            return false
-        }
-        return normalizedToken(providedToken) == acceptedToken
-    }
-}
-#endif
-
-private actor MobileHostStackAuthVerifier {
-    static let shared = MobileHostStackAuthVerifier()
-    private static let verificationTimeoutNanoseconds: UInt64 = 10 * 1_000_000_000
-
-    private struct CacheEntry {
-        let userID: String?
-        let expiresAt: Date
-    }
-
-    private var cache: [String: CacheEntry] = [:]
-    private var refreshingKeys: Set<String> = []
-    private static let cacheTTLSeconds: TimeInterval = 60
-    private static let refreshAheadWindowSeconds: TimeInterval = 15
-
-    /// The verification verdict for `auth`'s token using only the cache, or
-    /// `nil` when no fresh cached binding exists (deciding would need a Stack
-    /// network lookup). Lets the unauthenticated status path answer
-    /// already-verified callers without spending a capped network slot.
-    func cachedVerdict(auth: MobileHostRPCAuth?) async -> Bool? {
-        guard let accessToken = auth?.stackAccessToken else {
-            return false
-        }
-        guard let cached = cache[Self.cacheKey(for: accessToken)],
-              cached.expiresAt > Date() else {
-            return nil
-        }
-        let localUserID = await currentAuthenticatedLocalUserID()
-        return (try? MobileHostAuthorizationPolicy.authorizeStackUserID(
-            localUserID: localUserID,
-            remoteUserID: cached.userID
-        )) != nil
-    }
-
-    func verify(auth: MobileHostRPCAuth?) async throws {
-        guard let accessToken = auth?.stackAccessToken else {
-            throw MobileHostAuthorizationError.missingStackTokens
-        }
-
-        let cacheKey = Self.cacheKey(for: accessToken)
-        let now = Date()
-        let remoteUserID: String?
-        cache = cache.filter { $0.value.expiresAt > now }
-        if let cached = cache[cacheKey], cached.expiresAt > now {
-            remoteUserID = cached.userID
-            // Refresh-ahead: when the cached binding is near expiry, re-verify in
-            // the background so an actively-typing client never blocks a keystroke
-            // on the network round-trip. Every mobile request now requires Stack
-            // auth, so the verification must stay off the critical path.
-            if cached.expiresAt.timeIntervalSince(now) < Self.refreshAheadWindowSeconds {
-                scheduleRefreshAhead(cacheKey: cacheKey, accessToken: accessToken)
-            }
-        } else {
-            remoteUserID = try await fetchAndCacheRemoteUserID(cacheKey: cacheKey, accessToken: accessToken)
-        }
-
-        let localUserID = await currentAuthenticatedLocalUserID()
-        try MobileHostAuthorizationPolicy.authorizeStackUserID(
-            localUserID: localUserID,
-            remoteUserID: remoteUserID
-        )
-    }
-
-    private func fetchAndCacheRemoteUserID(cacheKey: String, accessToken: String) async throws -> String? {
-        let stack = Self.makeStackClient(accessToken: accessToken)
-        guard let user = try await Self.withVerificationTimeout({
-            try await stack.getUser(or: .throw)
-        }) else {
-            throw MobileHostAuthorizationError.invalidStackUser
-        }
-        let remoteUserID = await user.id
-        cache[cacheKey] = CacheEntry(
-            userID: remoteUserID,
-            expiresAt: Date().addingTimeInterval(Self.cacheTTLSeconds)
-        )
-        return remoteUserID
-    }
-
-    private func scheduleRefreshAhead(cacheKey: String, accessToken: String) {
-        guard !refreshingKeys.contains(cacheKey) else { return }
-        refreshingKeys.insert(cacheKey)
-        Task { await self.refreshAhead(cacheKey: cacheKey, accessToken: accessToken) }
-    }
-
-    private func refreshAhead(cacheKey: String, accessToken: String) async {
-        defer { refreshingKeys.remove(cacheKey) }
-        // Best-effort: on failure leave the existing entry to expire naturally.
-        _ = try? await fetchAndCacheRemoteUserID(cacheKey: cacheKey, accessToken: accessToken)
-    }
-
-    private static func makeStackClient(accessToken: String) -> StackClientApp {
-        StackClientApp(
-            projectId: AuthEnvironment.stackProjectID,
-            publishableClientKey: AuthEnvironment.stackPublishableClientKey,
-            baseUrl: AuthEnvironment.stackBaseURL.absoluteString,
-            tokenStore: .custom(MobileHostAccessTokenStore(accessToken: accessToken)),
-            noAutomaticPrefetch: true
-        )
-    }
-
-    private static func cacheKey(for accessToken: String) -> String {
-        // Pure-Swift byte-to-hex (no String(format:)) — this runs for every
-        // authorized mobile RPC (incl. per-keystroke terminal.input) before the
-        // verifier cache hit, so it must stay allocation-cheap. String(format:)
-        // here would reintroduce the PR #5347 hot-path memory-growth crash class.
-        let digest = Array(SHA256.hash(data: Data(accessToken.utf8)))
-        let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
-        var hex = [UInt8]()
-        hex.reserveCapacity(digest.count * 2)
-        for byte in digest {
-            hex.append(hexDigits[Int(byte >> 4)])
-            hex.append(hexDigits[Int(byte & 0x0F)])
-        }
-        return String(decoding: hex, as: UTF8.self)
-    }
-
-    private static func withVerificationTimeout<T: Sendable>(
-        _ operation: @escaping @Sendable () async throws -> T
-    ) async throws -> T {
-        try await withThrowingTaskGroup(of: T.self) { group in
-            group.addTask {
-                try await operation()
-            }
-            group.addTask {
-                try await Task.sleep(nanoseconds: verificationTimeoutNanoseconds)
-                throw MobileHostAuthorizationError.verificationTimedOut
-            }
-
-            guard let value = try await group.next() else {
-                throw MobileHostAuthorizationError.verificationTimedOut
-            }
-            group.cancelAll()
-            return value
-        }
-    }
-
-    private func currentAuthenticatedLocalUserID() async -> String? {
-        await MobileHostService.shared.currentAuthenticatedLocalUserID()
-    }
-}
-
-private actor MobileHostAccessTokenStore: TokenStoreProtocol {
-    private var accessToken: String?
-
-    init(accessToken: String) {
-        self.accessToken = accessToken
-    }
-
-    func getStoredAccessToken() async -> String? {
-        accessToken
-    }
-
-    func getStoredRefreshToken() async -> String? {
-        nil
-    }
-
-    func setTokens(accessToken: String?, refreshToken: String?) async {
-        if let accessToken {
-            self.accessToken = accessToken
-        }
-    }
-
-    func clearTokens() async {
-        accessToken = nil
-    }
-
-    func compareAndSet(compareRefreshToken: String, newRefreshToken: String?, newAccessToken: String?) async {
-        if let newAccessToken {
-            accessToken = newAccessToken
-        }
-    }
-}
 
 actor MobileHostConnection {
     private static let maximumReceiveBufferByteCount = MobileSyncFrameCodec.defaultMaximumFrameByteCount + MobileSyncFrameCodec.headerByteCount

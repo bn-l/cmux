@@ -12,7 +12,6 @@ struct MobileHostRPCRequest: @unchecked Sendable {
 // Authentication fields are plain immutable strings after envelope decoding.
 struct MobileHostRPCAuth: @unchecked Sendable {
     let attachToken: String?
-    let stackAccessToken: String?
 }
 
 // Error data is normalized through MobileHostRPCEnvelope.jsonValue before it is
@@ -141,15 +140,10 @@ enum MobileHostRPCEnvelope {
         guard let auth else {
             return nil
         }
-        let attachToken = nonEmptyString(auth["attach_token"])
-        let accessToken = nonEmptyString(auth["stack_access_token"])
-        guard attachToken != nil || accessToken != nil else {
+        guard let attachToken = nonEmptyString(auth["attach_token"]) else {
             return nil
         }
-        return MobileHostRPCAuth(
-            attachToken: attachToken,
-            stackAccessToken: accessToken
-        )
+        return MobileHostRPCAuth(attachToken: attachToken)
     }
 
     private static func nonEmptyString(_ value: Any?) -> String? {
