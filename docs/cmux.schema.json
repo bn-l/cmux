@@ -806,6 +806,11 @@
           "default": true,
           "description": "Automatically run agent resume commands for restored terminal sessions when cmux reopens after quit. Set false to restore panes while keeping Claude Code, Codex, OpenCode, and other saved agent sessions idle until you resume them manually."
         },
+        "askBeforeResumingAgentSessions": {
+          "type": "boolean",
+          "default": false,
+          "description": "When autoResumeAgentSessions is true, ask before resuming: each restored terminal whose agent was running when cmux quit shows a banner with Resume and Dismiss buttons, and the agent restarts only when you click Resume. Hibernated agents restored this way also wait for their Resume button. Has no effect while autoResumeAgentSessions is false."
+        },
         "showTextBoxOnNewTerminals": {
           "type": "boolean",
           "default": false,

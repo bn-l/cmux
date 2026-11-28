@@ -228,6 +228,29 @@ enum TerminalManagedGhosttySettings {
 enum AgentSessionAutoResumeSettings {
     static let autoResumeAgentSessionsKey = "terminal.autoResumeAgentSessions"
     static let defaultAutoResumeAgentSessions = true
+    static let askBeforeResumingAgentSessionsKey = "terminal.askBeforeResumingAgentSessions"
+    static let defaultAskBeforeResumingAgentSessions = false
+
+    /// Whether restored agent terminals should offer a Resume button instead
+    /// of resuming. Only meaningful while agent resume itself is on.
+    static func asksBeforeResuming(defaults: UserDefaults = .standard) -> Bool {
+        guard isEnabled(defaults: defaults) else { return false }
+        return defaults.object(forKey: askBeforeResumingAgentSessionsKey) as? Bool
+            ?? defaultAskBeforeResumingAgentSessions
+    }
+
+    static func setAsksBeforeResuming(
+        _ enabled: Bool,
+        defaults: UserDefaults = .standard,
+        notificationCenter: NotificationCenter = .default
+    ) {
+        let previous = defaults.object(forKey: askBeforeResumingAgentSessionsKey) as? Bool
+            ?? defaultAskBeforeResumingAgentSessions
+        defaults.set(enabled, forKey: askBeforeResumingAgentSessionsKey)
+        if previous != enabled {
+            notifyDidChange(notificationCenter: notificationCenter)
+        }
+    }
     static let didChangeNotification = Notification.Name("cmux.agentSessionAutoResumeSettingsDidChange")
 
     static func isEnabled(defaults: UserDefaults = .standard) -> Bool {

@@ -1493,7 +1493,8 @@ final class CmuxSettingsFileStore {
                     TerminalCopyOnSelectSettings.notifyDidChange(notificationCenter: notificationCenter)
                 }
 
-                if change.defaultsKey == AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey {
+                if change.defaultsKey == AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey ||
+                    change.defaultsKey == AgentSessionAutoResumeSettings.askBeforeResumingAgentSessionsKey {
                     agentSessionAutoResumeDidChange = true
                 }
                 if change.defaultsKey == AgentHibernationSettings.enabledKey ||

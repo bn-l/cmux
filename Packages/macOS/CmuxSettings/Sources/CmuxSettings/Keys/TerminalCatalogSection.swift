@@ -33,6 +33,14 @@ public struct TerminalCatalogSection: SettingCatalogSection {
         userDefaultsKey: "terminal.autoResumeAgentSessions"
     )
 
+    /// With agent resume on, restored agent terminals wait for a Resume click
+    /// instead of running their resume command.
+    public let askBeforeResumingAgentSessions = DefaultsKey<Bool>(
+        id: "terminal.askBeforeResumingAgentSessions",
+        defaultValue: false,
+        userDefaultsKey: "terminal.askBeforeResumingAgentSessions"
+    )
+
     public let agentHibernationEnabled = DefaultsKey<Bool>(
         id: "terminal.agentHibernation.enabled",
         defaultValue: false,

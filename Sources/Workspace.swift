@@ -511,6 +511,11 @@ extension Workspace {
                 : nil
             let agentWasRunning: Bool? = {
                 guard effectiveRestorableAgent != nil else { return nil }
+                // An unanswered Resume offer stays an agent the user has not
+                // given up on, whatever the idle shell under it reports.
+                if terminalPanel.agentResumeOffer != nil || terminalPanel.hibernationAwaitsExplicitResume {
+                    return true
+                }
                 switch panelShellActivityStates[panelId] {
                 case .some(.commandRunning):
                     return true
@@ -1361,7 +1366,10 @@ extension Workspace {
             // activity saves as an explicit fail-open true), so nil only survives in files
             // from before the field existed; those fail open too.
             let agentWasRunningAtQuit = snapshot.terminal?.wasAgentRunning ?? true
-            let shouldAutoResumeAgent = autoResumeAgentSessions && agentWasRunningAtQuit
+            let asksBeforeResumingAgent = AgentSessionAutoResumeSettings.asksBeforeResuming(
+                defaults: agentSessionAutoResumeDefaults
+            )
+            let shouldAutoResumeAgent = autoResumeAgentSessions && !asksBeforeResumingAgent && agentWasRunningAtQuit
             let resumeBindingForStartup =
                 restoredHibernation != nil ||
                 (resumeBinding?.isProcessDetected == true && resumeBinding?.autoResume != true)
@@ -1622,6 +1630,11 @@ extension Workspace {
                         lastActivityAt: Date(timeIntervalSince1970: restoredHibernation.lastActivityAt),
                         hibernatedAt: Date(timeIntervalSince1970: restoredHibernation.hibernatedAt)
                     )
+                    terminalPanel.hibernationAwaitsExplicitResume = asksBeforeResumingAgent
+                } else if asksBeforeResumingAgent,
+                          agentWasRunningAtQuit,
+                          restorableAgent.resumeCommand != nil {
+                    terminalPanel.agentResumeOffer = restorableAgent
                 }
             } else {
                 seedSessionRestoredAgentState(
@@ -3591,6 +3604,14 @@ final class Workspace: Identifiable, ObservableObject {
             guard let self, let terminalPanel else { return false }
             return self.resumeAgentHibernation(panelId: terminalPanel.id, focus: focus)
         }
+        terminalPanel.onAcceptAgentResumeOffer = { [weak self, weak terminalPanel] in
+            guard let self, let terminalPanel else { return }
+            self.acceptAgentResumeOffer(panelId: terminalPanel.id)
+        }
+        terminalPanel.onDismissAgentResumeOffer = { [weak self, weak terminalPanel] in
+            guard let self, let terminalPanel else { return }
+            self.dismissAgentResumeOffer(panelId: terminalPanel.id)
+        }
     }
 
     private func configureBrowserPanel(_ browserPanel: BrowserPanel) {
@@ -4628,9 +4649,10 @@ final class Workspace: Identifiable, ObservableObject {
     }
 
     @discardableResult
-    func resumeAgentHibernation(panelId: UUID, focus: Bool) -> Bool {
+    func resumeAgentHibernation(panelId: UUID, focus: Bool, explicit: Bool = false) -> Bool {
         guard let terminalPanel = panels[panelId] as? TerminalPanel,
-              terminalPanel.isAgentHibernated else {
+              terminalPanel.isAgentHibernated,
+              explicit || !terminalPanel.hibernationAwaitsExplicitResume else {
             return false
         }
         let preparation = terminalPanel.prepareAgentHibernationResume()

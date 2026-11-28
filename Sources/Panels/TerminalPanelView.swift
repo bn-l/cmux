@@ -38,7 +38,7 @@ struct TerminalPanelView: View {
 
     @ViewBuilder
     private func hibernationBody(_ hibernationState: AgentHibernationPanelState) -> some View {
-        if isVisibleInUI {
+        if isVisibleInUI, !panel.hibernationAwaitsExplicitResume {
             Color(nsColor: appearance.contentBackgroundColor)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .id("hibernated-resuming-\(panel.id.uuidString)")
@@ -64,6 +64,16 @@ struct TerminalPanelView: View {
         @Bindable var textBoxState = panel.textBoxState
 
         return VStack(spacing: 0) {
+            // Sits above the terminal in the layout (not over it), so the
+            // portal-hosted terminal view cannot cover it.
+            if let offeredAgent = panel.agentResumeOffer {
+                AgentResumeOfferBanner(
+                    agentDisplayName: offeredAgent.agentDisplayName,
+                    appearance: appearance,
+                    onResume: { panel.onAcceptAgentResumeOffer?() },
+                    onDismiss: { panel.onDismissAgentResumeOffer?() }
+                )
+            }
             // Layering contract: terminal find UI is mounted in GhosttySurfaceScrollView (AppKit portal layer)
             // via `searchState`. Rendering `SurfaceSearchOverlay` in this SwiftUI container can hide it.
             GhosttyTerminalView(
@@ -185,6 +195,47 @@ struct TerminalPanelView: View {
         } else {
             context += "\n\(marker)"
         }
+    }
+}
+
+private struct AgentResumeOfferBanner: View {
+    let agentDisplayName: String
+    let appearance: PanelAppearance
+    let onResume: () -> Void
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            CmuxSystemSymbolImage(magnified: "play.circle", pointSize: 15, weight: .regular)
+                .foregroundStyle(.secondary)
+            Text(
+                String.localizedStringWithFormat(
+                    String(
+                        localized: "terminal.agentResumeOffer.message",
+                        defaultValue: "%@ was running here when cmux quit."
+                    ),
+                    agentDisplayName
+                )
+            )
+            .cmuxFont(.callout)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            Spacer(minLength: 8)
+            Button(String(localized: "terminal.agentResumeOffer.dismiss", defaultValue: "Dismiss"), action: onDismiss)
+                .controlSize(.small)
+                .accessibilityIdentifier("AgentResumeOfferDismissButton")
+            Button(String(localized: "terminal.agentResumeOffer.resume", defaultValue: "Resume"), action: onResume)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .accessibilityIdentifier("AgentResumeOfferResumeButton")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity)
+        .background(Color(nsColor: appearance.contentBackgroundColor))
+        .overlay(alignment: .bottom) { Divider() }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("AgentResumeOfferBanner")
     }
 }
 

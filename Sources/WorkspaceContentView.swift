@@ -239,7 +239,7 @@ struct WorkspaceContentView: View {
                         onResumeAgentHibernation: {
                             guard isWorkspaceInputActive else { return }
                             guard workspace.panels[panel.id] != nil else { return }
-                            workspace.resumeAgentHibernation(panelId: panel.id, focus: true)
+                            workspace.resumeAgentHibernation(panelId: panel.id, focus: true, explicit: true)
                         },
                         onAutoResumeAgentHibernation: {
                             guard isWorkspaceInputActive else { return }

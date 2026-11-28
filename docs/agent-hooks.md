@@ -125,6 +125,28 @@ You can also set the same preference in `~/.config/cmux/cmux.json`:
 When this is off, cmux still restores the saved window, workspace, pane, scrollback,
 and browser state. Restored agent terminals stay idle until you resume them manually.
 
+## Ask before resuming
+
+To choose which agents restart, keep **Resume Agent Sessions on Reopen** on and turn on
+**Settings > Terminal > Ask Before Resuming Agent Sessions**:
+
+```json
+{
+  "terminal": {
+    "autoResumeAgentSessions": true,
+    "askBeforeResumingAgentSessions": true
+  }
+}
+```
+
+Each restored terminal whose agent was running when cmux quit then shows a banner
+naming the agent, with **Resume** and **Dismiss** buttons. Nothing runs until you
+click **Resume**, which types the agent's resume command into that terminal.
+**Dismiss**, or running any other command in that terminal, forgets the saved agent.
+Focusing the pane does not resume it. Agents that were hibernated when cmux quit
+come back as their hibernation card and also wait for its **Resume** button. A
+banner you have not answered is offered again the next time cmux reopens.
+
 ## Environment overrides
 
 | Agent | Config directory override | Disable cmux hooks for one process |

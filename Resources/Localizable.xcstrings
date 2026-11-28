@@ -225543,6 +225543,125 @@
           }
         }
       }
+    },
+    "settings.terminal.agentAskBeforeResume": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask Before Resuming Agent Sessions"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "エージェントセッションを再開する前に確認"
+          }
+        }
+      }
+    },
+    "settings.terminal.agentAskBeforeResume.subtitleOn": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restored agent terminals show a Resume button. An agent restarts only when you click it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "復元されたエージェント端末に再開ボタンを表示します。クリックしたときだけエージェントを再開します。"
+          }
+        }
+      }
+    },
+    "settings.terminal.agentAskBeforeResume.subtitleOff": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Restored agent terminals run their resume command without asking."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "復元されたエージェント端末は確認せずに再開コマンドを実行します。"
+          }
+        }
+      }
+    },
+    "settings.terminal.agentAskBeforeResume.subtitleUnavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on Resume Agent Sessions on Reopen to choose which agents resume."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再開するエージェントを選ぶには「再起動時にエージェントセッションを再開」をオンにしてください。"
+          }
+        }
+      }
+    },
+    "terminal.agentResumeOffer.message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ was running here when cmux quit."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux の終了時、ここで %@ が実行中でした。"
+          }
+        }
+      }
+    },
+    "terminal.agentResumeOffer.resume": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resume"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再開"
+          }
+        }
+      }
+    },
+    "terminal.agentResumeOffer.dismiss": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dismiss"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "閉じる"
+          }
+        }
+      }
     }
   },
   "version": "1.0"
