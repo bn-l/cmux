@@ -24,7 +24,7 @@ import Testing
             runtime: runtime,
             route: route,
             ticket: ticket,
-            allowsStackAuthFallback: true
+            connectionAuthentication: .custom { _ in }
         )
         let short = try MobileCoreRPCClient.requestData(
             method: "terminal.input",

@@ -40,6 +40,12 @@ public struct CmxPairingClaim: Equatable, Sendable {
     /// Base64url X9.63 host public key, to pin for every later connection.
     public let hostPublicKey: String
     public let hostKeyFingerprint: String
+
+    public init(deviceID: String, hostPublicKey: String, hostKeyFingerprint: String) {
+        self.deviceID = deviceID
+        self.hostPublicKey = hostPublicKey
+        self.hostKeyFingerprint = hostKeyFingerprint
+    }
 }
 
 /// The phone's half of local pairing (PLAN_ios_app_without_servers.md),
@@ -57,10 +63,30 @@ public enum CmxDeviceHandshake {
         key: any CmxDeviceSigningKey,
         deviceName: String
     ) async throws -> CmxPairingClaim {
+        try await claim(
+            over: transport,
+            code: offer.code,
+            expectedHostKeyFingerprint: offer.hostKeyFingerprint,
+            key: key,
+            deviceName: deviceName
+        )
+    }
+
+    /// Claims a pairing with a one-time code. With `expectedHostKeyFingerprint`
+    /// (QR pairing) the Mac's key must match it; with `nil` (a code typed by
+    /// hand, without the fingerprint) the phone pins whichever key the Mac at
+    /// that Tailscale address presents. Either way the Mac must sign the claim.
+    public static func claim(
+        over transport: any CmxByteTransport,
+        code: String,
+        expectedHostKeyFingerprint: String?,
+        key: any CmxDeviceSigningKey,
+        deviceName: String
+    ) async throws -> CmxPairingClaim {
         let clientNonce = CmxDeviceAuthTranscript.makeNonce()
         var reader = FrameReader(transport: transport)
         let result = try await call(transport, &reader, method: "mobile.pair.claim", params: [
-            "code": offer.code,
+            "code": code,
             "device_public_key": CmxDeviceAuthTranscript.wire(key.devicePublicKey),
             "device_name": deviceName,
             "client_nonce": CmxBase64URL.encode(clientNonce),
@@ -72,7 +98,8 @@ public enum CmxDeviceHandshake {
             throw CmxDeviceHandshakeError.malformedResponse
         }
         let fingerprint = CmxHostKeyFingerprint.of(hostKey)
-        guard CmxLocalPairingCode.constantTimeEquals(fingerprint, offer.hostKeyFingerprint) else {
+        if let expectedHostKeyFingerprint,
+           !CmxLocalPairingCode.constantTimeEquals(fingerprint, expectedHostKeyFingerprint) {
             throw CmxDeviceHandshakeError.hostKeyMismatch
         }
         let transcript = CmxDeviceAuthTranscript.pairClaim(clientNonce: clientNonce, devicePublicKey: key.devicePublicKey, deviceID: deviceID)

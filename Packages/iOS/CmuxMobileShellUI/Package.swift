@@ -17,7 +17,6 @@ let package = Package(
         .package(path: "../../Shared/CMUXMobileCore"),
         .package(path: "../../Shared/CmuxAgentChat"),
         .package(path: "../CmuxAgentChatUI"),
-        .package(path: "../../Shared/CmuxAuthRuntime"),
         .package(path: "../CmuxMobileBrowser"),
         .package(path: "../CmuxMobileCamera"),
         .package(path: "../CmuxMobileDiagnostics"),
@@ -28,7 +27,6 @@ let package = Package(
         .package(path: "../CmuxMobileTerminal"),
         .package(path: "../CmuxMobileTerminalKit"),
         .package(path: "../CmuxMobileWorkspace"),
-        .package(path: "../../../vendor/stack-auth-swift-sdk-prerelease"),
     ],
     targets: [
         .target(
@@ -37,7 +35,6 @@ let package = Package(
                 "CMUXMobileCore",
                 "CmuxAgentChat",
                 "CmuxAgentChatUI",
-                "CmuxAuthRuntime",
                 "CmuxMobileBrowser",
                 "CmuxMobileCamera",
                 "CmuxMobileDiagnostics",
@@ -48,7 +45,6 @@ let package = Package(
                 "CmuxMobileTerminal",
                 "CmuxMobileTerminalKit",
                 "CmuxMobileWorkspace",
-                .product(name: "StackAuth", package: "stack-auth-swift-sdk-prerelease"),
             ],
             swiftSettings: [
                 .define("CMUX_DEV_AUTH", .when(configuration: .debug)),
@@ -59,14 +55,12 @@ let package = Package(
             name: "CmuxMobileShellUITests",
             dependencies: [
                 "CMUXMobileCore",
-                "CmuxAuthRuntime",
                 "CmuxMobilePairedMac",
                 "CmuxMobileShellUI",
                 "CmuxAgentChat",
                 "CmuxMobileShell",
                 "CmuxMobileShellModel",
                 "CmuxMobileWorkspace",
-                .product(name: "StackAuth", package: "stack-auth-swift-sdk-prerelease"),
             ],
             swiftSettings: [
                 .define("CMUX_DEV_AUTH", .when(configuration: .debug)),

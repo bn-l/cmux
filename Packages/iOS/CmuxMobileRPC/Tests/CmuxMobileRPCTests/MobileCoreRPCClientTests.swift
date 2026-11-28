@@ -21,17 +21,14 @@ import Testing
             expiresAt: Date().addingTimeInterval(60),
             authToken: "ticket-secret"
         )
-        // Loopback (127.0.0.1) is a Stack-auth-trusted route, so production wires
-        // `allowsStackAuthFallback: true` here via the `allSatisfy(routeAllowsStackAuth)`
-        // default in MobileShellComposite.connect. Authorized requests now carry the
-        // Stack token unconditionally and would otherwise throw `insecureManualRoute`
-        // before reaching the transport. This is a transport queue/cancellation test,
-        // so enable fallback to match the real trusted-route path.
+        // A transport queue/cancellation test: the scripted transport does not
+        // speak the pairing handshake, so connections skip it here
+        // (MobileCoreRPCPairingHandshakeTests covers the handshake itself).
         let client = MobileCoreRPCClient(
             runtime: runtime,
             route: route,
             ticket: ticket,
-            allowsStackAuthFallback: true
+            connectionAuthentication: .custom { _ in }
         )
         let firstRequest = try MobileCoreRPCClient.requestData(
             method: "terminal.input",
@@ -300,166 +297,6 @@ import Testing
         let decoded = try CmxAttachTicketInput.decode(url)
         #expect(decoded.macDeviceID == "mac-1")
         #expect(decoded.routes.first?.kind == .tailscale)
-    }
-
-    /// A QR-style unscoped ticket (empty ids, no token, no expiry) over the
-    /// given route, mirroring what `CmxPairingQRCode.decode` produces.
-    private func qrPairingTicket(route: CmxAttachRoute) throws -> CmxAttachTicket {
-        try CmxAttachTicket(
-            workspaceID: "",
-            terminalID: nil,
-            macDeviceID: "",
-            macDisplayName: nil,
-            routes: [route],
-            expiresAt: nil,
-            authToken: nil
-        )
-    }
-
-    /// Sends one `mobile.host.status` probe through a recording transport and
-    /// returns the frame that hit the wire. The probe's response is never
-    /// produced, so the in-flight task is cancelled once the frame is captured.
-    private func sentHostStatusProbe(
-        route: CmxAttachRoute,
-        stackAccessToken: String?,
-        stackAccessTokenForStatus: String? = nil
-    ) async throws -> RecordedRPCRequest? {
-        let transport = QueuedCancellationProbeTransport()
-        let runtime = TestMobileSyncRuntime(
-            transportFactory: QueuedCancellationProbeTransportFactory(transport: transport),
-            stackAccessToken: stackAccessToken,
-            stackAccessTokenForStatus: stackAccessTokenForStatus
-        )
-        let client = MobileCoreRPCClient(
-            runtime: runtime,
-            route: route,
-            ticket: try qrPairingTicket(route: route),
-            allowsStackAuthFallback: true
-        )
-        let request = try MobileCoreRPCClient.requestData(method: "mobile.host.status")
-        let task = Task { try await client.sendRequest(request) }
-        let sent = try await transport.waitForSentRequestCount(1)
-        task.cancel()
-        _ = try? await task.value
-        #expect(sent.map(\.method) == ["mobile.host.status"])
-        return sent.first
-    }
-
-    @Test func hostStatusProbeCarriesCachedStackTokenOnTrustedRoute() async throws {
-        // The status probe is unauthenticated by design. It must not touch the
-        // refreshing Stack token provider because a best-effort probe timeout
-        // can poison the real auth path.
-        let route = try hostPortRoute(kind: .tailscale, host: "100.64.0.5", port: 58465)
-        let probe = try await sentHostStatusProbe(
-            route: route,
-            stackAccessToken: "test-stack-token",
-            stackAccessTokenForStatus: "test-stack-token"
-        )
-        #expect(probe?.stackAccessToken == "test-stack-token")
-        #expect(probe?.attachToken == nil)
-    }
-
-    @Test func hostStatusProbeStaysTokenlessWhenTokenUnavailable() async throws {
-        // Signed-out probe: a failing token provider must not fail the
-        // request. The probe still goes out (reachability needs no auth) and
-        // the host simply answers identity-free.
-        let route = try hostPortRoute(kind: .tailscale, host: "100.64.0.5", port: 58465)
-        let probe = try await sentHostStatusProbe(route: route, stackAccessToken: nil)
-        #expect(probe?.hasAuth == false)
-    }
-
-    @Test func hostStatusProbeNeverSendsStackTokenOnUntrustedRoute() async throws {
-        // A manually-entered plain-LAN host is dialed over unencrypted TCP;
-        // the account bearer token must never ride it, even opportunistically.
-        // The probe itself still goes out tokenless instead of throwing.
-        let route = try hostPortRoute(kind: .tailscale, host: "192.168.1.20", port: 58465)
-        let probe = try await sentHostStatusProbe(route: route, stackAccessToken: "test-stack-token")
-        #expect(probe?.hasAuth == false)
-    }
-
-    @Test func workspaceActionsCarryMacWideAttachTicketContext() async throws {
-        let route = try hostPortRoute(kind: .tailscale, host: "100.64.0.5", port: 58465)
-        let transport = QueuedCancellationProbeTransport()
-        let runtime = TestMobileSyncRuntime(
-            transportFactory: QueuedCancellationProbeTransportFactory(transport: transport),
-            stackAccessToken: "test-stack-token"
-        )
-        let ticket = try CmxAttachTicket(
-            workspaceID: "",
-            terminalID: nil,
-            macDeviceID: "test-mac",
-            macDisplayName: "Test Mac",
-            routes: [route],
-            expiresAt: Date().addingTimeInterval(60),
-            authToken: "ticket-secret"
-        )
-        let client = MobileCoreRPCClient(
-            runtime: runtime,
-            route: route,
-            ticket: ticket,
-            allowsStackAuthFallback: true
-        )
-        let request = try MobileCoreRPCClient.requestData(
-            method: "workspace.action",
-            params: [
-                "workspace_id": "workspace-main",
-                "action": "mark_read",
-            ]
-        )
-        let task = Task { try await client.sendRequest(request) }
-        let sent = try await transport.waitForSentRequestCount(1)
-        task.cancel()
-        _ = try? await task.value
-
-        let frame = try #require(sent.first)
-        #expect(frame.method == "workspace.action")
-        #expect(frame.workspaceID == "workspace-main")
-        #expect(frame.attachToken == "ticket-secret")
-        #expect(frame.stackAccessToken == "test-stack-token")
-        #expect(frame.hasAuth)
-    }
-
-    @Test func workspaceMoveCarriesMacWideAttachTicketContext() async throws {
-        let route = try hostPortRoute(kind: .tailscale, host: "100.64.0.5", port: 58465)
-        let transport = QueuedCancellationProbeTransport()
-        let runtime = TestMobileSyncRuntime(
-            transportFactory: QueuedCancellationProbeTransportFactory(transport: transport),
-            stackAccessToken: "test-stack-token"
-        )
-        let ticket = try CmxAttachTicket(
-            workspaceID: "",
-            terminalID: nil,
-            macDeviceID: "test-mac",
-            macDisplayName: "Test Mac",
-            routes: [route],
-            expiresAt: Date().addingTimeInterval(60),
-            authToken: "ticket-secret"
-        )
-        let client = MobileCoreRPCClient(
-            runtime: runtime,
-            route: route,
-            ticket: ticket,
-            allowsStackAuthFallback: true
-        )
-        let request = try MobileCoreRPCClient.requestData(
-            method: "workspace.move",
-            params: [
-                "workspace_id": "workspace-main",
-                "group_id": "group-main",
-                "before_workspace_id": "workspace-next",
-            ]
-        )
-        let task = Task { try await client.sendRequest(request) }
-        let sent = try await transport.waitForSentRequestCount(1)
-        task.cancel()
-        _ = try? await task.value
-
-        let frame = try #require(sent.first)
-        #expect(frame.method == "workspace.move")
-        #expect(frame.workspaceID == "workspace-main")
-        #expect(frame.attachToken == "ticket-secret")
-        #expect(frame.stackAccessToken == "test-stack-token")
-        #expect(frame.hasAuth)
     }
 
 }

@@ -4,6 +4,9 @@ import Foundation
 actor MobileCoreRPCSession {
     typealias TransportFactory = @Sendable () throws -> any CmxByteTransport
     typealias ConnectedCandidateHook = @Sendable (_ candidate: any CmxByteTransport) async -> Void
+    /// Proves this phone's pairing on a freshly connected transport before
+    /// the session installs it (``CmxDeviceHandshake``); throwing closes it.
+    typealias Authenticator = @Sendable (_ candidate: any CmxByteTransport) async throws -> Void
     typealias PendingContinuation = CheckedContinuation<Result<Data, MobileShellConnectionError>, Never>
     typealias ConnectingTask = (id: UUID, lease: MobileRPCConnectAttemptLease?, task: Task<any CmxByteTransport, any Error>, waiters: Set<UUID>, completed: Bool)
     static let defaultAbandonedConnectCleanupTimeoutNanoseconds: UInt64 = 1_000_000_000
@@ -32,6 +35,7 @@ actor MobileCoreRPCSession {
     let lateAbandonedConnectCloseTimeoutNanoseconds: UInt64
     private let makeTransport: TransportFactory
     private let didReceiveConnectedCandidate: ConnectedCandidateHook?
+    private let authenticate: Authenticator?
     private var transport: (any CmxByteTransport)?
     private var connectionTask: ConnectingTask?
     private var installedConnectionID: UUID?
@@ -54,6 +58,7 @@ actor MobileCoreRPCSession {
         abandonedConnectCleanupTimeoutNanoseconds: UInt64 = 1_000_000_000,
         lateAbandonedConnectCloseTimeoutNanoseconds: UInt64 = 5_000_000_000,
         makeTransport: @escaping TransportFactory,
+        authenticate: Authenticator? = nil,
         didReceiveConnectedCandidate: ConnectedCandidateHook? = nil
     ) {
         self.connectAttemptKey = connectAttemptKey
@@ -62,6 +67,7 @@ actor MobileCoreRPCSession {
         self.lateAbandonedConnectCloseTimeoutNanoseconds = lateAbandonedConnectCloseTimeoutNanoseconds
         self.makeTransport = makeTransport
         self.didReceiveConnectedCandidate = didReceiveConnectedCandidate
+        self.authenticate = authenticate
     }
 
     deinit {
@@ -210,9 +216,17 @@ actor MobileCoreRPCSession {
                 throw error
             }
             connectionID = UUID()
-            task = Task.detached {
+            task = Task.detached { [authenticate] in
                 try await withTaskCancellationHandler {
                     try await candidate.connect()
+                    // No request may use a connection before it has proven
+                    // this phone's pairing.
+                    do {
+                        try await authenticate?(candidate)
+                    } catch {
+                        await candidate.close()
+                        throw error
+                    }
                     return candidate
                 } onCancel: {
                     Task {

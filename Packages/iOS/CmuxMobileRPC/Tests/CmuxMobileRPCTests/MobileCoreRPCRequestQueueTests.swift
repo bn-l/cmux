@@ -24,7 +24,7 @@ import Testing
             runtime: runtime,
             route: route,
             ticket: ticket,
-            allowsStackAuthFallback: true
+            connectionAuthentication: .custom { _ in }
         )
         let firstRequest = try MobileCoreRPCClient.requestData(
             method: "terminal.input",
@@ -101,7 +101,7 @@ import Testing
             runtime: runtime,
             route: route,
             ticket: ticket,
-            allowsStackAuthFallback: true
+            connectionAuthentication: .custom { _ in }
         )
         let timedOut = try MobileCoreRPCClient.requestData(
             method: "terminal.input",
@@ -158,7 +158,7 @@ import Testing
             runtime: runtime,
             route: route,
             ticket: ticket,
-            allowsStackAuthFallback: true
+            connectionAuthentication: .custom { _ in }
         )
         let request = try MobileCoreRPCClient.requestData(
             method: "terminal.input",

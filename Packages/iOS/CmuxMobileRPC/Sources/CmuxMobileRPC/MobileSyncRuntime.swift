@@ -9,16 +9,9 @@ public import Foundation
 public protocol MobileSyncRuntime: Sendable {
     /// Factory that builds a byte transport for a given attach route.
     var transportFactory: any CmxByteTransportFactory { get }
-    /// Mints a Stack Auth access token for requests not covered by an attach ticket.
-    var stackAccessTokenProvider: @Sendable () async throws -> String { get }
-    /// Returns a cached Stack Auth access token for best-effort status probes.
-    /// Must not refresh, cancel, or otherwise mutate auth state.
-    var stackAccessTokenForStatusProvider: @Sendable () async -> String? { get }
-    /// Force-mints a fresh Stack Auth access token, bypassing any cached-token
-    /// freshness check. The connection layer calls this exactly once after the
-    /// host rejects a request on auth grounds, so the retry presents a genuinely
-    /// new credential instead of re-sending the rejected (likely stale) token.
-    var stackAccessTokenForceRefresher: @Sendable () async throws -> String { get }
+    /// This phone's pairing state: its signing key and a credential per paired
+    /// Mac. Every new connection authenticates with the Mac's credential.
+    var pairingCredentials: any CmxPairingCredentialProviding { get }
     /// Per-request timeout deadline, in nanoseconds.
     var rpcRequestTimeoutNanoseconds: UInt64 { get }
     /// Clock used to compare attach-ticket expiry, injected for testability.
@@ -46,11 +39,6 @@ public protocol MobileSyncRuntime: Sendable {
 }
 
 public extension MobileSyncRuntime {
-    /// Returns a cached Stack access token for best-effort status probes.
-    var stackAccessTokenForStatusProvider: @Sendable () async -> String? {
-        { nil }
-    }
-
     /// Default user-facing pairing deadline. Individual RPCs can have their own
     /// request timeout, but the sheet must not spin through stacked route waits.
     var pairingAttemptTimeoutNanoseconds: UInt64 { 8_000_000_000 }

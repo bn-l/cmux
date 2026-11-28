@@ -1,16 +1,15 @@
 import CMUXMobileCore
+import CryptoKit
 import Foundation
 import Testing
 @testable import CmuxMobileRPC
 
 /// A minimal `MobileSyncRuntime` for tests, supplying a transport factory,
-/// stack-token provider, timeout, and clock without pulling the app's DI bundle.
+/// pairing credentials, timeout, and clock without pulling the app's DI bundle.
 struct TestMobileSyncRuntime: MobileSyncRuntime {
     var supportedRouteKinds: [CmxAttachTransportKind]
     var transportFactory: any CmxByteTransportFactory
-    var stackAccessTokenProvider: @Sendable () async throws -> String
-    var stackAccessTokenForStatusProvider: @Sendable () async -> String?
-    var stackAccessTokenForceRefresher: @Sendable () async throws -> String
+    var pairingCredentials: any CmxPairingCredentialProviding
     var rpcRequestTimeoutNanoseconds: UInt64
     var pairingRequestTimeoutNanoseconds: UInt64
     var now: @Sendable () -> Date
@@ -19,10 +18,7 @@ struct TestMobileSyncRuntime: MobileSyncRuntime {
     init(
         transportFactory: any CmxByteTransportFactory,
         supportedRouteKinds: [CmxAttachTransportKind] = [.tailscale, .iroh, .websocket, .debugLoopback],
-        stackAccessToken: String? = "test-stack-token",
-        stackAccessTokenForStatus: String? = nil,
-        stackAccessTokenProvider: (@Sendable () async throws -> String)? = nil,
-        stackAccessTokenForStatusProvider: (@Sendable () async -> String?)? = nil,
+        pairingCredential: @escaping @Sendable (_ macDeviceID: String) async -> CmxDevicePairingCredential? = { _ in nil },
         rpcRequestTimeoutNanoseconds: UInt64 = 30 * 1_000_000_000,
         pairingRequestTimeoutNanoseconds: UInt64 = 30 * 1_000_000_000,
         now: @escaping @Sendable () -> Date = Date.init,
@@ -30,17 +26,7 @@ struct TestMobileSyncRuntime: MobileSyncRuntime {
     ) {
         self.supportedRouteKinds = supportedRouteKinds
         self.transportFactory = transportFactory
-        self.stackAccessTokenProvider = stackAccessTokenProvider ?? {
-            guard let stackAccessToken else { throw MissingTestStackAccessToken() }
-            return stackAccessToken
-        }
-        self.stackAccessTokenForStatusProvider = stackAccessTokenForStatusProvider ?? {
-            stackAccessTokenForStatus
-        }
-        self.stackAccessTokenForceRefresher = {
-            guard let stackAccessToken else { throw MissingTestStackAccessToken() }
-            return stackAccessToken
-        }
+        self.pairingCredentials = TestPairingCredentials(lookup: pairingCredential)
         self.rpcRequestTimeoutNanoseconds = rpcRequestTimeoutNanoseconds
         self.pairingRequestTimeoutNanoseconds = pairingRequestTimeoutNanoseconds
         self.now = now
@@ -48,7 +34,17 @@ struct TestMobileSyncRuntime: MobileSyncRuntime {
     }
 }
 
-struct MissingTestStackAccessToken: Error {}
+/// Pairing credentials for tests: looks credentials up with `lookup`; the
+/// claim/forget side is not exercised by the RPC client.
+struct TestPairingCredentials: CmxPairingCredentialProviding {
+    let lookup: @Sendable (_ macDeviceID: String) async -> CmxDevicePairingCredential?
+    var deviceName: String { "Test iPhone" }
+
+    func credential(forMac macDeviceID: String) async -> CmxDevicePairingCredential? { await lookup(macDeviceID) }
+    func deviceSigningKey() async throws -> any CmxDeviceSigningKey { P256.Signing.PrivateKey() }
+    func save(_ claim: CmxPairingClaim) async throws {}
+    func forget(macDeviceID: String) async {}
+}
 
 /// Async-safe one-shot boolean flag used to observe task progress in tests.
 actor AsyncFlag {
