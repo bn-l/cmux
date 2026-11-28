@@ -1858,7 +1858,16 @@ enum SessionScrollbackReplayStore {
         // which would otherwise survive a theme change as white-on-white output
         // (issue #5165). Strip them before replay.
         let themePortable = strippingTerminalColorOSCSequences(scrollback)
-        guard let truncated = SessionPersistencePolicy.truncatedScrollback(themePortable) else { return nil }
+        // cmux saves a terminal while it sits at its prompt, so the text ends
+        // on that prompt with no newline. Replaying it would leave the new
+        // shell's cursor mid-line: zsh marks the partial line with a
+        // reverse-video "%" and prints its prompt after a stale copy of the
+        // old one. Replay through the last complete line instead.
+        let completeLines = themePortable.last?.isNewline == true
+            ? themePortable
+            : themePortable.lastIndex(where: \.isNewline).map { String(themePortable[...$0]) } ?? ""
+        guard completeLines.contains(where: { !$0.isWhitespace }),
+              let truncated = SessionPersistencePolicy.truncatedScrollback(completeLines) else { return nil }
         return ansiSafeReplayText(truncated)
     }
 
