@@ -14,6 +14,19 @@ cmux markdown <path>          # shorthand (implicit "open")
 | `--workspace <id\|ref\|index>` | Target workspace | `$CMUX_WORKSPACE_ID` |
 | `--surface <id\|ref\|index>` | Source surface to split from | Focused surface |
 | `--window <id\|ref>` | Target window | Current window |
+| `--theme <id>` | Colour theme for this viewer | `markdown.theme` (built-in `default`) |
+| `--mode <auto\|light\|dark>` | Which version of the theme this viewer shows | `auto`: from the terminal background |
+
+### Themes
+
+Each viewer uses a colour theme with a light and a dark version. Themes are
+JSON files in the folder `cmux markdown theme path` prints. To make or edit
+one, read `cmux skills show markdown-themes` and follow it.
+
+```bash
+cmux markdown theme list                      # built-in and user themes, and whether they load
+cmux markdown theme validate --strict <file>  # check a theme file
+```
 
 ### Output
 
