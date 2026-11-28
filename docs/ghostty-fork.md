@@ -596,8 +596,44 @@ tend to conflict together during rebases.
     Re-check that PS1 never gets a mark between `\n` and `%{\r%}`, that
     `133;A` is not embedded in PS1, and rerun the three cmux tests.
 
-The current cmux pin is `235251ccd` on bn-l/ghostty branch `cmux-1.4.0`
+### 16) Mobile xcframework target (iOS device + simulator slices)
+
+- Commits:
+  - `7bcb5f8c2` (build: add a mobile xcframework target with iOS device and simulator slices)
+  - `221275138` (build(macos): enable blocks when translating Apple SDK headers)
+- Files:
+  - `src/build/xcframework.zig`, `src/build/GhosttyXCFramework.zig`,
+    `src/build/GhosttyXcodebuild.zig`, `src/build/Config.zig`,
+    `src/build/MetallibStep.zig`, `pkg/macos/build.zig`
+- Summary:
+  - Upstream `7a171895d` (in 1.4.0) stopped building the full library for
+    iOS. cmux's iPhone app renders terminals with the full library, so the
+    fork adds `-Dxcframework-target=mobile`: macOS universal + iOS device +
+    iOS simulator. `universal` and `native` are unchanged and never configure
+    the iOS libraries.
+  - Reverts the iOS refusal in `Config.zig`, the iOS minimum version, and
+    `MetallibStep`'s iOS SDK handling.
+  - `pkg/macos/build.zig` passes `-fblocks` to translate-c. Aro's
+    `isBlocksSupported()` expects `Os.isAtLeast(.macos, …)` to return null for
+    non-macOS tags; Zig 0.17 returns false, so iOS translation of CoreGraphics
+    headers failed with "blocks are not enabled". macOS already had blocks on.
+  - Needs Zig 0.17.1: 0.17.0's `std.Io.Threaded` doesn't compile for iOS
+    (`NullFile` has no `fd` on iOS but `processReplace` → `spawnDarwin`
+    still uses it, pulled in by the default panic handler).
+  - cmux builds it with `CMUX_GHOSTTYKIT_VARIANT=mobile ./scripts/ensure-ghosttykit.sh`
+    (adds `-Demit-macos-app=false`; cached under its own key).
+- Tests (cmux): `Packages/iOS/CmuxMobileTerminal/Tests/CmuxMobileTerminalTests/GhosttyIOSSurfaceOutputTests.swift`
+  (real surface on the iOS simulator).
+- Conflict notes:
+  - Upstream changes to `GhosttyXCFramework.zig` will conflict; keep the
+    `mobile` arm and keep iOS out of `universal`.
+
+The current cmux pin on `main` is `235251ccd` on bn-l/ghostty branch `cmux-1.4.0`
 (Ghostty 1.4.0 merge `afcdfb972` + `fa1025f3f` Zig 0.17 helper fix + section 15).
+Branch `mobile-local` pins `221275138` on bn-l/ghostty branch `cmux-ios-build`
+(a fast-forward of `cmux-1.4.0` + section 16); fast-forward `cmux-1.4.0` to it
+when `mobile-local` merges. bn-l/ghostty `main` is stale (2026-07-15) and is
+not the line these pins live on.
 The GhosttyKit release and checksum pin must be regenerated whenever this commit
 changes, even for shell-integration-only changes, because the release tag is
 keyed by the Ghostty commit SHA.
