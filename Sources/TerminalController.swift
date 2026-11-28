@@ -1313,6 +1313,8 @@ class TerminalController {
 #if DEBUG
         case "debug.sidebar.simulate_drag":
             return v2Result(id: request.id, v2DebugSidebarSimulateDrag(params: request.params))
+        case "debug.markdown.eval":
+            return v2Result(id: request.id, v2DebugMarkdownEval(params: request.params))
 #endif
         default:
 #if !DEBUG
@@ -1320,7 +1322,7 @@ class TerminalController {
             // its worker case above is compiled out; the Release main lane
             // answers method_not_found for debug verbs, so mirror that reply
             // instead of the internal-error backstop below.
-            if request.method == "debug.sidebar.simulate_drag" {
+            if request.method == "debug.sidebar.simulate_drag" || request.method == "debug.markdown.eval" {
                 return v2Error(id: request.id, code: "method_not_found", message: "Unknown method")
             }
 #endif
