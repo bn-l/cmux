@@ -13,9 +13,19 @@ private let log = Logger(subsystem: "ai.manaflow.cmux.ios", category: "ghostty.r
 private func cmuxIOSRuntimeReadClipboardCallback(
     _ userdata: UnsafeMutableRawPointer?,
     _ location: ghostty_clipboard_e,
-    _ state: UnsafeMutableRawPointer?
-) -> Bool {
+    _ state: UnsafeMutableRawPointer?,
+    _ mimes: UnsafePointer<UnsafePointer<CChar>?>?,
+    _ mimesLen: Int,
+    _ list: Bool
+) -> ghostty_clipboard_read_result_e {
+    // Only plain text is ever offered. Listings and other MIME types are
+    // reported unavailable so no clipboard metadata leaves the phone.
+    let wantsText = (0..<max(mimesLen, 0)).contains { index in
+        mimes?[index].map { String(cString: $0) == "text/plain" } ?? false
+    }
+    guard wantsText, !list else { return GHOSTTY_CLIPBOARD_READ_UNAVAILABLE }
     GhosttyRuntime.handleReadClipboard(userdata, location: location, state: state)
+    return GHOSTTY_CLIPBOARD_READ_STARTED
 }
 
 @MainActor
@@ -204,8 +214,11 @@ public final class GhosttyRuntime {
             GhosttyRuntime.handleAction(app, target: target, action: action)
         }
         runtimeConfig.read_clipboard_cb = cmuxIOSRuntimeReadClipboardCallback
-        runtimeConfig.confirm_read_clipboard_cb = { _, _, _, _ in
-            // iOS embed doesn't currently support clipboard confirmation prompts.
+        // Ghostty asks for confirmation before an unsafe paste. Approve pastes
+        // with exactly the contents Ghostty offered; deny anything else
+        // (OSC 52 reads are already denied by `clipboard-read = deny`).
+        runtimeConfig.confirm_read_clipboard_cb = { userdata, confirm, state, request in
+            GhosttyRuntime.handleConfirmReadClipboard(userdata, confirm: confirm, state: state, request: request)
         }
         runtimeConfig.write_clipboard_cb = { userdata, location, content, len, confirm in
             GhosttyRuntime.handleWriteClipboard(
@@ -279,15 +292,22 @@ public final class GhosttyRuntime {
     }
 
     private static func applyiOSDefaults(_ config: ghostty_config_t) {
-        // scrollback-limit: bound the mirror surface's local scrollback page
+        // scrollback-limit-bytes: bound the mirror surface's local scrollback page
         // memory (ghostty defaults to 10MB per surface). On iOS the user-facing
         // scroll path forwards to the Mac's real surface, so local scrollback
         // exists only to feed local reads (the "View as Text" copy sheet's
         // GHOSTTY_POINT_SCREEN read). 2MB comfortably covers that sheet's
         // 5000-line budget while keeping the worst-case read (which runs on
         // the serial output queue) and per-surface memory phone-sized.
+        //
+        // clipboard-read = deny: this surface mirrors the Mac terminal's
+        // output, so an OSC 52 read issued by a program on the Mac also
+        // reaches it. Ghostty drops such reads itself, so a Mac program can
+        // never read the iPhone pasteboard. It is loaded last, after the
+        // user's config file, so it cannot be overridden.
         let defaults = """
-        scrollback-limit = 2000000
+        scrollback-limit-bytes = 2000000
+        clipboard-read = deny
         font-family = Menlo
         font-size = 10
         window-padding-balance = false
@@ -460,7 +480,7 @@ public final class GhosttyRuntime {
         _ userdata: UnsafeMutableRawPointer?,
         location: ghostty_clipboard_e,
         state: UnsafeMutableRawPointer?
-    ) -> Bool {
+    ) {
         // The libghostty userdata + state pointers are opaque tokens
         // (no Swift Sendable conformance). Cross the actor boundary as
         // Int bit-patterns to keep the strict-concurrency checker happy
@@ -477,13 +497,82 @@ public final class GhosttyRuntime {
                 : UnsafeMutableRawPointer(bitPattern: stateBits)
             guard let surfaceView = surfaceView(from: userdataPtr),
                   let surface = surfaceView.surface else { return }
-            let value = clipboardReader() ?? ""
+            completeTextClipboardRequest(surface, text: clipboardReader() ?? "", state: statePtr)
+        }
+    }
 
-            value.withCString { ptr in
-                ghostty_surface_complete_clipboard_request(surface, ptr, statePtr, false)
+    /// Answers Ghostty's clipboard confirmation request synchronously: Ghostty
+    /// only lends `confirm` for the duration of this call. Pastes are approved
+    /// with exactly the offered contents; every other request is denied.
+    nonisolated fileprivate static func handleConfirmReadClipboard(
+        _ userdata: UnsafeMutableRawPointer?,
+        confirm: UnsafePointer<ghostty_clipboard_confirm_s>?,
+        state: UnsafeMutableRawPointer?,
+        request: ghostty_clipboard_request_e
+    ) {
+        guard Thread.isMainThread else {
+            log.error("clipboard confirm arrived off the main thread (request=\(request.rawValue, privacy: .public)); left unanswered")
+            return
+        }
+        // The opaque libghostty pointers are not Sendable; cross into the
+        // main-actor closure as bit patterns (we are already on main, and
+        // libghostty keeps them alive for the duration of this call).
+        let userdataBits = userdata.map { Int(bitPattern: $0) } ?? 0
+        let stateBits = state.map { Int(bitPattern: $0) } ?? 0
+        let confirmBits = confirm.map { Int(bitPattern: $0) } ?? 0
+        MainActor.assumeIsolated {
+            let state = UnsafeMutableRawPointer(bitPattern: stateBits)
+            let confirm = UnsafePointer<ghostty_clipboard_confirm_s>(bitPattern: confirmBits)
+            guard let surface = surfaceView(from: UnsafeMutableRawPointer(bitPattern: userdataBits))?.surface else { return }
+            guard request == GHOSTTY_CLIPBOARD_REQUEST_PASTE, let confirm else {
+                log.notice("clipboard confirm denied request=\(request.rawValue, privacy: .public)")
+                ghostty_surface_deny_clipboard_request(surface, state)
+                return
+            }
+            var complete = ghostty_clipboard_complete_s(
+                contents: confirm.pointee.contents,
+                contents_len: confirm.pointee.contents_len,
+                available: confirm.pointee.available,
+                available_len: confirm.pointee.available_len,
+                confirmed: true,
+                remember: false
+            )
+            ghostty_surface_complete_clipboard_request(surface, &complete, state)
+        }
+    }
+
+    /// Completes a clipboard read with `text` as `text/plain`, through the
+    /// Ghostty 1.4 completion struct. An empty string completes with no
+    /// contents. Ghostty copies the contents during the call.
+    @MainActor
+    private static func completeTextClipboardRequest(
+        _ surface: ghostty_surface_t,
+        text: String,
+        state: UnsafeMutableRawPointer?
+    ) {
+        var utf8 = Array(text.utf8)
+        "text/plain".withCString { mime in
+            utf8.withUnsafeMutableBufferPointer { bytes in
+                bytes.withMemoryRebound(to: CChar.self) { chars in
+                    var content = ghostty_clipboard_content_s(
+                        mime: mime,
+                        data: UnsafePointer(chars.baseAddress),
+                        len: chars.count
+                    )
+                    withUnsafePointer(to: &content) { contentPointer in
+                        var complete = ghostty_clipboard_complete_s(
+                            contents: text.isEmpty ? nil : contentPointer,
+                            contents_len: text.isEmpty ? 0 : 1,
+                            available: nil,
+                            available_len: 0,
+                            confirmed: false,
+                            remember: false
+                        )
+                        ghostty_surface_complete_clipboard_request(surface, &complete, state)
+                    }
+                }
             }
         }
-        return true
     }
 
     nonisolated private static func handleWriteClipboard(
