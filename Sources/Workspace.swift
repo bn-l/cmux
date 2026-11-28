@@ -4645,7 +4645,13 @@ final class Workspace: Identifiable, ObservableObject {
         if !keys.isEmpty {
             refreshTrackedAgentPorts()
         }
+        // A terminal still offering its restored agent keeps waiting for an
+        // explicit Resume once hibernated; otherwise showing the pane would
+        // wake the card and start the agent nobody asked for.
+        let awaitsExplicitResume = terminalPanel.agentResumeOffer != nil
+        terminalPanel.agentResumeOffer = nil
         terminalPanel.enterAgentHibernation(agent: agent, lastActivityAt: lastActivityAt)
+        terminalPanel.hibernationAwaitsExplicitResume = awaitsExplicitResume
     }
 
     @discardableResult

@@ -964,6 +964,31 @@ extension AgentSessionAutoResumeSettingsTests {
         }
     }
 
+    // Agent Hibernation can put an idle terminal to sleep while its Resume
+    // banner is still unanswered; the card it becomes must keep waiting.
+    @MainActor
+    func testHibernatingAnOfferedTerminalKeepsWaitingForResume() throws {
+        try withAgentResumeSettings(autoResume: true, askBeforeResuming: true) {
+            // Arrange
+            let restored = try restoredTerminal(from: try runningAgentSnapshot(sessionId: "codex-ask-then-hibernate-session"))
+            let agent = try XCTUnwrap(restored.panel.agentResumeOffer)
+
+            // Act
+            restored.workspace.enterAgentHibernation(
+                panelId: restored.panelId,
+                agent: agent,
+                lastActivityAt: Date()
+            )
+            let autoResumed = restored.workspace.resumeAgentHibernation(panelId: restored.panelId, focus: false)
+
+            // Assert
+            XCTAssertTrue(restored.panel.isAgentHibernated)
+            XCTAssertNil(restored.panel.agentResumeOffer)
+            XCTAssertTrue(restored.panel.hibernationAwaitsExplicitResume)
+            XCTAssertFalse(autoResumed, "Becoming visible or selected must not start the agent")
+        }
+    }
+
     @MainActor
     func testHibernatedAgentWaitsForItsResumeButtonInAskMode() throws {
         try withAgentResumeSettings(autoResume: true, askBeforeResuming: true) {
