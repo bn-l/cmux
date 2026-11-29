@@ -107,6 +107,97 @@ struct TerminalScrollDistanceTests {
         }
     }
 
+    // MARK: - Smooth scrolling off: scroll exactly like Ghostty
+
+    /// Ghostty doubles every precise delta (`SurfaceView_AppKit.scrollWheel`) and divides
+    /// by the row height in pixels, so on a 2x display a wheel distance of N rows moves N
+    /// rows. A precise event without a gesture phase is what high-resolution wheels and
+    /// LinearMouse's pixel scrolling send.
+    @Test
+    func ghosttyModeMovesAPhaselessPreciseWheelAsFarAsGhostty() async throws {
+        try await withScrollSettings(smoothScrolling: false) {
+            // Arrange
+            let terminal = try await makeTerminalWithScrollback()
+            defer { terminal.window.orderOut(nil) }
+            let rowPoints = try rowHeightInPoints(terminal)
+            let before = try #require(terminal.surfaceView.scrollbar)
+
+            // Act
+            try await deliverWheel(points: rowPoints * 10, phase: nil, to: terminal)
+            let after = try await waitForViewportToSettle(terminal, from: before.offset)
+
+            // Assert
+            #expect(
+                Int(before.offset) - Int(after.offset) == 10,
+                "Ghostty moves a 10-row precise wheel distance 10 rows; cmux moved \(Int(before.offset) - Int(after.offset))"
+            )
+        }
+    }
+
+    @Test
+    func ghosttyModeMovesATrackpadGestureAsFarAsGhostty() async throws {
+        try await withScrollSettings(smoothScrolling: false) {
+            // Arrange
+            let terminal = try await makeTerminalWithScrollback()
+            defer { terminal.window.orderOut(nil) }
+            let rowPoints = try rowHeightInPoints(terminal)
+            let before = try #require(terminal.surfaceView.scrollbar)
+
+            // Act
+            try await deliverWheel(points: 0, phase: .began, to: terminal)
+            for _ in 0..<4 {
+                try await deliverWheel(points: rowPoints * 3, phase: .changed, to: terminal)
+            }
+            try await deliverWheel(points: 0, phase: .ended, to: terminal)
+            let after = try await waitForViewportToSettle(terminal, from: before.offset)
+
+            // Assert
+            #expect(
+                Int(before.offset) - Int(after.offset) == 12,
+                "Ghostty moves a 12-row trackpad gesture 12 rows; cmux moved \(Int(before.offset) - Int(after.offset))"
+            )
+        }
+    }
+
+    /// Ghostty moves the viewport in whole rows and carries the remainder to the next
+    /// event, so the clip view never sits between rows the way smooth scrolling does.
+    @Test
+    func ghosttyModeScrollsInWholeRows() async throws {
+        try await withScrollSettings(smoothScrolling: false) {
+            // Arrange
+            let terminal = try await makeTerminalWithScrollback()
+            defer { terminal.window.orderOut(nil) }
+            let rowPoints = try rowHeightInPoints(terminal)
+            let before = try #require(terminal.surfaceView.scrollbar)
+            let topRowBefore = try topVisibleRowNumber(terminal)
+            let clipOriginBefore = terminal.scrollView.contentView.bounds.origin.y
+            // More than half a row, less than a whole one.
+            let partialRow = (rowPoints * 0.6).rounded(.up)
+
+            // Act 1: one partial row.
+            try await deliverWheel(points: partialRow, phase: nil, to: terminal)
+            try await Task.sleep(for: .milliseconds(300))
+
+            // Assert 1
+            #expect(
+                terminal.surfaceView.scrollbar?.offset == before.offset,
+                "Less than a row (\(partialRow) of \(rowPoints) pt) must not move Ghostty's viewport"
+            )
+            #expect(
+                terminal.scrollView.contentView.bounds.origin.y == clipOriginBefore,
+                "Less than a row must not move the clip view by a fraction of a row"
+            )
+
+            // Act 2: the second partial row completes one row, with a remainder carried.
+            try await deliverWheel(points: partialRow, phase: nil, to: terminal)
+            let after = try await waitForViewportToSettle(terminal, from: before.offset)
+
+            // Assert 2
+            #expect(Int(before.offset) - Int(after.offset) == 1, "Two partial rows must add up to one row")
+            #expect(try topRowBefore - topVisibleRowNumber(terminal) == 1, "The rows on screen must move one row")
+        }
+    }
+
     // MARK: - Harness
 
     private func withScrollSettings(
