@@ -227,6 +227,10 @@ struct TerminalCellSizeUnitTests {
                 abs(overlay.minY - cursor.minY) < rowPoints / 2,
                 "The copy-mode cursor must start on Ghostty's cursor row (bottom at \(cursor.minY) pt); its bottom is at \(overlay.minY) pt"
             )
+            #expect(
+                overlay.minX <= cursor.minX && cursor.minX <= overlay.maxX,
+                "The copy-mode cursor must cover Ghostty's cursor column (midpoint at \(cursor.minX) pt); it spans \(overlay.minX)–\(overlay.maxX) pt"
+            )
         }
     }
 

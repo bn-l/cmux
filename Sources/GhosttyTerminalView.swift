@@ -4664,13 +4664,10 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
         let size = ghostty_surface_size(surface)
         let backingRows = max(Int(size.rows), 1)
         let columns = max(Int(size.columns), 1)
+        // `cellSize` and `size.cell_*_px` are both backing pixels; the grid is laid out in points.
         let backingScaleFactor = max(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1, 1)
-        let resolvedCellWidth = cellSize.width > 0
-            ? cellSize.width
-            : CGFloat(size.cell_width_px) / backingScaleFactor
-        let resolvedCellHeight = cellSize.height > 0
-            ? cellSize.height
-            : CGFloat(size.cell_height_px) / backingScaleFactor
+        let resolvedCellWidth = (cellSize.width > 0 ? cellSize.width : CGFloat(size.cell_width_px)) / backingScaleFactor
+        let resolvedCellHeight = (cellSize.height > 0 ? cellSize.height : CGFloat(size.cell_height_px)) / backingScaleFactor
         guard resolvedCellWidth > 0, resolvedCellHeight > 0 else { return nil }
 
         let rows = terminalKeyboardCopyModeVisibleViewportRows(
@@ -4678,15 +4675,14 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
             viewHeight: Double(bounds.height),
             cellHeight: Double(resolvedCellHeight)
         )
-        let terminalWidth = CGFloat(columns) * resolvedCellWidth
-        let terminalHeight = CGFloat(rows) * resolvedCellHeight
+        // Ghostty anchors the grid at the top-left padding, not centered (see `ghosttyGridOrigin`).
         return KeyboardCopyModeGridMetrics(
             rows: rows,
             columns: columns,
             cellWidth: resolvedCellWidth,
             cellHeight: resolvedCellHeight,
-            xInset: max(0, (bounds.width - terminalWidth) / 2),
-            yInset: max(0, (bounds.height - terminalHeight) / 2),
+            xInset: Self.ghosttyGridOrigin.x,
+            yInset: Self.ghosttyGridOrigin.y,
             viewHeight: bounds.height
         )
     }
@@ -13086,8 +13082,8 @@ extension GhosttyNSView: NSTextInputClient {
         // Use Ghostty's IME point API for accurate cursor position if available.
         var x: Double = 0
         var y: Double = 0
-        var w: Double = cellSize.width
-        var h: Double = cellSize.height
+        var w: Double = cellSizeInPoints.width
+        var h: Double = cellSizeInPoints.height
 #if DEBUG
         if range.length > 0,
            range != selectedRange(),
@@ -13123,7 +13119,7 @@ extension GhosttyNSView: NSTextInputClient {
             x: x,
             y: frame.size.height - y,
             width: w,
-            height: max(h, cellSize.height)
+            height: max(h, cellSizeInPoints.height)
         )
         let winRect = convert(viewRect, to: nil)
         return window.convertToScreen(winRect)

@@ -801,6 +801,7 @@ final class CJKIMEFirstRectTests: XCTestCase {
     func testFirstRectFallsBackToCellHeightWhenIMEHeightIsZero() {
         let frame = NSRect(x: 0, y: 0, width: 640, height: 480)
         let view = GhosttyNSView(frame: frame)
+        // Ghostty reports the cell size in backing pixels; the rect is in points.
         view.cellSize = CGSize(width: 9, height: 18)
         view.setIMEPointForTesting(x: 80, y: 120, width: 36, height: 0)
 
@@ -823,7 +824,7 @@ final class CJKIMEFirstRectTests: XCTestCase {
 
         let rect = view.firstRect(forCharacterRange: NSRange(location: 0, length: 1), actualRange: nil)
         XCTAssertEqual(rect.width, 36, accuracy: 0.001)
-        XCTAssertEqual(rect.height, 18, accuracy: 0.001)
+        XCTAssertEqual(rect.height, 18 / window.backingScaleFactor, accuracy: 0.001)
     }
 
     func testFirstRectUsesZeroWidthForInsertionPointWithoutOffsettingCaretAnchor() {
