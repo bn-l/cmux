@@ -1,0 +1,279 @@
+import AppKit
+import CmuxTerminal
+import CmuxTerminalCore
+import Foundation
+import Testing
+
+#if canImport(cmux_DEV)
+@testable import cmux_DEV
+#elseif canImport(cmux)
+@testable import cmux
+#endif
+
+/// How far a terminal scrolls for a given wheel distance, measured end to end: a
+/// real Ghostty surface with deep scrollback, a synthesized precise wheel event
+/// delivered to the surface view (where AppKit delivers wheel events), and the
+/// viewport Ghostty itself reports back, checked against the rows it shows.
+///
+/// Ghostty reports its cell size in backing pixels while AppKit geometry is in
+/// points. On a 2x display a mix-up between the two makes each row twice as tall
+/// in the smooth-scroll document, so the text moves half the gesture distance.
+/// That is why these tests require a 2x display.
+///
+/// The waits suspend (`Task.sleep`) instead of spinning the run loop: a Swift
+/// Testing `@MainActor` test body runs as a main-queue job, so a nested run loop
+/// cannot drain the main queue and the surface's startup work would never run.
+@MainActor
+@Suite(.serialized)
+struct TerminalScrollDistanceTests {
+    private struct HostedTerminal {
+        let surface: TerminalSurface
+        let window: NSWindow
+        let hostedView: GhosttySurfaceScrollView
+        let surfaceView: GhosttyNSView
+        let scrollView: NSScrollView
+    }
+
+    private static let printedRows = 400
+
+    @Test
+    func smoothScrollbackMovesTheSameDistanceAsAPreciseWheel() async throws {
+        try await withScrollSettings(smoothScrolling: true) {
+            // Arrange
+            let terminal = try await makeTerminalWithScrollback()
+            defer { terminal.window.orderOut(nil) }
+            let rowPoints = try rowHeightInPoints(terminal)
+            let before = try #require(terminal.surfaceView.scrollbar)
+            let topRowBefore = try topVisibleRowNumber(terminal)
+
+            // Act: one precise wheel event worth exactly ten rows, towards history.
+            try await deliverWheel(points: rowPoints * 10, phase: nil, to: terminal)
+            let after = try await waitForViewportToSettle(terminal, from: before.offset)
+
+            // Assert
+            #expect(
+                Int(before.offset) - Int(after.offset) == 10,
+                "A wheel distance of 10 rows (\(rowPoints * 10) pt) must move Ghostty's viewport 10 rows; it moved \(Int(before.offset) - Int(after.offset))"
+            )
+            #expect(
+                try topRowBefore - topVisibleRowNumber(terminal) == 10,
+                "The rows on screen must move by the same 10 rows the viewport reports"
+            )
+        }
+    }
+
+    @Test
+    func smoothScrollbackFollowsATrackpadGestureOneToOne() async throws {
+        try await withScrollSettings(smoothScrolling: true) {
+            // Arrange
+            let terminal = try await makeTerminalWithScrollback()
+            defer { terminal.window.orderOut(nil) }
+            let rowPoints = try rowHeightInPoints(terminal)
+            let before = try #require(terminal.surfaceView.scrollbar)
+
+            // Act: a trackpad gesture that travels 12 rows in four steps, no momentum.
+            try await deliverWheel(points: 0, phase: .began, to: terminal)
+            for _ in 0..<4 {
+                try await deliverWheel(points: rowPoints * 3, phase: .changed, to: terminal)
+            }
+            try await deliverWheel(points: 0, phase: .ended, to: terminal)
+            let after = try await waitForViewportToSettle(terminal, from: before.offset)
+
+            // Assert
+            #expect(
+                Int(before.offset) - Int(after.offset) == 12,
+                "A trackpad gesture of 12 rows must move Ghostty's viewport 12 rows; it moved \(Int(before.offset) - Int(after.offset))"
+            )
+        }
+    }
+
+    @Test
+    func scrollbarKnobShowsTheVisibleShareOfScrollback() async throws {
+        try await withScrollSettings(smoothScrolling: true) {
+            // Arrange
+            let terminal = try await makeTerminalWithScrollback()
+            defer { terminal.window.orderOut(nil) }
+            let scrollbar = try #require(terminal.surfaceView.scrollbar)
+            let scroller = try #require(terminal.scrollView.verticalScroller)
+
+            // Act
+            let visibleShare = Double(scrollbar.len) / Double(scrollbar.total)
+
+            // Assert
+            #expect(
+                abs(scroller.knobProportion - visibleShare) <= visibleShare * 0.15,
+                "The knob must cover the visible share of scrollback (\(scrollbar.len)/\(scrollbar.total) = \(visibleShare)); it covers \(scroller.knobProportion)"
+            )
+        }
+    }
+
+    // MARK: - Harness
+
+    private func withScrollSettings(
+        smoothScrolling: Bool,
+        _ body: () async throws -> Void
+    ) async throws {
+        let defaults = UserDefaults.standard
+        let keys = [TerminalSmoothScrollingSettings.enabledKey, TerminalScrollSpeedSettings.multiplierKey]
+        let saved = keys.map { defaults.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, saved) {
+                if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+            }
+            TerminalSmoothScrollingSettings.notifyDidChange()
+        }
+        defaults.set(smoothScrolling, forKey: TerminalSmoothScrollingSettings.enabledKey)
+        defaults.removeObject(forKey: TerminalScrollSpeedSettings.multiplierKey)
+        TerminalSmoothScrollingSettings.notifyDidChange()
+        try await body()
+    }
+
+    private func makeTerminalWithScrollback() async throws -> HostedTerminal {
+        _ = NSApplication.shared
+        let readyMarker = "CMUX_SCROLL_READY_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
+        // A plain program on the main screen that never enables mouse reporting, so
+        // the wheel goes to cmux's own scrollback handling and not to the program.
+        let scriptURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-scroll-distance-\(UUID().uuidString).py")
+        try """
+        import sys
+        import time
+        for i in range(1, \(Self.printedRows + 1)):
+            sys.stdout.write("ROW%04d\\n" % i)
+        sys.stdout.write("\(readyMarker)\\n")
+        sys.stdout.flush()
+        time.sleep(120)
+        """.write(to: scriptURL, atomically: true, encoding: .utf8)
+
+        let surface = TerminalSurface(
+            tabId: UUID(),
+            context: GHOSTTY_SURFACE_CONTEXT_SPLIT,
+            configTemplate: nil,
+            workingDirectory: nil,
+            initialCommand: "/usr/bin/python3 '\(scriptURL.path)'"
+        )
+        let hostedView = surface.hostedView
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 480, height: 320),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        let contentView = try #require(window.contentView)
+        hostedView.frame = contentView.bounds
+        hostedView.autoresizingMask = [.width, .height]
+        contentView.addSubview(hostedView)
+        window.makeKeyAndOrderFront(nil)
+        window.displayIfNeeded()
+        contentView.layoutSubtreeIfNeeded()
+        hostedView.setVisibleInUI(true)
+        hostedView.setActive(true)
+
+        let terminal = HostedTerminal(
+            surface: surface,
+            window: window,
+            hostedView: hostedView,
+            surfaceView: try #require(findGhosttyNSView(in: hostedView)),
+            scrollView: try #require(hostedView.subviews.first { $0 is NSScrollView } as? NSScrollView)
+        )
+        try #require(
+            await waitUntil(timeout: 10) { surface.hasLiveSurface },
+            "Needs a live Ghostty surface (a Metal device); without one nothing scrolls"
+        )
+        let ready = await waitUntil(timeout: 10) {
+            (try? readViewportText(terminal).contains(readyMarker)) == true
+                && terminal.surfaceView.scrollbar.map { $0.total >= UInt64(Self.printedRows) && $0.offset + $0.len == $0.total } == true
+        }
+        try #require(ready, "The scrollback program never finished printing; viewport: \((try? readViewportText(terminal)) ?? "<unreadable>")")
+        // Let the scroll view take the final scrollbar packet before measuring.
+        try await Task.sleep(for: .milliseconds(200))
+        return terminal
+    }
+
+    private func rowHeightInPoints(_ terminal: HostedTerminal) throws -> CGFloat {
+        let scale = terminal.window.backingScaleFactor
+        try #require(
+            scale >= 2,
+            "Needs a 2x (Retina) display: at 1x Ghostty's pixels equal points, so the unit mix-up this suite guards cannot show (backing scale \(scale))"
+        )
+        let cellPixels = terminal.surfaceView.cellSize.height
+        try #require(cellPixels > 0, "Ghostty never reported a cell size")
+        return cellPixels / scale
+    }
+
+    private func deliverWheel(points: CGFloat, phase: CGScrollPhase?, to terminal: HostedTerminal) async throws {
+        try #require(
+            abs(points - points.rounded()) < 0.001,
+            "The wheel distance must be a whole number of points (\(points)); pick a row count that makes it one"
+        )
+        let cgEvent = try #require(CGEvent(
+            scrollWheelEvent2Source: nil,
+            units: .pixel,
+            wheelCount: 1,
+            wheel1: Int32(points.rounded()),
+            wheel2: 0,
+            wheel3: 0
+        ))
+        if let phase {
+            cgEvent.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase.rawValue))
+        }
+        let event = try #require(NSEvent(cgEvent: cgEvent))
+        try #require(event.hasPreciseScrollingDeltas, "A pixel-unit wheel event must carry precise deltas")
+        terminal.surfaceView.scrollWheel(with: event)
+        try await Task.sleep(for: .milliseconds(20))
+    }
+
+    /// Waits for Ghostty's reported viewport to leave `offset` and then hold still.
+    private func waitForViewportToSettle(
+        _ terminal: HostedTerminal,
+        from offset: UInt64
+    ) async throws -> GhosttyScrollbar {
+        let moved = await waitUntil(timeout: 3) { terminal.surfaceView.scrollbar?.offset != offset }
+        try #require(moved, "Ghostty's viewport never moved from row \(offset)")
+        var last = try #require(terminal.surfaceView.scrollbar)
+        var stableSince = Date()
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline, Date().timeIntervalSince(stableSince) < 0.3 {
+            try await Task.sleep(for: .milliseconds(20))
+            let current = try #require(terminal.surfaceView.scrollbar)
+            if current.offset != last.offset {
+                last = current
+                stableSince = Date()
+            }
+        }
+        return last
+    }
+
+    private func topVisibleRowNumber(_ terminal: HostedTerminal) throws -> Int {
+        let text = try readViewportText(terminal)
+        let match = try #require(
+            text.firstMatch(of: #/ROW(\d{4})/#),
+            "No numbered row in the viewport: \(text)"
+        )
+        return try #require(Int(match.1))
+    }
+
+    private func readViewportText(_ terminal: HostedTerminal) throws -> String {
+        let runtimeSurface = try #require(terminal.surface.surface)
+        let selection = ghostty_selection_s(
+            top_left: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: 0),
+            bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: 0, y: 0),
+            rectangle: false
+        )
+        var text = ghostty_text_s()
+        guard ghostty_surface_read_text(runtimeSurface, selection, &text) else { return "" }
+        defer { ghostty_surface_free_text(runtimeSurface, &text) }
+        guard let pointer = text.text, text.text_len > 0 else { return "" }
+        return String(decoding: Data(bytes: pointer, count: Int(text.text_len)), as: UTF8.self)
+    }
+
+    private func waitUntil(timeout: TimeInterval, _ condition: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return condition()
+    }
+}
