@@ -4581,6 +4581,13 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
         return true
     }
 
+#if DEBUG
+    /// The keyboard copy-mode cursor overlay's frame in this view, or nil while it is hidden.
+    var debugKeyboardCopyModeCursorFrame: NSRect? {
+        keyboardCopyModeCursorOverlayView.isHidden ? nil : keyboardCopyModeCursorOverlayView.frame
+    }
+#endif
+
     private func setKeyboardCopyModeActive(_ active: Bool) {
         keyboardCopyModeInputState.reset()
         keyboardCopyModeVisualActive = false
