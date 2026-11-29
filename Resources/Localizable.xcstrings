@@ -162689,13 +162689,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "terminal.smoothScrolling smooth scroll scrolling pixel precise trackpad magic mouse scrollback"
+            "value": "terminal.smoothScrolling smooth scroll scrolling pixel precise trackpad magic mouse scrollback ghostty row line"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "terminal.smoothScrolling smooth scroll scrolling pixel precise trackpad magic mouse scrollback ターミナル スムーズ スクロール トラックパッド"
+            "value": "terminal.smoothScrolling smooth scroll scrolling pixel precise trackpad magic mouse scrollback ターミナル スムーズ スクロール トラックパッド ghostty row line 行単位"
           }
         }
       }
@@ -168941,13 +168941,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Uses Ghostty's row-based scrollback handling for terminal wheel gestures."
+            "value": "Scrolls exactly like Ghostty: a whole row at a time, at Ghostty's speed."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ターミナルのホイールジェスチャには Ghostty の行単位スクロールバック処理を使います。"
+            "value": "Ghostty とまったく同じようにスクロールします。1 行ずつ、Ghostty と同じ速さで動きます。"
           }
         }
       }

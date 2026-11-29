@@ -1100,7 +1100,7 @@
         "smoothScrolling": {
           "type": "boolean",
           "default": true,
-          "description": "Use native pixel-precise scrollback for trackpad and Magic Mouse gestures instead of Ghostty's row-based wheel handling."
+          "description": "Use native pixel-precise scrollback for trackpad and Magic Mouse gestures, moving the same distance as the gesture. Set to false to scroll exactly like Ghostty: a whole row at a time, at Ghostty's speed."
         }
       }
     },

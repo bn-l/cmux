@@ -104,7 +104,7 @@ extension Array where Element == CuratedSettingEntry {
                 title: String(localized: "settings.terminal.smoothScrolling", defaultValue: "Smooth Terminal Scrolling"),
                 detailText: String(localized: "settings.terminal.smoothScrolling.subtitleOn", defaultValue: "Uses native pixel-precise scrollback for trackpads and Magic Mouse gestures. Mouse-reporting terminal apps keep their own wheel handling."),
                 paths: ["terminal.smoothScrolling"],
-                synonyms: "terminal.smoothScrolling smooth scroll scrolling pixel precise trackpad magic mouse scrollback"
+                synonyms: "terminal.smoothScrolling smooth scroll scrolling pixel precise trackpad magic mouse scrollback ghostty row line"
             ),
             .init(
                 section: .terminal,
