@@ -3656,7 +3656,16 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
     private let _renderedFrameLock = NSLock()
     nonisolated let selectionAccessibilitySignal = TerminalSelectionAccessibilitySignal()
     private var selectionAccessibilityNotifier: TerminalSelectionAccessibilityNotifier?
+    /// Ghostty's cell size in backing pixels, exactly as `GHOSTTY_ACTION_CELL_SIZE`
+    /// reports it (upstream cmux stores it unconverted; Ghostty's own app converts).
+    /// Use `cellSizeInPoints` wherever it meets AppKit geometry.
     var cellSize: CGSize = .zero
+
+    /// `cellSize` in points, the unit of view, clip-view and scroll-document geometry.
+    var cellSizeInPoints: CGSize {
+        let backingScaleFactor = max(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1, 1)
+        return CGSize(width: cellSize.width / backingScaleFactor, height: cellSize.height / backingScaleFactor)
+    }
     private var lastKnownMousePointInView: NSPoint?
     private var ghosttyMouseShape: ghostty_action_mouse_shape_e = GHOSTTY_MOUSE_SHAPE_TEXT
     static func retainRenderedFrameNotifications() -> () -> Void {
@@ -12312,7 +12321,7 @@ final class GhosttySurfaceScrollView: NSView {
             documentHeight: documentView.frame.height,
             viewportOriginY: visibleRect.origin.y,
             viewportHeight: visibleRect.height,
-            cellHeight: surfaceView.cellSize.height
+            cellHeight: surfaceView.cellSizeInPoints.height
         )
     }
 
@@ -12321,12 +12330,12 @@ final class GhosttySurfaceScrollView: NSView {
         return GhosttyTerminalScrollGeometry.maximumRowOffset(
             documentHeight: documentView.frame.height,
             viewportHeight: visibleRect.height,
-            cellHeight: surfaceView.cellSize.height
+            cellHeight: surfaceView.cellSizeInPoints.height
         )
     }
 
     private func scroll(toRowOffset rowOffset: CGFloat) {
-        let cellHeight = surfaceView.cellSize.height
+        let cellHeight = surfaceView.cellSizeInPoints.height
         guard cellHeight > 0 else { return }
         let visibleRect = scrollView.contentView.documentVisibleRect
         guard let originY = GhosttyTerminalScrollGeometry.viewportOriginY(
@@ -12468,7 +12477,7 @@ final class GhosttySurfaceScrollView: NSView {
         }
 
         if !isLiveScrolling {
-            let cellHeight = surfaceView.cellSize.height
+            let cellHeight = surfaceView.cellSizeInPoints.height
             if cellHeight > 0, let scrollbar = surfaceView.scrollbar {
                 let targetRowOffset = CGFloat(scrollbar.offset)
 
@@ -12517,7 +12526,7 @@ final class GhosttySurfaceScrollView: NSView {
     }
 
     private func updateUserScrolledAwayFromBottom() {
-        let cellHeight = surfaceView.cellSize.height
+        let cellHeight = surfaceView.cellSizeInPoints.height
         guard cellHeight > 0, let rowOffset = currentRowOffset() else { return }
         let maximum = maxRowOffset() ?? rowOffset
         let distanceFromBottom = max(maximum - rowOffset, 0) * cellHeight
@@ -12541,7 +12550,7 @@ final class GhosttySurfaceScrollView: NSView {
     }
 
     private func handleLiveScroll(force: Bool = false) {
-        guard surfaceView.cellSize.height > 0 else { return }
+        guard surfaceView.cellSizeInPoints.height > 0 else { return }
         guard let rowOffset = currentRowOffset() else { return }
         updateUserScrolledAwayFromBottom()
 
@@ -12662,7 +12671,7 @@ final class GhosttySurfaceScrollView: NSView {
 
     private func documentHeight() -> CGFloat {
         let contentHeight = scrollView.contentSize.height
-        let cellHeight = surfaceView.cellSize.height
+        let cellHeight = surfaceView.cellSizeInPoints.height
         if cellHeight > 0, let scrollbar = surfaceView.scrollbar {
             let documentGridHeight = CGFloat(scrollbar.total) * cellHeight
             let padding = contentHeight - (CGFloat(scrollbar.len) * cellHeight)

@@ -3735,6 +3735,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
         }
 
         let surfaceView = GhosttyNSView(frame: NSRect(x: 0, y: 0, width: 160, height: 120))
+        // Ghostty reports the cell size in backing pixels; the scroll document is in points.
         surfaceView.cellSize = CGSize(width: 10, height: 10)
         let wheelForwards = GhosttyWheelForwardCounter(surfaceView: surfaceView)
         let hostedView = GhosttySurfaceScrollView(surfaceView: surfaceView)
@@ -3747,6 +3748,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
         contentView.layoutSubtreeIfNeeded()
         hostedView.layoutSubtreeIfNeeded()
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        let rowPoints = 10 / window.backingScaleFactor
 
         guard let scrollView = hostedView.subviews.first(where: { $0 is NSScrollView }) as? NSScrollView else {
             XCTFail("Expected hosted terminal scroll view")
@@ -3782,7 +3784,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
             userInfo: [GhosttyNotificationKey.scrollbar: makeScrollbar(total: 100, offset: 40, len: 10)]
         )
         RunLoop.current.run(until: Date().addingTimeInterval(0.01))
-        XCTAssertEqual(scrollView.contentView.bounds.origin.y, 500, accuracy: 0.01)
+        XCTAssertEqual(scrollView.contentView.bounds.origin.y, 50 * rowPoints, accuracy: 0.01)
 
         NotificationCenter.default.post(
             name: .ghosttyDidUpdateScrollbar,
@@ -3793,7 +3795,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
 
         XCTAssertEqual(
             scrollView.contentView.bounds.origin.y,
-            500,
+            50 * rowPoints,
             accuracy: 0.01,
             "A passive bottom packet should not yank the viewport after an explicit wheel scroll into scrollback"
         )
