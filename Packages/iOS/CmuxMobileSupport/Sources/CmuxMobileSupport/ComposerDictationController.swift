@@ -9,9 +9,10 @@ import Speech
 /// Wraps `SFSpeechRecognizer` + `SFSpeechAudioBufferRecognitionRequest` driven by
 /// an `AVAudioEngine` tap, exposing a thin start/stop surface and a published
 /// state machine (see ``ComposerDictationState``) so the SwiftUI view stays
-/// declarative. On-device recognition is preferred when supported
-/// (`requiresOnDeviceRecognition = true`) for privacy and offline use, falling
-/// back to server recognition only when the device cannot recognize locally.
+/// declarative. Recognition is on-device only (`requiresOnDeviceRecognition`):
+/// audio never goes to Apple's servers (PLAN_ios_app_without_servers.md,
+/// "Dictation"). Without an on-device model for the locale the mic is
+/// unavailable and ``failureMessage`` says why.
 ///
 /// Text behavior: ``start(existingText:onText:)`` captures the composer's current
 /// text as the base and, for every partial result, calls `onText` with
@@ -33,6 +34,9 @@ public final class ComposerDictationController {
     /// The current point in the dictation state machine. Drives the mic button's
     /// enabled/listening presentation.
     public private(set) var state: ComposerDictationState = .idle
+
+    /// Why dictation is unavailable or the last start failed, until the next start.
+    public private(set) var failureMessage: String?
 
     /// The recognizer for the user's locale. `nil` when the locale is
     /// unsupported, which is surfaced as ``ComposerDictationState/unavailable``.
@@ -152,6 +156,7 @@ public final class ComposerDictationController {
             state = .unavailable
             return
         }
+        failureMessage = nil
         baseText = existingText
         self.onText = onText
 
@@ -173,6 +178,7 @@ public final class ComposerDictationController {
         case .denied:
             self.onText = nil
             state = .unavailable
+            failureMessage = Self.permissionDeniedMessage
             return
         case .undetermined:
             // First-ever request: fall through to the async prompt below.
@@ -198,6 +204,7 @@ public final class ComposerDictationController {
                     // mic. The captured callback is dropped.
                     self.onText = nil
                     self.state = .unavailable
+                    self.failureMessage = Self.permissionDeniedMessage
                     return
                 }
                 self.beginRecognition()
@@ -259,7 +266,19 @@ public final class ComposerDictationController {
         }
     }
 
+    /// Hide ``failureMessage`` (the user dismissed it).
+    public func clearFailure() {
+        failureMessage = nil
+    }
+
     // MARK: - Authorization
+
+    private static var permissionDeniedMessage: String {
+        L10n.string(
+            "mobile.dictation.speechDenied",
+            defaultValue: "Speech recognition or microphone access is off for cmux. Turn them on in the iPhone's Settings > cmux."
+        )
+    }
 
     /// Whether both authorizations are already resolved, and if so the verdict.
     /// `undetermined` means at least one permission has never been requested, so a
@@ -343,13 +362,19 @@ public final class ComposerDictationController {
             return
         }
 
+        // On-device only. Without a local model there is no fallback to
+        // Apple's servers: the mic turns unavailable and says why.
+        guard recognizer.supportsOnDeviceRecognition else {
+            failStart()
+            failureMessage = L10n.string(
+                "mobile.dictation.onDeviceUnsupported",
+                defaultValue: "This iPhone can't recognize speech in this language on the device. Set a dictation server on your Mac (Settings > Mobile > Dictation Server) to dictate through it."
+            )
+            return
+        }
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
-        // Prefer on-device recognition for privacy and offline use; fall back to
-        // server recognition only when the device cannot recognize locally.
-        if recognizer.supportsOnDeviceRecognition {
-            request.requiresOnDeviceRecognition = true
-        }
+        request.requiresOnDeviceRecognition = true
         self.request = request
 
         // Stamp this start attempt: the off-main activation calls back ~100-300ms

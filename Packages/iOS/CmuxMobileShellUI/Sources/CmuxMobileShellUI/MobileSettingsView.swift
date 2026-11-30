@@ -26,6 +26,8 @@ struct MobileSettingsView: View {
     @State private var showingHostPicker = false
     @State private var showingOnboarding = false
     @State private var showingSetupHelp = false
+    /// The dictation pick (`""` until the user picks), shared with the composer.
+    @AppStorage(MobileDictationPreference.defaultsKey) private var dictationPreference = ""
     #if DEBUG
     @State private var showingChatDemo = false
     @State private var showingTerminalDemo = false
@@ -178,6 +180,8 @@ struct MobileSettingsView: View {
                     .accessibilityIdentifier("MobileSettingsPreviewLines")
                 }
 
+                dictationSection
+
                 Section(L10n.string("mobile.settings.notifications", defaultValue: "Notifications")) {
                     Button {
                         Task {
@@ -267,6 +271,44 @@ struct MobileSettingsView: View {
     /// keeps that honest instead of mislabeling a connected Mac as unreachable.
     private var setupHelpHighlight: MobileSetupGuidanceState? {
         nil
+    }
+
+    /// Where dictation turns speech into text. "On my Mac" is offered while the
+    /// connected Mac has a dictation server, or when the user already picked it.
+    @ViewBuilder
+    private var dictationSection: some View {
+        let macModel = store?.macDictationModel
+        let resolved = MobileDictationPreference.resolved(stored: dictationPreference, macModel: macModel)
+        Section {
+            Picker(selection: Binding(
+                get: { resolved },
+                set: { dictationPreference = $0.rawValue }
+            )) {
+                if macModel != nil || resolved == .mac {
+                    Text(L10n.string("mobile.settings.dictation.mac", defaultValue: "On My Mac"))
+                        .tag(MobileDictationPreference.mac)
+                }
+                Text(L10n.string("mobile.settings.dictation.device", defaultValue: "On This iPhone"))
+                    .tag(MobileDictationPreference.device)
+            } label: {
+                Text(L10n.string("mobile.settings.dictation.engine", defaultValue: "Transcribe"))
+            }
+            .accessibilityIdentifier("MobileSettingsDictationPicker")
+        } header: {
+            Text(L10n.string("mobile.settings.dictation", defaultValue: "Dictation"))
+        } footer: {
+            if let macModel {
+                Text(L10n.string(
+                    "mobile.settings.dictation.footer.mac",
+                    defaultValue: "On My Mac sends each recording to your Mac, which transcribes it with \(macModel). On This iPhone recognizes speech on the device only."
+                ))
+            } else {
+                Text(L10n.string(
+                    "mobile.settings.dictation.footer.device",
+                    defaultValue: "To dictate through your Mac, set a dictation server in the Mac's Settings > Mobile > Dictation Server. On This iPhone recognizes speech on the device only."
+                ))
+            }
+        }
     }
 
     /// Whether the Connection section has any rows to show. When this sheet is

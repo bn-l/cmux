@@ -69,6 +69,11 @@ struct TerminalComposerView: View {
     /// `@Observable` reference type is held with `@State`; SwiftUI tracks the
     /// `state` it reads (mic button enabled/listening) automatically.
     @State private var dictation = ComposerDictationController()
+    /// "On my Mac" dictation: records a clip and has the paired Mac transcribe
+    /// it. Same lifecycle as ``dictation``.
+    @State private var macDictation = MacDictationController()
+    /// The user's pick in Settings > Dictation (`""` until they pick).
+    @AppStorage(MobileDictationPreference.defaultsKey) private var dictationPreference = ""
 
     init(store: CMUXMobileShellStore, terminalID: String, requestHeightRemeasure: @escaping () -> Void) {
         self.store = store
@@ -107,7 +112,24 @@ struct TerminalComposerView: View {
     /// Send is enabled when the text is non-empty OR at least one attachment is
     /// staged for this terminal (iMessage-style images-only send).
     private var canSend: Bool {
-        store.composerCanSend(forTerminalID: terminalID)
+        // While the Mac dictation owns the field (recording or transcribing) a
+        // send would throw the recording away before its text arrives.
+        store.composerCanSend(forTerminalID: terminalID) && !macDictation.locksComposerField
+    }
+
+    /// Whether a new dictation goes through the Mac.
+    private var dictatesOnMac: Bool {
+        MobileDictationPreference.resolved(stored: dictationPreference, macModel: store.macDictationModel) == .mac
+    }
+
+    /// Whether either dictation owns the field.
+    private var dictationLocksField: Bool {
+        dictation.locksComposerField || macDictation.locksComposerField
+    }
+
+    private func cancelDictation() {
+        dictation.cancel()
+        macDictation.cancel()
     }
 
     /// This terminal's staged image attachments, shown as the chip row above the
@@ -175,6 +197,15 @@ struct TerminalComposerView: View {
         .onChange(of: pendingAttachments.isEmpty) { _, _ in
             requestHeightRemeasure()
         }
+        // The dictation status line also changes the composer's height.
+        .onChange(of: dictationStatusKind) { _, _ in
+            requestHeightRemeasure()
+        }
+        // The Mac may have set (or cleared) its dictation server since this
+        // phone connected; ask before the user reaches for the mic.
+        .task(id: terminalID) {
+            await store.refreshMacDictationModel()
+        }
         .onAppear {
             recordComposerEvent(.composerViewAppear)
             // Focus only when an explicit request preceded this mount (an
@@ -202,7 +233,7 @@ struct TerminalComposerView: View {
             stagingTask.task?.cancel()
             // Never leave the mic hot after the composer leaves the screen; the
             // user navigated away, so hard-cancel (losing the tail is fine).
-            dictation.cancel()
+            cancelDictation()
         }
         .onChange(of: terminalID) { _, _ in
             // Defense in depth: if SwiftUI ever reuses this view's identity across
@@ -212,7 +243,7 @@ struct TerminalComposerView: View {
             stagingTask.task?.cancel()
             // A terminal switch must stop dictation so the live transcript does not
             // bleed into the incoming terminal's draft. Hard-cancel, not finalize.
-            dictation.cancel()
+            cancelDictation()
         }
         .onChange(of: isFieldFocused) { _, focused in
             // Mirror the field's focus into the store so a terminal switch knows
@@ -227,7 +258,7 @@ struct TerminalComposerView: View {
             // that lock-driven focus loss must NOT stop the dictation it just
             // started. Only a focus loss while the field is NOT locked is the user
             // moving on, and only that should finalize.
-            if !focused, !dictation.locksComposerField {
+            if !focused, !dictationLocksField {
                 dictation.stop()
             }
             // COMPOSER: a focus-lost while the flag stayed presented and the
@@ -282,6 +313,8 @@ struct TerminalComposerView: View {
                 attachmentChipRow
             }
 
+            dictationStatusRow
+
             HStack(alignment: .bottom, spacing: 8) {
                 MobileComposerIconButton(
                     systemImage: "paperclip",
@@ -324,7 +357,7 @@ struct TerminalComposerView: View {
                     // clobbered. The field stays visible showing the live
                     // transcript; the mic toggle and send stay live (send
                     // hard-cancels dictation -> idle, re-enabling the field).
-                    .disabled(dictation.locksComposerField)
+                    .disabled(dictationLocksField)
                     .foregroundStyle(TerminalPalette.foreground)
                     // 6pt container padding + 3pt here keeps the text's 9pt inset
                     // from the round-7 layout, and bottom-aligns the single-line text
@@ -378,7 +411,7 @@ struct TerminalComposerView: View {
     /// tinted mic. Disabled when the recognizer is unavailable or permission was
     /// denied so the user is never left tapping a dead control.
     private var micButton: some View {
-        let listening = dictation.state.isListening
+        let listening = dictation.state.isListening || macDictation.state.isListening
         return MobileComposerIconButton(
             systemImage: "mic",
             activeSystemImage: "mic.fill",
@@ -386,7 +419,7 @@ struct TerminalComposerView: View {
             foregroundStyle: listening ? AnyShapeStyle(Color.red) : AnyShapeStyle(TerminalPalette.foreground.opacity(0.7)),
             size: controlHeight,
             pulsesWhenActive: true,
-            isDisabled: !dictation.isAvailable,
+            isDisabled: dictatesOnMac ? !macDictation.isAvailable || macDictation.isTranscribing : !dictation.isAvailable,
             accessibilityIdentifier: "MobileComposerMic",
             accessibilityLabel: listening
                 ? L10n.string("mobile.composer.mic.stop", defaultValue: "Stop dictation")
@@ -400,9 +433,88 @@ struct TerminalComposerView: View {
     /// base and partial transcriptions are written back into `terminalInputText`
     /// (base + transcript) so dictation appends to whatever was already typed.
     private func toggleDictation() {
-        dictation.toggle(existingText: store.terminalInputText) { merged in
-            store.terminalInputText = merged
+        // A dictation already under way finishes where it started, even if the
+        // Mac's offer changed meanwhile.
+        let macActive = macDictation.state != .idle && macDictation.state != .unavailable
+        let useMac = macActive || (!dictation.locksComposerField && dictatesOnMac)
+        guard useMac else {
+            dictation.toggle(existingText: store.terminalInputText) { merged in
+                store.terminalInputText = merged
+            }
+            return
         }
+        macDictation.toggle(
+            existingText: store.terminalInputText,
+            transcribe: { [store] audio, format in
+                try await store.transcribeDictationOnMac(audio, format: format)
+            },
+            onText: { merged in store.terminalInputText = merged }
+        )
+    }
+
+    /// What dictation is doing, above the field: the recording timer, the
+    /// Mac transcribing, or why the last dictation gave no text (tap to hide).
+    @ViewBuilder
+    private var dictationStatusRow: some View {
+        if let started = macDictation.recordingStartedAt {
+            TimelineView(.periodic(from: started, by: 1)) { context in
+                dictationStatusLabel(
+                    L10n.string(
+                        "mobile.dictation.mac.recording",
+                        defaultValue: "Recording \(Self.elapsedText(from: started, to: context.date)) of 5:00. Tap the mic to send it to your Mac."
+                    ),
+                    systemImage: "waveform",
+                    style: AnyShapeStyle(Color.red)
+                )
+            }
+        } else if macDictation.isTranscribing {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
+                dictationStatusLabel(
+                    L10n.string("mobile.dictation.mac.transcribing", defaultValue: "Your Mac is transcribing…"),
+                    systemImage: nil,
+                    style: AnyShapeStyle(TerminalPalette.foreground.opacity(0.7))
+                )
+            }
+            .padding(.leading, controlHeight + 8)
+        } else if let message = macDictation.failureMessage ?? dictation.failureMessage {
+            Button {
+                macDictation.clearFailure()
+                dictation.clearFailure()
+            } label: {
+                dictationStatusLabel(message, systemImage: "exclamationmark.triangle.fill", style: AnyShapeStyle(Color.red))
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("MobileComposerDictationError")
+        }
+    }
+
+    private func dictationStatusLabel(_ text: String, systemImage: String?, style: AnyShapeStyle) -> some View {
+        Group {
+            if let systemImage {
+                Label(text, systemImage: systemImage)
+            } else {
+                Text(text)
+            }
+        }
+        .font(.footnote)
+        .foregroundStyle(style)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, systemImage == nil ? 0 : controlHeight + 8)
+        .accessibilityIdentifier("MobileComposerDictationStatus")
+    }
+
+    static func elapsedText(from start: Date, to now: Date) -> String {
+        let seconds = max(0, Int(now.timeIntervalSince(start)))
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+
+    /// Which status line shows, so the host re-measures when it changes.
+    private var dictationStatusKind: Int {
+        if macDictation.recordingStartedAt != nil { return 1 }
+        if macDictation.isTranscribing { return 2 }
+        if (macDictation.failureMessage ?? dictation.failureMessage) != nil { return 3 }
+        return 0
     }
 
     /// Horizontal, removable thumbnail chips for the staged attachments. Each
@@ -448,7 +560,7 @@ struct TerminalComposerView: View {
         // the sent message and re-polluting the just-cleared draft. `cancel()` on
         // an idle controller is a no-op, so a send without active dictation is
         // unchanged.
-        dictation.cancel()
+        cancelDictation()
         isFieldFocused = true
         Task { @MainActor in
             // Sends staged images first (in order), then the text. Acknowledged

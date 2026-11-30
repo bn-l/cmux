@@ -82,6 +82,16 @@ actor LivenessHostRouter {
     private var replayTexts: [String] = []
     private var replayFailuresRemaining = 0
     private var emptyReplayResponsesRemaining = 0; private var viewportEffectiveGridOverride: LivenessViewportReport?; private var emptyViewportResponsesRemaining = 0
+    /// What `mobile.host.status` reports as the Mac's dictation model; `nil`
+    /// models a Mac with no transcription server set.
+    private var dictationModel: String?
+    /// The answer to `mobile.dictation.transcribe`: text, or an RPC error.
+    private var dictationReply: Result<String, LivenessRPCFailure> = .failure(LivenessRPCFailure(code: "dictation_not_configured", message: "No transcription server is set."))
+    private(set) var dictationRequests: [LivenessDictationRequest] = []
+
+    func setDictationModel(_ model: String?) { dictationModel = model }
+    func setDictationReply(_ reply: Result<String, LivenessRPCFailure>) { dictationReply = reply }
+    func recordDictation(_ request: LivenessDictationRequest) { dictationRequests.append(request) }
 
     func record(method: String?, topics: [String]?) {
         recorded.append(RecordedRequest(method: method, topics: topics))
@@ -293,10 +303,17 @@ actor LivenessHostRouter {
                 await park()
                 return nil
             }
-            return try? Self.resultFrame(id: id, result: [
+            var status: [String: Any] = [
                 "terminal_fidelity": "render_grid",
                 "capabilities": capabilities,
-            ])
+            ]
+            if let dictationModel { status["dictation"] = ["model": dictationModel] }
+            return try? Self.resultFrame(id: id, result: status)
+        case "mobile.dictation.transcribe":
+            switch dictationReply {
+            case let .success(text): return try? Self.resultFrame(id: id, result: ["text": text, "model": dictationModel ?? "whisper-1"])
+            case let .failure(failure): return try? Self.errorFrame(id: id, code: failure.code, message: failure.message)
+            }
         case "mobile.events.subscribe":
             subscribeRequestCount += 1
             if holdSubscribe || heldSubscribeRequestNumbers.contains(subscribeRequestCount) {
@@ -402,6 +419,27 @@ actor LivenessHostRouter {
         ]
         return try MobileSyncFrameCodec.encodeFrame(JSONSerialization.data(withJSONObject: envelope))
     }
+
+    private static func errorFrame(id: String?, code: String, message: String) throws -> Data {
+        let envelope: [String: Any] = [
+            "id": id ?? UUID().uuidString,
+            "ok": false,
+            "error": ["code": code, "message": message],
+        ]
+        return try MobileSyncFrameCodec.encodeFrame(JSONSerialization.data(withJSONObject: envelope))
+    }
+}
+
+/// An RPC error the scripted Mac answers with.
+struct LivenessRPCFailure: Error, Equatable, Sendable {
+    var code: String
+    var message: String
+}
+
+/// What the phone sent in `mobile.dictation.transcribe`.
+struct LivenessDictationRequest: Equatable, Sendable {
+    var format: String?
+    var audioBase64: String?
 }
 
 /// Holds the live transport instance so the test can push unsolicited
@@ -481,6 +519,12 @@ actor LivenessTransport: CmxByteTransport {
                 return LivenessViewportReport(columns: columns, rows: rows)
             }()
             await router.record(method: method, topics: topics)
+            if method == "mobile.dictation.transcribe" {
+                await router.recordDictation(LivenessDictationRequest(
+                    format: params?["format"] as? String,
+                    audioBase64: params?["audio"] as? String
+                ))
+            }
             // Answer each request concurrently so one held response cannot
             // head-of-line block later RPCs, matching the Mac host's
             // per-frame response tasks.

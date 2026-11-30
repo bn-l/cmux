@@ -9821,6 +9821,363 @@
           }
         }
       }
+    },
+    "mobile.dictation.mac.recordFailed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The microphone could not start recording."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "マイクで録音を開始できませんでした。"
+          }
+        }
+      }
+    },
+    "mobile.dictation.mac.emptyRecording": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nothing was recorded."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "何も録音されませんでした。"
+          }
+        }
+      }
+    },
+    "mobile.dictation.mac.noSpeech": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No speech was recognized."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音声を認識できませんでした。"
+          }
+        }
+      }
+    },
+    "mobile.dictation.microphoneDenied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microphone access is off for cmux. Turn it on in the iPhone's Settings > cmux."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux のマイクへのアクセスがオフです。iPhone の設定 > cmux でオンにしてください。"
+          }
+        }
+      }
+    },
+    "mobile.dictation.onDeviceUnsupported": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This iPhone can't recognize speech in this language on the device. Set a dictation server on your Mac (Settings > Mobile > Dictation Server) to dictate through it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この iPhone はこの言語の音声を端末上で認識できません。Mac で音声入力サーバーを設定すると(設定 > モバイル > 音声入力サーバー)、Mac 経由で音声入力できます。"
+          }
+        }
+      }
+    },
+    "mobile.dictation.speechDenied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speech recognition or microphone access is off for cmux. Turn them on in the iPhone's Settings > cmux."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux の音声認識またはマイクへのアクセスがオフです。iPhone の設定 > cmux でオンにしてください。"
+          }
+        }
+      }
+    },
+    "mobile.dictation.mac.notConnected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect to your Mac to dictate through it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 経由で音声入力するには Mac に接続してください。"
+          }
+        }
+      }
+    },
+    "mobile.dictation.mac.notConfigured": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Mac has no dictation server. Set one in the Mac's Settings > Mobile > Dictation Server."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac に音声入力サーバーが設定されていません。Mac の設定 > モバイル > 音声入力サーバーで設定してください。"
+          }
+        }
+      }
+    },
+    "mobile.dictation.mac.unreachable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Mac couldn't reach its dictation server. %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac が音声入力サーバーに接続できませんでした。%@"
+          }
+        }
+      }
+    },
+    "mobile.dictation.mac.timedOut": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The dictation server took too long to answer."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音声入力サーバーの応答に時間がかかりすぎました。"
+          }
+        }
+      }
+    },
+    "mobile.dictation.mac.serverError": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The dictation server failed. %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音声入力サーバーでエラーが発生しました。%@"
+          }
+        }
+      }
+    },
+    "mobile.dictation.mac.tooLong": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The recording is too long to send."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "録音が長すぎて送信できません。"
+          }
+        }
+      }
+    },
+    "mobile.dictation.mac.invalidResponse": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Mac's answer had no text."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac の応答にテキストがありませんでした。"
+          }
+        }
+      }
+    },
+    "mobile.dictation.mac.recording": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording %@ of 5:00. Tap the mic to send it to your Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "録音中 %@ / 5:00。マイクをタップすると Mac に送信します。"
+          }
+        }
+      }
+    },
+    "mobile.dictation.mac.transcribing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Mac is transcribing…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac で文字起こし中…"
+          }
+        }
+      }
+    },
+    "mobile.settings.dictation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dictation"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音声入力"
+          }
+        }
+      }
+    },
+    "mobile.settings.dictation.engine": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcribe"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文字起こし"
+          }
+        }
+      }
+    },
+    "mobile.settings.dictation.mac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On My Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac で"
+          }
+        }
+      }
+    },
+    "mobile.settings.dictation.device": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On This iPhone"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この iPhone で"
+          }
+        }
+      }
+    },
+    "mobile.settings.dictation.footer.mac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On My Mac sends each recording to your Mac, which transcribes it with %@. On This iPhone recognizes speech on the device only."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「Mac で」は録音を Mac に送り、Mac が %@ で文字起こしします。「この iPhone で」は端末上だけで音声を認識します。"
+          }
+        }
+      }
+    },
+    "mobile.settings.dictation.footer.device": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To dictate through your Mac, set a dictation server in the Mac's Settings > Mobile > Dictation Server. On This iPhone recognizes speech on the device only."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac 経由で音声入力するには、Mac の設定 > モバイル > 音声入力サーバーでサーバーを設定してください。「この iPhone で」は端末上だけで音声を認識します。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

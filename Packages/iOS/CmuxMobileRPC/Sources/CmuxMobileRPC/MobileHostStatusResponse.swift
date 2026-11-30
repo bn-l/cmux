@@ -32,6 +32,15 @@ public struct MobileHostStatusResponse: Decodable, Sendable {
     /// colors. `nil` from older Macs that predate the field, in which case the
     /// phone keeps its built-in Monokai default.
     public let theme: TerminalTheme?
+    /// The model the Mac transcribes dictation with, present only to an
+    /// authenticated paired phone and only while the Mac has a transcription
+    /// server set (Settings > Mobile > Dictation Server). `nil` means "On my Mac"
+    /// dictation is not available.
+    public let dictationModel: String?
+
+    private struct Dictation: Decodable {
+        let model: String
+    }
 
     private enum CodingKeys: String, CodingKey {
         case capabilities
@@ -41,6 +50,7 @@ public struct MobileHostStatusResponse: Decodable, Sendable {
         case macAppVersion = "mac_app_version"
         case macAppBuild = "mac_app_build"
         case theme
+        case dictation
     }
 
     public init(from decoder: any Decoder) throws {
@@ -58,6 +68,11 @@ public struct MobileHostStatusResponse: Decodable, Sendable {
         // leniently: a bad theme object yields `nil` and the phone keeps its
         // built-in Monokai default, exactly like an older Mac that omits it.
         theme = (try? container.decodeIfPresent(TerminalTheme.self, forKey: .theme)) ?? nil
+        // Lenient for the same reason as `theme`: dictation is one feature, not
+        // the connection.
+        let model = ((try? container.decodeIfPresent(Dictation.self, forKey: .dictation)) ?? nil)?.model
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        dictationModel = model?.isEmpty == false ? model : nil
     }
 
     /// Decode a host-status response from raw JSON data.

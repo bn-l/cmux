@@ -301,6 +301,10 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
     /// computed from this set so version-skew checks cannot drift from the raw
     /// host payload.
     public private(set) var supportedHostCapabilities: Set<String> = []
+    /// The model the foreground Mac transcribes dictation with, from its
+    /// status reply; `nil` when it has no transcription server set (or has not
+    /// said yet). "On my Mac" dictation is offered only while this is set.
+    public internal(set) var macDictationModel: String?
     /// Whether the Mac supports workspace group sections and collapse/expand RPCs.
     public var supportsWorkspaceGroups: Bool { supportedHostCapabilities.contains(Self.workspaceGroupsCapability) }
     /// Whether the Mac supports rename/pin workspace actions.
@@ -2379,6 +2383,9 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
         replaceRemoteClient(with: sub.client)
         foregroundMacDeviceID = macID
         supportedHostCapabilities = sub.supportedHostCapabilities
+        // The secondary connection never asked about dictation.
+        macDictationModel = nil
+        Task { [weak self] in await self?.refreshMacDictationModel() }
         workspacesByMac[macID] = MacWorkspaceState(
             macDeviceID: macID,
             displayName: displayName,
@@ -5159,6 +5166,7 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
         terminalScrollbackPrefetchStatesBySurfaceID = [:]
         terminalOutputTransport = .rawBytes
         supportedHostCapabilities = []
+        macDictationModel = nil
         terminalSubscriptionRefreshTask?.cancel()
         terminalSubscriptionRefreshTask = nil
         stopRenderGridLivenessWatchdog(listenerID: nil)
@@ -5984,6 +5992,7 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
                 return fallback
             }
             supportedHostCapabilities = Set(payload.capabilities)
+            macDictationModel = payload.dictationModel
             // Adopt the Mac's resolved terminal theme. Older Macs omit the
             // field (`payload.theme == nil`), which the store resolves to the
             // built-in Monokai default. This funnels through the same
