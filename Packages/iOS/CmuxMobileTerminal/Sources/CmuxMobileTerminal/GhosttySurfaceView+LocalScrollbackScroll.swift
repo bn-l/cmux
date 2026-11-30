@@ -3,6 +3,10 @@ import GhosttyKit
 import UIKit
 
 extension GhosttySurfaceView {
+    /// `ScrollMods.precision` (bit 0, ghostty/src/input/mouse.zig): the offset
+    /// is in pixels, like a trackpad's.
+    static let precisionScroll: ghostty_input_scroll_mods_t = 1
+
     /// Apply the scroll to the phone's local Ghostty mirror immediately. On the
     /// primary screen this consumes the preloaded local scrollback window, so a
     /// drag/deceleration feels native while the Mac catches up. On alternate
@@ -19,7 +23,9 @@ extension GhosttySurfaceView {
         let posX = (Double(max(0, col)) + 0.5) * cellWidthPt
         let posY = (Double(max(0, row)) + 0.5) * cellHeightPt
         ghostty_surface_mouse_pos(surface, posX, posY, GHOSTTY_MODS_NONE)
-        ghostty_surface_mouse_scroll(surface, 0, lines, 0)
+        // A precision scroll in pixels moves exactly `lines` lines. A discrete
+        // (wheel) scroll rounds every call up to a whole tick of 3 lines.
+        ghostty_surface_mouse_scroll(surface, 0, lines * Double(size.cell_height_px), Self.precisionScroll)
         drawForWakeup()
     }
 }

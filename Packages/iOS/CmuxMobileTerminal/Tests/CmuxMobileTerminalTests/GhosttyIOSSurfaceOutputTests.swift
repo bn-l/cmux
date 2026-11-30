@@ -97,5 +97,39 @@ struct GhosttyIOSSurfaceOutputTests {
         #expect(text.contains("new text"), "screen text was: \(text)")
         #expect(!text.contains("old text"), "erase-line did not clear the old text: \(text)")
     }
+
+    /// A drag sends a fraction of a line per display frame. Each fraction must
+    /// add up, so the text follows the finger; it must not be rounded up to a
+    /// whole wheel tick (3 lines) per frame, which made scrolling run away.
+    @Test("A slow drag scrolls the screen as far as the finger moves")
+    func aSlowDragScrollsAsFarAsTheFingerMoves() async throws {
+        // Arrange
+        let (window, view, _) = try makeHostedSurface()
+        defer { window.isHidden = true }
+        let rows = (1...300).map { String(format: "row-%03d", $0) }.joined(separator: "\r\n") + "\r\n"
+        #expect(await view.processOutputAndWait(Data(rows.utf8)))
+        let before = try #require(Self.topRowNumber(view), "no numbered row on screen")
+
+        // Act: eight frames of a slow drag into the history, a quarter line each.
+        for _ in 0..<8 {
+            view.applyLocalScrollbackScroll(lines: 0.25, col: 0, row: 0)
+        }
+
+        // Assert
+        let after = try #require(Self.topRowNumber(view), "no numbered row on screen")
+        #expect(before - after == 2, "2 lines of drag moved the screen \(before - after) lines (top row \(before) → \(after))")
+    }
+
+    /// The number of the first `row-NNN` line in the visible screen.
+    private static func topRowNumber(_ view: GhosttySurfaceView) -> Int? {
+        guard let text = view.renderedTextForTesting() else { return nil }
+        for line in text.split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("row-"), let number = Int(trimmed.dropFirst(4)) {
+                return number
+            }
+        }
+        return nil
+    }
 }
 #endif

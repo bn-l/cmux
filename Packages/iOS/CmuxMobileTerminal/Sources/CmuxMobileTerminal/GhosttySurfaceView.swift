@@ -1458,14 +1458,18 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
         // deceleration, and momentum. The Mac still owns terminal semantics:
         // normal-screen scrollback and alt-screen mouse-wheel delivery.
         guard deltaY != 0 else { return }
+        // One line per cell height of finger movement, so the text follows the
+        // finger. (This divided by 3 cell heights while every frame was sent as
+        // a whole wheel tick of 3 lines, which made scrolling run away.)
         let cellHeightPt = cellPixelSize.height / max(preferredScreenScale, 1)
-        let divisor = cellHeightPt > 1 ? Double(cellHeightPt) * 3 : 42
-        pendingScrollLines += -Double(deltaY) / divisor
+        let divisor = cellHeightPt > 1 ? Double(cellHeightPt) : 14
+        pendingScrollLines.add(-Double(deltaY) / divisor)
         pendingScrollCell = scrollCell(at: touchPoint)
     }
 
-    /// Coalesced native scroll forwarded to the Mac once per display-link frame.
-    private var pendingScrollLines: Double = 0
+    /// Native scroll forwarded to the Mac once per display-link frame, in whole
+    /// lines; the fraction carries over to the next frame.
+    private var pendingScrollLines = TerminalScrollLineAccumulator()
     private var pendingScrollCell: (col: Int, row: Int) = (0, 0)
 
     /// Map a touch point to a grid cell (shared effective grid with the Mac), so
@@ -1480,10 +1484,9 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
     }
 
     private func flushPendingScrollIfNeeded() {
-        guard pendingScrollLines != 0 else { return }
-        let lines = pendingScrollLines
+        let lines = pendingScrollLines.takeWholeLines()
+        guard lines != 0 else { return }
         let cell = pendingScrollCell
-        pendingScrollLines = 0
         applyLocalScrollbackScroll(lines: lines, col: cell.col, row: cell.row)
         delegate?.ghosttySurfaceView(self, didScrollLines: lines, atCol: cell.col, row: cell.row)
     }
@@ -2471,7 +2474,7 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
         // below, and UIScrollView momentum keeps producing more. Drop the
         // pending deltas and freeze the scroll mechanics at the current offset
         // (kill-deceleration idiom) so typed input lands at the bottom.
-        pendingScrollLines = 0
+        pendingScrollLines.reset()
         scrollMechanicsView.setContentOffset(scrollMechanicsView.contentOffset, animated: false)
         enqueueScrollToBottom()
     }
