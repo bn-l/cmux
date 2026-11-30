@@ -27,15 +27,22 @@ final class ComposerDictationRecorder: DictationClipRecording, @unchecked Sendab
         ]
     }
 
+    /// Sets up and activates the audio session for recording a clip. The mode
+    /// is `.measurement`, as for on-device dictation: a real iPhone refuses
+    /// `.record` with the playback mode `.spokenAudio` (OSStatus -50), though
+    /// the simulator accepts it.
+    static func activateSession(_ session: AVAudioSession) throws {
+        try session.setCategory(.record, mode: .measurement)
+        try session.setActive(true)
+    }
+
     func start(onReady: @escaping @Sendable (Bool) -> Void) {
         queue.async { [self] in
             teardownLocked()
             let url = FileManager.default.temporaryDirectory
                 .appendingPathComponent("cmux-dictation-\(UUID().uuidString).m4a")
             do {
-                let session = AVAudioSession.sharedInstance()
-                try session.setCategory(.record, mode: .spokenAudio)
-                try session.setActive(true)
+                try Self.activateSession(.sharedInstance())
                 let recorder = try AVAudioRecorder(url: url, settings: Self.settings)
                 self.recorder = recorder
                 fileURL = url
