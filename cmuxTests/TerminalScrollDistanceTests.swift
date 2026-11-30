@@ -257,6 +257,89 @@ struct TerminalCellSizeUnitTests {
     }
 }
 
+/// Reading history must not be interrupted: output arriving and pane resizes leave
+/// the rows on screen where they are, and the scroll view keeps agreeing with the
+/// viewport Ghostty reports. Measured against a live terminal in both scroll modes.
+@MainActor
+@Suite(.serialized)
+struct TerminalScrollbackPinningTests {
+    private let harness = LiveTerminalHarness()
+
+    @Test(arguments: [true, false])
+    func outputArrivingWhileReadingHistoryLeavesTheRowsInPlace(smoothScrolling: Bool) async throws {
+        try await harness.withScrollSettings(smoothScrolling: smoothScrolling) {
+            // Arrange: scroll 10 rows into history before the program prints 50 more rows.
+            let terminal = try await harness.makeTerminalWithScrollback(laterRows: 50, laterDelay: 2)
+            defer { terminal.window.orderOut(nil) }
+            let rowPoints = try harness.rowHeightInPoints(terminal)
+            let atBottom = try #require(terminal.surfaceView.scrollbar)
+            try await harness.deliverWheel(points: rowPoints * 10, phase: nil, to: terminal)
+            let reviewing = try await harness.waitForViewportToSettle(terminal, from: atBottom.offset)
+            let topRow = try harness.topVisibleRowNumber(terminal)
+
+            // Act: wait for the later output to land below.
+            let grew = await harness.waitUntil(timeout: 6) {
+                (terminal.surfaceView.scrollbar?.total ?? 0) >= reviewing.total + 50
+            }
+            try #require(grew, "The later output never arrived")
+            try await Task.sleep(for: .milliseconds(300))
+
+            // Assert
+            let after = try #require(terminal.surfaceView.scrollbar)
+            #expect(
+                try harness.topVisibleRowNumber(terminal) == topRow,
+                "New output must not move the rows being read (top row was ROW\(topRow))"
+            )
+            #expect(
+                after.offset + after.len < after.total,
+                "New output must not send the reader to the bottom (offset \(after.offset), len \(after.len), total \(after.total))"
+            )
+            #expect(
+                abs(try harness.clipRowOffset(terminal) - Double(after.offset)) < 0.5,
+                "The scroll view must agree with Ghostty's viewport row \(after.offset); it is at row \((try? harness.clipRowOffset(terminal)) ?? -1)"
+            )
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func resizingThePaneWhileReadingHistoryKeepsTheRowsInPlace(smoothScrolling: Bool) async throws {
+        try await harness.withScrollSettings(smoothScrolling: smoothScrolling) {
+            // Arrange
+            let terminal = try await harness.makeTerminalWithScrollback()
+            defer { terminal.window.orderOut(nil) }
+            let rowPoints = try harness.rowHeightInPoints(terminal)
+            let atBottom = try #require(terminal.surfaceView.scrollbar)
+            try await harness.deliverWheel(points: rowPoints * 10, phase: nil, to: terminal)
+            _ = try await harness.waitForViewportToSettle(terminal, from: atBottom.offset)
+            let topRow = try harness.topVisibleRowNumber(terminal)
+
+            // Act: shrink the pane by three rows, then restore it (layout passes and reflow).
+            var frame = terminal.window.frame
+            frame.size.height -= rowPoints * 3
+            terminal.window.setFrame(frame, display: true)
+            try await Task.sleep(for: .milliseconds(400))
+            frame.size.height += rowPoints * 3
+            terminal.window.setFrame(frame, display: true)
+            try await Task.sleep(for: .milliseconds(400))
+
+            // Assert
+            let after = try #require(terminal.surfaceView.scrollbar)
+            #expect(
+                try harness.topVisibleRowNumber(terminal) == topRow,
+                "A resize must not move the rows being read (top row was ROW\(topRow))"
+            )
+            #expect(
+                after.offset + after.len < after.total,
+                "A resize must not send the reader to the bottom (offset \(after.offset), len \(after.len), total \(after.total))"
+            )
+            #expect(
+                abs(try harness.clipRowOffset(terminal) - Double(after.offset)) < 0.5,
+                "The scroll view must agree with Ghostty's viewport row \(after.offset); it is at row \((try? harness.clipRowOffset(terminal)) ?? -1)"
+            )
+        }
+    }
+}
+
 /// A real Ghostty surface in its own window, running a program that prints
 /// numbered rows and then waits, so there is deep scrollback and no mouse reporting.
 struct LiveHostedTerminal {
@@ -290,7 +373,13 @@ struct LiveTerminalHarness {
         try await body()
     }
 
-    func makeTerminalWithScrollback() async throws -> LiveHostedTerminal {
+    /// - Parameters:
+    ///   - laterRows: Rows (`MORE0001`...) the program prints `laterDelay` seconds after
+    ///     it reports ready, to model output arriving while someone reads history.
+    func makeTerminalWithScrollback(
+        laterRows: Int = 0,
+        laterDelay: Double = 0
+    ) async throws -> LiveHostedTerminal {
         _ = NSApplication.shared
         let readyMarker = "CMUX_SCROLL_READY_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
         // A plain program on the main screen that never enables mouse reporting, so
@@ -303,6 +392,10 @@ struct LiveTerminalHarness {
         for i in range(1, \(Self.printedRows + 1)):
             sys.stdout.write("ROW%04d\\n" % i)
         sys.stdout.write("\(readyMarker)\\n")
+        sys.stdout.flush()
+        time.sleep(\(laterDelay))
+        for i in range(1, \(laterRows + 1)):
+            sys.stdout.write("MORE%04d\\n" % i)
         sys.stdout.flush()
         time.sleep(120)
         """.write(to: scriptURL, atomically: true, encoding: .utf8)
@@ -414,6 +507,15 @@ struct LiveTerminalHarness {
         ghostty_surface_ime_point(runtimeSurface, &x, &y, &width, &height)
         try #require(height > 0, "Ghostty reported no cursor cell")
         return NSRect(x: x, y: terminal.surfaceView.bounds.height - y, width: 0, height: height)
+    }
+
+    /// The scroll view's own idea of the viewport row (from the top of scrollback),
+    /// from its clip and document geometry. It must agree with Ghostty's.
+    func clipRowOffset(_ terminal: LiveHostedTerminal) throws -> Double {
+        let rowPoints = try rowHeightInPoints(terminal)
+        let documentHeight = try #require(terminal.scrollView.documentView).frame.height
+        let visible = terminal.scrollView.contentView.documentVisibleRect
+        return Double((documentHeight - visible.origin.y - visible.height) / rowPoints)
     }
 
     func topVisibleRowNumber(_ terminal: LiveHostedTerminal) throws -> Int {
