@@ -314,13 +314,14 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
     var surfaceGeneration: UInt64 = 0
     private var lastReportedSize: TerminalGridSize?
     /// Latest natural grid awaiting a debounced report to the Mac. The display
-    /// link sends it only after the grid has held steady for
-    /// `viewportReportSettleThreshold` frames. Reporting every intermediate
+    /// link sends it only once no keyboard animation is running and the grid
+    /// has held steady for `viewportReportSettleSeconds`. Reporting every intermediate
     /// size during the attach / keyboard / zoom settle resized the Mac PTY
     /// repeatedly, so the shell redrew its prompt on each SIGWINCH and the
     /// initial scrollback filled with the prompt duplicated at every width.
     private var pendingViewportReport: TerminalGridSize?
-    private var viewportReportSettleFrames = 0
+    /// When the pending report last changed or was last held back.
+    private var viewportReportPendingSince: CFTimeInterval = 0
     /// Bounded retries for the viewport report round-trip. The report goes to
     /// the Mac, which echoes back the effective grid via `applyViewSize`. If the
     /// round-trip yields no effective grid (RPC timeout / lost reply), the
@@ -337,15 +338,14 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
     /// the natural grid would be unchanged afterwards, nothing would ever
     /// re-report, and the letterbox gap above the terminal would be permanent.
     private var viewportReportID: UInt64 = 0
-    /// Frames of "no zoom in progress" required before the natural grid is
-    /// reported to the Mac. Active zoom is already gated separately
-    /// (`zoomSettleFrames != nil` holds the report during a pinch), so this is
-    /// purely the post-settle latency for discrete resizes (keyboard show/hide,
-    /// rotation, toolbar). The natural grid changes once per such event (not per
-    /// animation frame), so a short settle still coalesces a burst without
-    /// adding the old ~0.5s tail before the Mac reflows and re-sends. ~0.07s at
-    /// 120Hz / 0.13s at 60Hz.
-    private static let viewportReportSettleThreshold = 8
+    /// How long the natural grid must hold, after any keyboard animation has
+    /// finished, before it is reported to the Mac (a PTY resize there). The
+    /// grid jumps to the keyboard's final size as the animation starts, so a
+    /// short frame count sent the report mid-animation, and a quick show/hide
+    /// sent two resizes to the Mac's programs. 0.35 s after the keyboard
+    /// settles, as Blink does (TermView+PresenceLock.swift). Active zoom is
+    /// gated separately (`zoomSettleFrames != nil` holds the report).
+    private static let viewportReportSettleSeconds: CFTimeInterval = 0.35
     private var lastSnapshotFallbackHTML: String?
     /// Daemon-authoritative grid used for modes that need exact remote-cell
     /// replay. When nil, the surface fills the phone's natural capacity.
@@ -2698,9 +2698,10 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
         }
 
         // Report the settled natural grid to the Mac once it has stopped
-        // changing. `applyGeometryResult` resets the counter on every grid
-        // change, so this only fires after the attach/keyboard/zoom settle —
-        // one PTY resize instead of one per intermediate size.
+        // changing. `applyGeometryResult` restarts the wait on every grid
+        // change and a keyboard animation holds it, so this only fires after
+        // the attach/keyboard/zoom settle — one PTY resize instead of one per
+        // intermediate size.
         //
         // While a zoom is still in progress (`zoomSettleFrames` armed = a zoom
         // landed within the last few frames) HOLD the report entirely. Each
@@ -2710,13 +2711,11 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
         // "bad intermediate state". Zoom is a LOCAL font change; the shared
         // grid should renegotiate exactly once, after the user settles.
         if let pending = pendingViewportReport {
-            if zoomSettleFrames != nil {
-                viewportReportSettleFrames = 0
+            if zoomSettleFrames != nil || keyboardHeightAnimation != nil {
+                viewportReportPendingSince = now
             } else {
-                viewportReportSettleFrames += 1
-                if viewportReportSettleFrames >= Self.viewportReportSettleThreshold {
+                if now - viewportReportPendingSince >= Self.viewportReportSettleSeconds {
                     pendingViewportReport = nil
-                    viewportReportSettleFrames = 0
                     viewportReportID &+= 1
                     MobileDebugLog.anchormux("zoom.report grid=\(pending.columns)x\(pending.rows) id=\(viewportReportID)")
                     delegate?.ghosttySurfaceView(self, didResize: pending, reportID: viewportReportID)
@@ -2979,7 +2978,7 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
             + "grid=\(pending.columns)x\(pending.rows)"
         )
         pendingViewportReport = pending
-        viewportReportSettleFrames = 0
+        viewportReportPendingSince = CACurrentMediaTime()
     }
 
     public func applyViewSize(cols: Int, rows: Int) {
@@ -3417,7 +3416,7 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
         // Debounce the actual report (a PTY resize on the Mac) until the grid
         // settles; the display link fires it once it stops changing.
         pendingViewportReport = reportGrid
-        viewportReportSettleFrames = 0
+        viewportReportPendingSince = CACurrentMediaTime()
     }
 
     /// The viewport report for the current geometry: rendered columns plus the
