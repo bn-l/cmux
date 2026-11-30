@@ -1591,6 +1591,9 @@ public final class MobileShellComposite: MobileTerminalOutputSinking {
             await refresher.refreshFromBackup(stackUserID: scope.userID)
         }
         guard await isScopeCurrent(scope) else { finishStoredMacReconnectAttempt(generation: generation); return false }
+        // Publish the saved Macs (their names label the computer menu). Without
+        // cloud presence or registry refreshes nothing else loads them on launch.
+        await loadPairedMacs()
         let supportedKinds = runtime?.supportedRouteKinds ?? []
         func reachableRoutes(_ mac: MobilePairedMac) -> [(host: String, port: Int, routeID: String)] {
             Self.reconnectHostPortRoutes(

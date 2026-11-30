@@ -251,6 +251,35 @@ import Testing
         #expect(factory.attemptedPorts() == [51000, 51001])
     }
 
+    /// On launch nothing else loads the saved Macs (no cloud presence or
+    /// registry refresh in the account-free app), so the reconnect must. Seen
+    /// on the iPhone: the computer menu named the connected Mac "Computer".
+    @Test func launchReconnectListsTheSavedMacsWithTheirNames() async throws {
+        // Arrange: a fresh launch, before any screen has loaded the saved Macs.
+        let store = try await makeReconnectStore(
+            routes: [try loopbackRoute(id: "good", port: 51001)],
+            runtime: LivenessTestRuntime(
+                transportFactory: RouteRecordingTransportFactory(
+                    router: LivenessHostRouter(),
+                    box: TransportBox(),
+                    failingPorts: []
+                ),
+                now: { TestClock().now },
+                supportedRouteKinds: [.debugLoopback]
+            ),
+            loadsPairedMacs: false
+        )
+        try #require(store.pairedMacs.isEmpty, "the arrangement already loaded the saved Macs")
+
+        // Act
+        let connected = await store.reconnectActiveMacIfAvailable(stackUserID: "user-1")
+
+        // Assert
+        #expect(connected)
+        #expect(store.pairedMacs.map(\.macDeviceID) == ["test-mac"])
+        #expect(store.pairedMacs.map(\.resolvedName) == ["Test Mac"])
+    }
+
     private func loopbackRoute(id: String, port: Int) throws -> CmxAttachRoute {
         try CmxAttachRoute(
             id: id,
@@ -262,7 +291,8 @@ import Testing
 
     private func makeReconnectStore(
         routes: [CmxAttachRoute],
-        runtime: any MobileSyncRuntime
+        runtime: any MobileSyncRuntime,
+        loadsPairedMacs: Bool = true
     ) async throws -> MobileShellComposite {
         let (pairedStore, _) = try makePairedMacStore()
         try await pairedStore.upsert(
@@ -282,7 +312,9 @@ import Testing
             reachability: AlwaysOnlineReachability(),
             pairingHintDefaults: UserDefaults(suiteName: "reconnect-routes-\(UUID().uuidString)")!
         )
-        await store.loadPairedMacs()
+        if loadsPairedMacs {
+            await store.loadPairedMacs()
+        }
         return store
     }
 
