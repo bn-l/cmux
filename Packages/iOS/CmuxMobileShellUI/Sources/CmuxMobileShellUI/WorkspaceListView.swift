@@ -494,13 +494,19 @@ struct WorkspaceListView: View {
     }
 
     #if os(iOS)
-    var devicesButton: some View {
+    /// Opens the computers list. An item in the title's computer menu rather
+    /// than a toolbar button: a second button on the left left too little room
+    /// for the title on a 375-point-wide iPhone, and both button groups covered
+    /// its ends.
+    var devicesMenuItem: some View {
         Button {
             showingDeviceTree = true
         } label: {
-            Image(systemName: "desktopcomputer")
+            Label(
+                L10n.string("mobile.workspaces.macPicker.manage", defaultValue: "Manage Computers…"),
+                systemImage: "desktopcomputer"
+            )
         }
-        .accessibilityLabel(L10n.string("mobile.computers.title", defaultValue: "Computers"))
         .accessibilityIdentifier("MobileWorkspaceDevicesButton")
     }
     #endif

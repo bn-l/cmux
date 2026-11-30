@@ -17,11 +17,6 @@ extension WorkspaceListView {
                         ToolbarItem(id: "workspace-list-title", placement: .principal) {
                             macTitlePicker(machineSnapshots: machineSnapshots)
                         }
-                        if showsDevicesButton {
-                            ToolbarItem(id: "workspace-list-devices", placement: .topBarLeading) {
-                                devicesButton
-                            }
-                        }
                         ToolbarItemGroup(placement: .topBarTrailing) {
                             WorkspaceListFilterMenu(filter: $filter, machines: filterMachines)
                             if canCreateWorkspace {

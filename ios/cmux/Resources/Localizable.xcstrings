@@ -10178,6 +10178,23 @@
           }
         }
       }
+    },
+    "mobile.workspaces.macPicker.manage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage Computers…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンピュータを管理…"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

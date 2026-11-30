@@ -131,8 +131,13 @@ extension WorkspaceListView {
                 }
             }
             .labelsVisibility(.visible)
-            if let showAddDevice {
+            if showAddDevice != nil || showsDevicesButton {
                 Divider()
+            }
+            if showsDevicesButton {
+                devicesMenuItem
+            }
+            if let showAddDevice {
                 Button {
                     showAddDevice()
                 } label: {
