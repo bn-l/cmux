@@ -1,0 +1,93 @@
+import XCTest
+
+/// Drives the paired iPhone from the Mac: runs the actions in
+/// `CMUX_PHONE_ACTIONS` (set by `ios/scripts/phone.sh`) and attaches a
+/// screenshot and the element tree wherever asked. Lets a session on the Mac
+/// look at and operate the phone (Settings, Tailscale, system prompts, cmux)
+/// instead of asking the person holding it.
+///
+/// Actions, separated by `;;`:
+/// - `app:<bundle id>`: bring that app to the front (launching it if needed)
+/// - `tap:<text>`: tap the element whose identifier or label is `<text>`,
+///   looking in the front app and in SpringBoard (system prompts); SpringBoard
+///   first while it shows an alert
+/// - `tapContains:<text>`: same, label containing `<text>`
+/// - `type:<text>`: type into the focused field; backspaces (`\b`) delete
+///   characters before the cursor
+/// - `swipeUp` / `swipeDown`
+/// - `wait:<seconds>`
+/// - `shot:<name>`: screenshot, attached as `<name>`
+/// - `tree:<name>`: the front app's element tree, attached as `<name>`
+///
+/// Run with no actions, it fails and says so.
+final class PhoneRemoteUITests: XCTestCase {
+    private var front = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+
+    @MainActor
+    func testRunPhoneActions() throws {
+        guard let script = ProcessInfo.processInfo.environment["CMUX_PHONE_ACTIONS"], !script.isEmpty else {
+            XCTFail("No actions: run ios/scripts/phone.sh '<actions>'.")
+            return
+        }
+        for action in script.components(separatedBy: ";;").map({ $0.trimmingCharacters(in: .whitespaces) }) where !action.isEmpty {
+            try XCTContext.runActivity(named: action) { _ in try perform(action) }
+        }
+    }
+
+    @MainActor
+    private func perform(_ action: String) throws {
+        let (verb, argument) = Self.split(action)
+        switch verb {
+        case "app":
+            front = XCUIApplication(bundleIdentifier: argument)
+            front.activate()
+            XCTAssertTrue(front.wait(for: .runningForeground, timeout: 15), "\(argument) did not come to the front")
+        case "tap":
+            try tap(NSPredicate(format: "identifier == %@ OR label == %@", argument, argument), describing: argument)
+        case "tapContains":
+            try tap(NSPredicate(format: "label CONTAINS[c] %@", argument), describing: argument)
+        case "type":
+            front.typeText(argument)
+        case "swipeUp":
+            front.swipeUp()
+        case "swipeDown":
+            front.swipeDown()
+        case "wait":
+            RunLoop.current.run(until: Date().addingTimeInterval(Double(argument) ?? 1))
+        case "shot":
+            let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            attachment.name = argument.isEmpty ? "shot" : argument
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        case "tree":
+            let attachment = XCTAttachment(string: front.debugDescription)
+            attachment.name = argument.isEmpty ? "tree" : argument
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        default:
+            XCTFail("Unknown action \(action)")
+        }
+    }
+
+    /// Looks in SpringBoard first while it shows an alert: querying the front
+    /// app under a system alert lets XCTest's own interruption handling answer
+    /// the alert before this tap can.
+    @MainActor
+    private func tap(_ predicate: NSPredicate, describing text: String) throws {
+        let order = springboard.alerts.firstMatch.exists ? [springboard, front] : [front, springboard]
+        for app in order {
+            let match = app.descendants(matching: .any).matching(predicate).firstMatch
+            if match.waitForExistence(timeout: 5), match.isHittable {
+                match.tap()
+                return
+            }
+        }
+        XCTFail("Nothing to tap matching \(text)")
+    }
+
+    private static func split(_ action: String) -> (String, String) {
+        guard let colon = action.firstIndex(of: ":") else { return (action, "") }
+        return (String(action[..<colon]), String(action[action.index(after: colon)...]))
+    }
+}

@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		F02B385DCA4FB1A8DC46C61B /* PhoneRemoteUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1320EE1A769C8DBC6515796 /* PhoneRemoteUITests.swift */; };
 		591A4F5359CC012CF58DA0E9 /* MobileMacEndToEndUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E820B0B084174E363967494D /* MobileMacEndToEndUITests.swift */; };
 		8B8A10012DF5000000A66F90 /* cmuxApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B8A10172DF5000000A66F90 /* cmuxApp.swift */; };
 		8B8A10F02DF5000000A66F90 /* CmuxAppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B8A10F12DF5000000A66F90 /* CmuxAppDelegate.swift */; };
@@ -33,6 +34,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		C1320EE1A769C8DBC6515796 /* PhoneRemoteUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneRemoteUITests.swift; sourceTree = "<group>"; };
 		E820B0B084174E363967494D /* MobileMacEndToEndUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileMacEndToEndUITests.swift; sourceTree = "<group>"; };
 		8B41F6452DEDD0D5001A66F9 /* cmux.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = cmux.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		8B41F65C2DEDD0D6001A66F9 /* cmux.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = cmux.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -90,6 +92,7 @@
 		8B41F65F2DEDD0D6001A66F9 /* cmuxUITests */ = {
 			isa = PBXGroup;
 			children = (
+				C1320EE1A769C8DBC6515796 /* PhoneRemoteUITests.swift */,
 				E820B0B084174E363967494D /* MobileMacEndToEndUITests.swift */,
 				8B8A101C2DF5000000A66F90 /* cmuxUITests.swift */,
 			);
@@ -265,6 +268,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F02B385DCA4FB1A8DC46C61B /* PhoneRemoteUITests.swift in Sources */,
 				591A4F5359CC012CF58DA0E9 /* MobileMacEndToEndUITests.swift in Sources */,
 				8B8A10052DF5000000A66F90 /* cmuxUITests.swift in Sources */,
 			);
