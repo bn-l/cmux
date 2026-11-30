@@ -165,8 +165,11 @@ else
   xcrun simctl install "$SIM_UDID" "$APP"
   if [[ $LAUNCH -eq 1 ]]; then
     echo "==> Launching $BUNDLE_ID"
-    xcrun simctl launch --terminate-running-process "$SIM_UDID" "$BUNDLE_ID" >/dev/null
-    [[ -n "$PAIR_URL" ]] && xcrun simctl openurl "$SIM_UDID" "$PAIR_URL"
+    # `simctl openurl` stops at an "Open in cmux?" prompt for a custom scheme,
+    # so the simulator gets the URL through the Debug build's auto-pair
+    # variable (UITestConfig.dogfoodAttachURL) instead.
+    SIMCTL_CHILD_CMUX_DOGFOOD_ATTACH_URL="$PAIR_URL" \
+      xcrun simctl launch --terminate-running-process "$SIM_UDID" "$BUNDLE_ID" >/dev/null
   fi
 fi
 echo "==> Done ($GIT_SHA${DEV_TAG:+, tag $DEV_TAG})"

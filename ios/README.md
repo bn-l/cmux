@@ -1,179 +1,81 @@
-# cmux iOS
+# cmux iOS (personal build, no servers)
 
-SwiftUI iOS/iPadOS shell for the CMUXMobileCore production path.
+The cmux iPhone app, changed to talk only to your own Mac. There is no cmux
+account, no cmux.com server, no push service and no telemetry. The phone pairs
+with the Mac once with a one-time code and then connects straight to it over
+Tailscale. The design and its history are in `PLAN_ios_app_without_servers.md`
+in the project root.
 
-Current phase:
+## What you need
 
-- Stack Auth sign-in gate with Apple, Google, email code, and a debug-only `42` shortcut
-- QR/manual pairing surface
-- CMUXMobileCore pairing payload and attach-ticket decoding
-- injectable `CmxByteTransportFactory` runtime hook
-- isolated preview host data when no concrete transport is installed
-- workspace list, workspace detail, terminal dropdown, and input bar
+- The Mac running a cmux build from this branch, with Settings > Mobile >
+  iOS Pairing on. The Mac listens only on its Tailscale address.
+- Tailscale on the Mac and on the phone, both in the same tailnet.
+- Xcode signed in to your Apple ID (Xcode > Settings > Accounts). A free Apple
+  ID works; the team is set in `Config/Shared.xcconfig`.
+- On the phone: Developer Mode on, and your developer certificate trusted
+  (Settings > General > VPN & Device Management) after the first install.
+- Allow cmux when macOS asks whether it may accept incoming connections. An
+  ad-hoc-signed build asks again after every rebuild; until you allow it, the
+  phone can't connect.
 
-No Rust, Iroh, or Zig dependency is linked into this shell. Concrete route implementations should enter through `CMUXMobileRuntime`.
-
-Build and reload the simulator:
-
-```bash
-ios/scripts/reload.sh --tag iossh
-```
-
-Run package tests:
-
-```bash
-swift test --package-path ios/cmuxPackage
-```
-
-## Pairing a sideloaded dev build with a real (beta/stable) Mac
-
-A plain dev (DEBUG) build signs in to cmux's development Stack project. Stack
-user ids are per-project, so a dev build's user id can never match the
-production account binding (`ub`) a release Mac stamps into its pairing QR —
-pairing fails instantly, even with the same email on the same tailnet
-(https://github.com/manaflow-ai/cmux/issues/7145). To dogfood a device build
-against your real Mac, build with production auth:
+## Install on the iPhone
 
 ```bash
-ios/scripts/reload.sh --tag my-tag --device-only --prod-auth
+ios/scripts/reload.sh                 # first paired iPhone devicectl lists
+ios/scripts/reload.sh --device "iPhone 12 mini"
+ios/scripts/reload.sh --simulator     # "iPhone 17", or --simulator "<name>"
 ```
 
-What `--prod-auth` does:
+The script builds Debug with automatic signing, installs over the existing app
+(its pairings survive) and launches it. The phone has to be unlocked for the
+launch. A free Apple ID's install expires after 7 days: run the script again.
 
-- Bakes `CMUXAuthEnvironment=production` into the app's Info.plist (via the
-  `CMUX_IOS_AUTH_ENV` build setting), so the build signs in against the
-  production Stack project and uses `https://cmux.com` for the device
-  registry/API and the magic-link callback.
-- Makes the presence worker follow the auth channel: the app resolves the
-  production presence instance (see `PresenceClient.productionServiceURL`) so
-  your real Macs appear in Computers. The worker URLs live only in Swift —
-  the script bakes no copy — and an explicit `CMUX_PRESENCE_BASE_URL` still
-  wins.
-- Skips the dogfood auto sign-in/auto-pair (those credentials belong to the
-  development Stack project). Sign in in-app with the same account as your
-  Mac.
-- On first launch after switching auth environments on the same install, the
-  app clears the previous environment's session/caches (tokens and user ids
-  are per-Stack-project), so you start signed out instead of restoring a
-  stale identity.
+## Pair
 
-Scan the Mac's pairing QR with the **in-app** scanner. The system Camera app
-routes release QR links (`cmux-ios://…`) to the beta/App Store app because
-pairing URL schemes are channel-specific; the in-app scanner accepts both
-schemes.
+On the Mac: Settings > Mobile > Pair… shows a QR code. Scan it with the
+phone's Camera or with Scan QR Code in the app. Or type the Mac's Tailscale
+address, port and code in the app's Add Computer form. The code works once and
+for five minutes.
 
-Without the flag, the same override is available by bundling a
-`LocalConfig.plist` with an `AuthEnvironment` string of `production` (see
-`MobileAuthComposition`); a `LocalConfig.plist` entry wins over the baked
-Info.plist value.
+To remove a phone, use Remove next to it in the Mac's Settings > Mobile. Its
+connections close at once and it has to pair again.
 
-## TestFlight beta (cloud lane)
+Development shortcut: `ios/scripts/reload.sh --pair-mac-tag <tag>` takes a
+fresh code from a tagged Mac build (`./scripts/reload.sh --tag <tag>`) and
+opens it at launch.
 
-`ios/scripts/cloud-testflight.sh` is the turnkey lane for cutting a TestFlight
-beta. It builds the heavy GhosttyKit + Swift Release compile on a leased fleet
-Mac (same maclease pool as the device cloud reload, m1ultra excluded), so the
-build stays off this Mac's CPU. The fleet produces an UNSIGNED Release archive
-for the beta bundle id `dev.cmux.app.beta` (no signing material ever lands on
-the shared Macs), downloads it locally, then hands it to
-`ios/scripts/upload-testflight.sh --archive-path`, which does the local export,
-re-sign with the Apple Distribution cert (re-adding `aps-environment=production`),
-strict codesign verification, and TestFlight upload.
+## Notifications
 
-```bash
-# Dry run: build + export + re-sign + verify aps-environment=production, NO upload
-ios/scripts/cloud-testflight.sh --no-upload
+There is no push. The Mac sends its notifications over the open connection
+and the app shows them as local notifications, so they arrive while the app is
+running (and for the short time iOS lets it run after you leave it). Turn them
+on in the app's Settings > Notifications; the Mac decides when to send them
+(Settings > Mobile > Notify iPhones: When away, Always or Never).
 
-# Full lane: build on the fleet and upload to TestFlight (internal "cmux beta" group)
-ios/scripts/cloud-testflight.sh
+## Dictation
 
-# Also make the build eligible for external testers
-ios/scripts/cloud-testflight.sh --external
-```
+- **On My Mac:** the phone records and sends the clip to the Mac, which
+  transcribes it with the OpenAI-compatible speech-to-text server set in the
+  Mac's Settings > Mobile > Dictation Server (for example a local Whisper
+  server on `http://127.0.0.1:9477/v1`). The phone never contacts that server.
+- **On This iPhone:** Apple's on-device recognizer only. Audio never goes to
+  Apple's servers.
 
-A standalone cmux clone with no cmuxterm-hq checkout transparently falls back to
-a LOCAL Release archive (`--local` forces it), then takes the same export path.
+Pick one in the app's Settings > Dictation. Until you pick, the Mac is used
+whenever it has a server set.
 
-Internal testers (the `cmux beta` group) get every uploaded build instantly with
-no review. An `--external` build is different: the FIRST external build of a new
-`MARKETING_VERSION` must pass a one-time Apple Beta App Review (~24h) before any
-external tester can install it. Subsequent external builds of the same version
-ship without re-review. The scheduled `main` sync lane now uploads
-external-eligible builds too, so founders track `main` once the current beta
-version has cleared that review gate. That lane reuses
-`CMUX_IOS_BETA_MARKETING_VERSION` from `ios/Config/Shared.xcconfig`; bump it
-only when you want a fresh Beta App Review cycle. The upload path assigns the
-processed build to the app's external beta group automatically, auto-selecting
-the single external
-group or using `IOS_TESTFLIGHT_EXTERNAL_GROUP_ID` / `IOS_TESTFLIGHT_EXTERNAL_GROUP_NAME`
-repo variables when the app has multiple external groups. When Apple reports the
-build as `READY_FOR_BETA_SUBMISSION`, the same lane also creates the beta app
-review submission automatically so a new `MARKETING_VERSION` is not left stuck
-at "Ready to Submit".
+## Tests
 
-If CI is moved back from a pending higher version to the last approved version,
-external testers are unblocked because they could not install the pending build.
-Internal testers who already installed that higher internal-only build will not
-see lower-version builds as updates in TestFlight. They need a one-time app
-reinstall, or operators need to cut an internal-only build on the higher version.
-
-## TestFlight GitHub Actions signing
-
-`.github/workflows/ios-testflight.yml` uses manual export signing because Xcode's
-automatic App Store Connect export has produced IPAs whose signed app entitlements
-omit `aps-environment=production`. That upload is intentionally blocked because
-TestFlight push would silently fail. The workflow tracks `main` on a schedule and
-uploads beta builds as external-eligible. Internal testers get the build
-immediately, and the post-upload external distribution step both assigns the
-build to the founders group and keeps using the checked-in approved
-`CMUX_IOS_BETA_MARKETING_VERSION`. When that version is intentionally bumped, the same
-distribution step auto-submits the first build of the new version for Beta App
-Review.
-
-Required GitHub secrets:
-
-- `ASC_API_KEY_ID`
-- `ASC_API_ISSUER_ID`
-- `ASC_API_KEY_P8_BASE64`
-- `IOS_DISTRIBUTION_CERTIFICATE_BASE64` (base64-encoded `.p12` for an Apple Distribution certificate on team `7WLXT3NR37`)
-- `IOS_DISTRIBUTION_CERTIFICATE_PASSWORD`
-- `IOS_BETA_PROVISIONING_PROFILE_BASE64` (base64-encoded App Store profile for `dev.cmux.app.beta`, with `aps-environment=production`)
-
-## App Store production lane
-
-The production App Store lane is separate from the TestFlight beta lane. It uses
-the same archive/export/re-sign verification path, but switches the submitted
-identity to the App Store bundle id and stops before App Review submission unless
-the operator explicitly confirms submission in CI.
-
-```bash
-# Build, export, re-sign, verify, and upload the production App Store build
-ios/scripts/upload-app-store.sh
-
-# Dry run: export + re-sign + verify aps-environment=production, no upload
-ios/scripts/upload-app-store.sh --export-only
-
-# Run the read-only ASC readiness package after upload
-ios/scripts/validate-app-store-release.sh --app "$ASC_APP_ID" --build-number "$CF_BUNDLE_VERSION" --wait-build --strict
-```
-
-Defaults:
-
-- Bundle ID: `com.cmux.app`
-- Marketing version: `CMUX_IOS_APPSTORE_MARKETING_VERSION` in `ios/Config/Shared.xcconfig`
-- Display name: `cmux`
-- Provisioning profile: `cmux App Store Distribution`
-- Entitlements: `Config/cmux-release.entitlements`
-
-The review package lives in `ios/AppStoreReview/`:
-
-- `review-notes.md` is the pasteable App Store Connect Review Information notes source.
-- `metadata-screenshots-checklist.md` is the blocking checklist for metadata, screenshots, privacy, account deletion, and payment gating.
-
-`.github/workflows/ios-app-store.yml` is manual-only. It uploads a production
-build, waits for ASC processing, runs `ios/scripts/validate-app-store-release.sh`,
-and submits for review only when `submit_for_review` is set.
-
-Additional production workflow requirements:
-
-- Repository variable `IOS_APPSTORE_APP_ID`
-- Secret `IOS_APPSTORE_PROVISIONING_PROFILE_BASE64` (base64-encoded App Store profile for `com.cmux.app`, with `aps-environment=production`)
+- Package tests: `cd Packages/iOS/<Package> && xcodebuild -scheme <Package>
+  -destination 'platform=iOS Simulator,name=iPhone 17' 'OTHER_LDFLAGS=$(inherited) -lc++' test`.
+  The `-lc++` is needed because GhosttyKit carries C++ and the package
+  manifests don't link it.
+- UI tests against a scripted fake Mac: the `cmuxUITests` target.
+- End to end against a real Mac build: `ios/scripts/run_e2e.sh`. It starts
+  the tagged Mac build on loopback, pairs a fresh simulator install, runs a
+  command in a Mac terminal, dictates through the Mac's speech server, gets a
+  Mac notification and checks that the phone loses access once the Mac
+  removes it. It needs the speech server running.
+- Guards in `tests/`: `test_no_telemetry.py`, `test_mobile_no_keychain.py`,
+  `test_mobile_no_external_hosts.py`.

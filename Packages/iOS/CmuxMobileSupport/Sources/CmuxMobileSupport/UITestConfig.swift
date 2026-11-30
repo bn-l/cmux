@@ -77,6 +77,21 @@ public struct UITestConfig {
         #endif
     }
 
+    /// A prepared audio clip the "On my Mac" dictation hands over instead of
+    /// recording (`CMUX_UITEST_DICTATION_CLIP`, a file path), so the
+    /// end-to-end test sends real speech through the Mac without a
+    /// microphone. Not gated on mock data: that test runs against a real Mac.
+    /// DEBUG-only; always `nil` in release.
+    public static var dictationClipPath: String? {
+        #if DEBUG
+        let value = ProcessInfo.processInfo.environment["CMUX_UITEST_DICTATION_CLIP"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return value?.isEmpty == false ? value : nil
+        #else
+        return nil
+        #endif
+    }
+
     /// Whether the standalone terminal-layout preview is enabled.
     ///
     /// When `CMUX_UITEST_TERMINAL_PREVIEW=1`, the root view renders a standalone

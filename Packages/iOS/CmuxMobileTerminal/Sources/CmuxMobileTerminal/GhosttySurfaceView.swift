@@ -2008,9 +2008,25 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
             // main. Off-main reads can never trip the main-thread watchdog.
             var accessibilityText: String?
             let a11yNow = CACurrentMediaTime()
-            if a11yNow - workQueue.lastAccessibilityTextTime > 0.5 {
+            let sinceLastRead = a11yNow - workQueue.lastAccessibilityTextTime
+            if sinceLastRead > 0.5 {
                 workQueue.lastAccessibilityTextTime = a11yNow
                 accessibilityText = Self.accessibilitySurfaceText(surface)
+            } else if !workQueue.accessibilityTrailingReadScheduled {
+                // Output inside the window would otherwise never be read: the
+                // label kept showing a half-typed line while the Mac had already
+                // printed the result. Read once more when the window ends.
+                workQueue.accessibilityTrailingReadScheduled = true
+                workQueue.queue.asyncAfter(deadline: .now() + (0.5 - sinceLastRead)) { [weak self] in
+                    workQueue.accessibilityTrailingReadScheduled = false
+                    guard !workQueue.isSurfaceFreed else { return }
+                    workQueue.lastAccessibilityTextTime = CACurrentMediaTime()
+                    guard let text = Self.accessibilitySurfaceText(surface), !text.isEmpty else { return }
+                    DispatchQueue.main.async {
+                        guard let self, !self.isDismantled, self.surfaceGeneration == generation else { return }
+                        self.debugAccessibilityProxy.accessibilityLabel = text
+                    }
+                }
             }
             #endif
             DispatchQueue.main.async {
@@ -2361,6 +2377,7 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
         surfaceFreeDrainWatchdog.start(generation: generation) { [weak self] in self?.pendingSurfaceFreeCount ?? 0 }
         queue.async { [weak self] in
             ghostty_surface_free(surface)
+            queue.isSurfaceFreed = true
             retainedBridge.release()
             Task { @MainActor in self?.surfaceFreeDrainWatchdog.cancel(generation: generation); completion?() }
         }

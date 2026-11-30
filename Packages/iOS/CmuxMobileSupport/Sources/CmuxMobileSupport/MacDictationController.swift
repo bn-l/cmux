@@ -46,6 +46,12 @@ public final class MacDictationController {
     @ObservationIgnored private var transcriptionTask: Task<Void, Never>?
 
     public convenience init() {
+        #if DEBUG
+        if let clipPath = UITestConfig.dictationClipPath {
+            self.init(recorder: PreparedClipRecorder(url: URL(fileURLWithPath: clipPath)), permissions: GrantedMicrophonePermission())
+            return
+        }
+        #endif
         #if os(iOS)
         self.init(recorder: ComposerDictationRecorder(), permissions: SystemMicrophonePermission())
         #else
@@ -257,5 +263,29 @@ struct UnavailableClipRecorder: DictationClipRecording {
     func start(onReady: @escaping @Sendable (Bool) -> Void) { onReady(false) }
     func finish(_ completion: @escaping @Sendable (DictationClip?) -> Void) { completion(nil) }
     func cancel() {}
+}
+#endif
+
+#if DEBUG
+/// UI tests: "records" by handing back a prepared clip
+/// (``UITestConfig/dictationClipPath``). A missing file fails the start, so a
+/// wrong path is loud.
+struct PreparedClipRecorder: DictationClipRecording {
+    let url: URL
+
+    func start(onReady: @escaping @Sendable (Bool) -> Void) {
+        onReady(FileManager.default.isReadableFile(atPath: url.path))
+    }
+
+    func finish(_ completion: @escaping @Sendable (DictationClip?) -> Void) {
+        completion((try? Data(contentsOf: url)).map { DictationClip(data: $0, format: url.pathExtension.lowercased()) })
+    }
+
+    func cancel() {}
+}
+
+struct GrantedMicrophonePermission: MicrophonePermissionProviding {
+    var status: MicrophonePermission { .granted }
+    func request(_ completion: @escaping @Sendable (Bool) -> Void) { completion(true) }
 }
 #endif

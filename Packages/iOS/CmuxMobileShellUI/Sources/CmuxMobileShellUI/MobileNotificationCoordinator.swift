@@ -6,6 +6,9 @@ import Foundation
 import Observation
 import UIKit
 import UserNotifications
+import os
+
+private let notificationLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "dev.cmux.ios", category: "notifications")
 
 /// Bridges local notifications between the app-target `AppDelegate` and the
 /// mobile shell store: drives the opt-in, and routes foreground presentation,
@@ -116,8 +119,16 @@ public final class MobileNotificationCoordinator {
     /// whether authorization was granted.
     @discardableResult
     public func enable() async -> Bool {
-        let granted = (try? await UNUserNotificationCenter.current()
-            .requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        notificationLog.notice("requesting notification authorization")
+        let granted: Bool
+        do {
+            granted = try await UNUserNotificationCenter.current()
+                .requestAuthorization(options: [.alert, .sound, .badge])
+        } catch {
+            notificationLog.error("notification authorization failed: \(String(describing: error), privacy: .public)")
+            granted = false
+        }
+        notificationLog.notice("notification authorization granted=\(granted, privacy: .public)")
         defaults.set(granted, forKey: Self.enabledKey)
         return granted
     }

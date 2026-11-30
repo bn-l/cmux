@@ -501,6 +501,9 @@ struct TerminalComposerView: View {
         .foregroundStyle(style)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.leading, systemImage == nil ? 0 : controlHeight + 8)
+        // One element (icon + text), so VoiceOver reads it as one line and
+        // the identifier lands on it rather than on its parts.
+        .accessibilityElement(children: .combine)
         .accessibilityIdentifier("MobileComposerDictationStatus")
     }
 
