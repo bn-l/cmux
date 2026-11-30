@@ -46,7 +46,7 @@ struct TerminalClearScreenKeepScrollbackTests {
     }
 
     @Test
-    func clearScreenKeepScrollbackDeliversFormFeedToForegroundProgram() throws {
+    func clearScreenKeepScrollbackDeliversFormFeedToForegroundProgram() async throws {
         let readyMarker = "CMUX_CLEAR_READY_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
         let captureMarker = "CMUX_CLEAR_HEX_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
 
@@ -84,19 +84,14 @@ struct TerminalClearScreenKeepScrollbackTests {
         try script.write(to: scriptURL, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: scriptURL) }
 
-        let hosted = try makeHostedTerminalWindow(
+        let hosted = try await makeHostedTerminalWindow(
             initialCommand: "/usr/bin/python3 \(shellSingleQuoted(scriptURL.path))"
         )
         defer { hosted.window.orderOut(nil) }
 
-        // Headless CI runners can fail to initialize a Metal-backed Ghostty surface.
-        // Without a live surface there is nothing to deliver input to, so skip the
-        // byte-level assertion there (mirrors GhosttyDECCKMArrowKeyTests).
-        guard hosted.surface.hasLiveSurface else { return }
-
         // The harness prints its marker only after entering raw mode, so seeing it
         // means Ctrl-L will be delivered as a raw byte — no timing delay needed.
-        let readyText = try waitForTerminalText(from: hosted) { $0.contains(readyMarker) }
+        let readyText = try await waitForTerminalText(from: hosted) { $0.contains(readyMarker) }
         #expect(readyText.contains(readyMarker), "capture harness should become ready")
 
         #expect(
@@ -104,7 +99,7 @@ struct TerminalClearScreenKeepScrollbackTests {
             "keep-scrollback clear should deliver the keystroke to the live surface"
         )
 
-        let captureText = try waitForTerminalText(from: hosted, timeout: 5) {
+        let captureText = try await waitForTerminalText(from: hosted, timeout: 5) {
             $0.contains(captureMarker)
         }
         let markerRange = try #require(captureText.range(of: "\(captureMarker)="))
@@ -119,7 +114,10 @@ struct TerminalClearScreenKeepScrollbackTests {
 
     // MARK: - Harness
 
-    private func makeHostedTerminalWindow(initialCommand: String? = nil) throws -> HostedTerminalWindow {
+    // Waits suspend instead of spinning the run loop: a Swift Testing @MainActor body runs
+    // as a main-queue job, so a nested run loop never drains the main queue and the
+    // surface's startup work (and with it the runtime surface) would never run.
+    private func makeHostedTerminalWindow(initialCommand: String? = nil) async throws -> HostedTerminalWindow {
         _ = NSApplication.shared
 
         let surface = TerminalSurface(
@@ -149,7 +147,15 @@ struct TerminalClearScreenKeepScrollbackTests {
         contentView.layoutSubtreeIfNeeded()
         hostedView.setVisibleInUI(true)
         hostedView.setActive(true)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        try await Task.sleep(for: .milliseconds(50))
+        let liveDeadline = Date().addingTimeInterval(10)
+        while !surface.hasLiveSurface, Date() < liveDeadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(
+            surface.hasLiveSurface,
+            "Needs a live Ghostty surface (a Metal device); the byte-level check cannot run without one"
+        )
 
         return HostedTerminalWindow(
             surface: surface,
@@ -160,15 +166,17 @@ struct TerminalClearScreenKeepScrollbackTests {
     }
 
     private func readTerminalText(from terminal: HostedTerminalWindow) throws -> String {
+        // SCREEN is scrollback plus the active screen. SURFACE would be the scrollback
+        // history alone, which is empty until output scrolls off the top.
         let runtimeSurface = try #require(terminal.surface.surface)
         let topLeft = ghostty_point_s(
-            tag: GHOSTTY_POINT_SURFACE,
+            tag: GHOSTTY_POINT_SCREEN,
             coord: GHOSTTY_POINT_COORD_TOP_LEFT,
             x: 0,
             y: 0
         )
         let bottomRight = ghostty_point_s(
-            tag: GHOSTTY_POINT_SURFACE,
+            tag: GHOSTTY_POINT_SCREEN,
             coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT,
             x: 0,
             y: 0
@@ -193,12 +201,12 @@ struct TerminalClearScreenKeepScrollbackTests {
         from terminal: HostedTerminalWindow,
         timeout: TimeInterval = 5,
         matching predicate: (String) -> Bool
-    ) throws -> String {
+    ) async throws -> String {
         let deadline = Date().addingTimeInterval(timeout)
         var latest = try readTerminalText(from: terminal)
         while Date() < deadline {
             if predicate(latest) { return latest }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            try await Task.sleep(for: .milliseconds(50))
             latest = try readTerminalText(from: terminal)
         }
         return latest
