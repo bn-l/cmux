@@ -39,12 +39,14 @@ final class MobilePairingWindowController: ReleasingWindowController {
         let appearanceMode = UserDefaults.standard.string(forKey: AppearanceSettings.appearanceModeKey)
         let root = MobilePairingView(model: model)
             .cmuxAppearanceColorScheme(appearanceMode)
-        let window = NSWindow(contentViewController: NSHostingController(rootView: root))
+        // The window is as big as the view, and follows it when the content
+        // changes (the QR code, then "Paired with …").
+        let host = NSHostingController(rootView: root)
+        host.sizingOptions = [.preferredContentSize]
+        let window = NSWindow(contentViewController: host)
         window.title = String(localized: "mobile.pairing.window.title", defaultValue: "Pair iPhone")
         window.identifier = NSUserInterfaceItemIdentifier(Self.windowIdentifier)
-        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-        window.setContentSize(NSSize(width: 480, height: 720))
-        window.contentMinSize = NSSize(width: 420, height: 600)
+        window.styleMask = [.titled, .closable, .miniaturizable]
         return window
     }
 

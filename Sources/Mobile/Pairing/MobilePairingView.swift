@@ -22,10 +22,11 @@ struct MobilePairingView: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
             content
-            Spacer(minLength: 0)
         }
         .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // The window takes this view's size (no empty space below the content).
+        .frame(width: 440, alignment: .topLeading)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder
@@ -33,7 +34,7 @@ struct MobilePairingView: View {
         switch model.phase {
         case let .showing(offer, _):
             MobilePairingQRImageView(payload: offer.urlString)
-                .frame(maxWidth: 380)
+                .frame(width: 240, height: 240)
                 .frame(maxWidth: .infinity)
                 .accessibilityIdentifier("MobilePairingQRCode")
             manualEntry(offer)
@@ -75,7 +76,8 @@ struct MobilePairingView: View {
                 GridRow {
                     Text(String(localized: "mobile.pairing.manual.address", defaultValue: "Address"))
                         .foregroundStyle(.secondary)
-                    Text("\(offer.host):\(offer.port)")
+                    // Verbatim: as localized text the port would be grouped ("58,465").
+                    Text(verbatim: "\(offer.host):\(offer.port)")
                         .textSelection(.enabled)
                         .accessibilityIdentifier("MobilePairingAddress")
                 }
