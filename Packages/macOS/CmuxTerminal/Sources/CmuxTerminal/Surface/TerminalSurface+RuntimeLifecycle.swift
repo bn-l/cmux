@@ -248,6 +248,7 @@ extension TerminalSurface {
             registry.unregisterRuntimeSurface(surfaceToFree, ownerId: id)
         }
         surface = nil
+        endSocketInputStartupHold()
 
         guard let surfaceToFree else {
             displayLayer?.detachRendererDisplayCallback()
@@ -325,6 +326,7 @@ extension TerminalSurface {
         activePortalHostLease = nil
         pendingSocketInputQueue.removeAll(keepingCapacity: false)
         pendingSocketInputBytes = 0
+        endSocketInputStartupHold()
         desiredFocusState = false
 
         guard let surfaceToFree else {
@@ -640,7 +642,9 @@ extension TerminalSurface {
         // surface was being initialized.
         ghostty_surface_set_focus(createdSurface, desiredFocusState)
 
-        flushPendingSocketInputIfNeeded()
+        // The shell spawned with the surface is not interactive yet; socket
+        // input queued while cold (and any sent from now on) waits for it.
+        beginSocketInputStartupHold()
 
         // Kick an initial draw after creation/size setup. On some startup paths Ghostty can
         // miss the first vsync callback and sit on a blank frame until another focus/visibility

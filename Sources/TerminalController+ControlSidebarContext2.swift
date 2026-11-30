@@ -248,6 +248,8 @@ extension TerminalController {
                 kind: .shellActivity
             )
         ) {
+            let tabManager = AppDelegate.shared?.tabManagerFor(tabId: scope.workspaceID)
+            tabManager?.noteSurfaceShellIntegrationReport(tabId: scope.workspaceID, surfaceId: scope.panelID)
             guard fastPathState.shouldPublishShellActivity(
                 workspaceId: scope.workspaceID,
                 panelId: scope.panelID,
@@ -255,8 +257,7 @@ extension TerminalController {
             ) else {
                 return
             }
-            guard let tabManager = AppDelegate.shared?.tabManagerFor(tabId: scope.workspaceID) else { return }
-            tabManager.updateSurfaceShellActivity(tabId: scope.workspaceID, surfaceId: scope.panelID, state: state)
+            tabManager?.updateSurfaceShellActivity(tabId: scope.workspaceID, surfaceId: scope.panelID, state: state)
         }
     }
 
@@ -272,6 +273,7 @@ extension TerminalController {
             prune: true,
             requireLiveSurface: true
         ) { tab, surfaceId in
+            tabManager.noteSurfaceShellIntegrationReport(tabId: tab.id, surfaceId: surfaceId)
             tabManager.updateSurfaceShellActivity(tabId: tab.id, surfaceId: surfaceId, state: state)
         }
     }

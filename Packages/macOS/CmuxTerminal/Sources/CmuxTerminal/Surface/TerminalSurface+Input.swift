@@ -2,9 +2,12 @@ public import Foundation
 public import GhosttyKit
 public import CmuxTerminalCore
 internal import Carbon.HIToolbox
+import os
 #if DEBUG
 internal import CMUXDebugLog
 #endif
+
+nonisolated private let socketInputLogger = Logger(subsystem: "com.cmuxterm.app", category: "socket-input")
 
 // MARK: - Socket/API input: send paths, pending queues, parsing
 
@@ -29,7 +32,8 @@ extension TerminalSurface {
         )
     }
 
-    /// Sends paste-style text to the surface, queueing on a cold surface.
+    /// Sends paste-style text to the surface, queueing on a cold surface or
+    /// while its shell is still starting.
     ///
     /// - Returns: Whether the text was delivered or queued.
     @MainActor
@@ -45,6 +49,7 @@ extension TerminalSurface {
             }
             return queued
         }
+        if let queued = queueWhileShellStarts([.pasteText(data)]) { return queued }
         guard let liveSurface = liveSurfaceForSocketWrite(reason: "socket.sendText") else {
             return false
         }
@@ -80,7 +85,7 @@ extension TerminalSurface {
     }
 
     /// Sends a named key (e.g. `"ctrl-c"`, `"enter"`), queueing on a cold
-    /// surface.
+    /// surface or while its shell is still starting.
     @MainActor
     @discardableResult
     public func sendNamedKey(_ keyName: String) -> NamedKeySendResult {
@@ -92,6 +97,7 @@ extension TerminalSurface {
             requestInputDemandSurfaceStartIfNeeded()
             return .queued
         }
+        if let queued = queueWhileShellStarts([.key(event)]) { return queued ? .queued : .inputQueueFull }
         guard let liveSurface = liveSurfaceForSocketWrite(reason: "socket.sendNamedKey") else {
             return .surfaceUnavailable
         }
@@ -145,11 +151,14 @@ extension TerminalSurface {
         guard !text.isEmpty else { return .sent }
         guard surface != nil else {
             guard allowsRuntimeSurfaceCreation() else { return .surfaceUnavailable }
-            let queued = enqueuePendingSocketInput(text)
+            let queued = enqueuePendingSocketInputs(Self.pendingSocketInputs(for: text))
             if queued {
                 hibernationRecorder.recordTerminalInput(workspaceId: tabId, panelId: id)
                 requestInputDemandSurfaceStartIfNeeded()
             }
+            return queued ? .queued : .inputQueueFull
+        }
+        if let queued = queueWhileShellStarts(Self.pendingSocketInputs(for: text)) {
             return queued ? .queued : .inputQueueFull
         }
         guard let liveSurface = liveSurfaceForSocketWrite(reason: "socket.sendInput") else {
@@ -175,9 +184,9 @@ extension TerminalSurface {
         }
     }
 
-    @MainActor
-    private func enqueuePendingSocketInput(_ text: String) -> Bool {
-        let inputs = Self.parsedSocketInputEvents(for: text).compactMap { event -> PendingSocketInput? in
+    /// Socket text as the ordered items the pending queue stores.
+    static func pendingSocketInputs(for text: String) -> [PendingSocketInput] {
+        parsedSocketInputEvents(for: text).compactMap { event -> PendingSocketInput? in
             switch event {
             case .rawBytes(let data):
                 return data.isEmpty ? nil : .inputText(data)
@@ -187,7 +196,75 @@ extension TerminalSurface {
                 return .key(event)
             }
         }
-        return enqueuePendingSocketInputs(inputs)
+    }
+
+    /// Queues socket input while the live runtime surface's shell is still
+    /// starting (see ``SocketInputStartupGate``).
+    ///
+    /// - Returns: `nil` when the input may be written now; otherwise whether
+    ///   it fit in the queue.
+    @MainActor
+    private func queueWhileShellStarts(_ inputs: [PendingSocketInput]) -> Bool? {
+        guard socketInputStartupGate.isHolding else { return nil }
+        let queued = enqueuePendingSocketInputs(inputs)
+        if queued {
+            hibernationRecorder.recordTerminalInput(workspaceId: tabId, panelId: id)
+        }
+        return queued
+    }
+
+    /// Starts holding socket input for a runtime surface that was just
+    /// created, or delivers anything queued while it was cold when the surface
+    /// has no local child process to protect.
+    @MainActor
+    func beginSocketInputStartupHold() {
+        socketInputStartupFallbackTask?.cancel()
+        guard let generation = socketInputStartupGate.runtimeSurfaceCreated(hasLocalChildProcess: !manualIO) else {
+            socketInputStartupFallbackTask = nil
+            flushPendingSocketInputIfNeeded()
+            return
+        }
+        socketInputStartupFallbackTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: SocketInputStartupGate.fallbackDelay)
+            guard !Task.isCancelled, let self else { return }
+            releaseSocketInputStartupHold(socketInputStartupGate.fallbackDelayElapsed(generation: generation))
+        }
+    }
+
+    /// Drops the startup hold because the runtime surface went away; its
+    /// queued input is discarded with the surface.
+    @MainActor
+    func endSocketInputStartupHold() {
+        socketInputStartupFallbackTask?.cancel()
+        socketInputStartupFallbackTask = nil
+        socketInputStartupGate.runtimeSurfaceTornDown()
+    }
+
+    /// Releases held socket input once the shell integration has reported a
+    /// prompt or command for this terminal: the shell is interactive and
+    /// handles Ctrl-C and other signal keys itself.
+    @MainActor
+    public func noteShellIntegrationReport() {
+        releaseSocketInputStartupHold(socketInputStartupGate.shellReported())
+    }
+
+    @MainActor
+    private func releaseSocketInputStartupHold(_ release: SocketInputStartupGate.Release?) {
+        guard let release else { return }
+        socketInputStartupFallbackTask?.cancel()
+        socketInputStartupFallbackTask = nil
+        let heldItems = pendingSocketInputQueue.count
+        if release == .fallbackDelayElapsed, heldItems > 0 {
+            socketInputLogger.info(
+                "Delivering \(heldItems, privacy: .public) held socket input item(s) without a shell report after \(SocketInputStartupGate.fallbackDelay, privacy: .public) surface=\(self.id.uuidString.prefix(8), privacy: .public)"
+            )
+        }
+#if DEBUG
+        logDebugEvent(
+            "surface.socket_input.release surface=\(id.uuidString.prefix(8)) reason=\(release.rawValue) items=\(heldItems)"
+        )
+#endif
+        flushPendingSocketInputIfNeeded()
     }
 
     /// Splits socket text into ordered raw-byte, terminal-byte, and key
