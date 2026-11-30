@@ -104,4 +104,4 @@ echo "==> Pairing code issued (${OFFER%%&c=*}…)"
 echo "==> Running the end-to-end UI test on $SIMULATOR_NAME"
 TEST_RUNNER_CMUX_E2E_PAIR_URL="$OFFER" \
 TEST_RUNNER_CMUX_E2E_DICTATION_CLIP="$WORK/clip.m4a" \
-  "${XCODEBUILD[@]}" test-without-building
+  "${XCODEBUILD[@]}" -collect-test-diagnostics never test-without-building

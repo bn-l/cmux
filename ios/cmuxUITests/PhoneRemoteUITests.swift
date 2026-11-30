@@ -15,7 +15,10 @@ import XCTest
 /// - `type:<text>`: type into the focused field; backspaces (`\b`) delete
 ///   characters before the cursor
 /// - `clear:<identifier>`: empty that text field
-/// - `swipeUp` / `swipeDown`
+/// - `swipeUp` / `swipeDown`: on the middle of the front app
+/// - `drag:<points>`: a slow drag from the middle, down (negative: up), no flick
+/// - `swipeUpOn:<identifier>` / `swipeDownOn:<identifier>`: a fast 150-point
+///   flick starting on that element
 /// - `wait:<seconds>`
 /// - `shot:<name>`: screenshot, attached as `<name>`
 /// - `tree:<name>`: the front app's element tree, attached as `<name>`
@@ -56,6 +59,23 @@ final class PhoneRemoteUITests: XCTestCase {
             front.swipeUp()
         case "swipeDown":
             front.swipeDown()
+        case "drag":
+            // A slow drag from the screen's centre, `argument` points down
+            // (negative: up), with no flick at the end.
+            let start = front.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+            let end = start.withOffset(CGVector(dx: 0, dy: Double(argument) ?? 0))
+            start.press(forDuration: 0.3, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.5)
+        case "swipeUpOn", "swipeDownOn":
+            let element = front.descendants(matching: .any)[argument]
+            guard element.waitForExistence(timeout: 5) else {
+                XCTFail("No element \(argument)")
+                return
+            }
+            // A thumb-length flick: `swipeDown()` on a small element moves only
+            // a few points, which a button takes as a tap.
+            let start = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let end = start.withOffset(CGVector(dx: 0, dy: verb == "swipeUpOn" ? -150 : 150))
+            start.press(forDuration: 0.01, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
         case "wait":
             RunLoop.current.run(until: Date().addingTimeInterval(Double(argument) ?? 1))
         case "shot":

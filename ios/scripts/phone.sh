@@ -55,7 +55,10 @@ fi
 
 RESULT="$OUT/run-$(date +%Y%m%d-%H%M%S).xcresult"
 status=0
-TEST_RUNNER_CMUX_PHONE_ACTIONS="$ACTIONS" "${XCODEBUILD[@]}" -resultBundlePath "$RESULT" test-without-building \
+# On a failed run xcodebuild otherwise collects a sysdiagnose, which runs sudo
+# and pops a Touch ID / password prompt on the Mac.
+TEST_RUNNER_CMUX_PHONE_ACTIONS="$ACTIONS" "${XCODEBUILD[@]}" -resultBundlePath "$RESULT" \
+  -collect-test-diagnostics never test-without-building \
   > "$OUT/run.log" 2>&1 || status=$?
 grep -E "error: |Test Case .*(passed|failed)" "$OUT/run.log" | sed 's/^.*error: /error: /' | tail -5 || true
 
