@@ -226529,6 +226529,261 @@
           }
         }
       }
+    },
+    "settings.mobile.dictation.server": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dictation Server"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音声入力サーバー"
+          }
+        }
+      }
+    },
+    "settings.mobile.dictation.server.subtitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An OpenAI-compatible speech-to-text API. Paired iPhones send their dictation to this Mac, which forwards it here. Leave empty to dictate on the iPhone."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OpenAI 互換の音声認識 API。ペアリングした iPhone は音声入力をこの Mac に送り、この Mac がここへ転送します。空欄にすると iPhone 上で音声入力します。"
+          }
+        }
+      }
+    },
+    "settings.mobile.dictation.model": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dictation Model"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音声入力モデル"
+          }
+        }
+      }
+    },
+    "settings.mobile.dictation.model.subtitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Test lists the models the server offers."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「テスト」でサーバーが提供するモデルを表示します。"
+          }
+        }
+      }
+    },
+    "settings.mobile.dictation.test": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Test"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "テスト"
+          }
+        }
+      }
+    },
+    "settings.mobile.dictation.test.ok": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected. The server offers %@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続しました。サーバーは %@ を提供しています。"
+          }
+        }
+      }
+    },
+    "settings.mobile.dictation.test.missingModel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected, but the server doesn't list %@. Pick one of its models."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続しましたが、サーバーに %@ がありません。サーバーのモデルから選んでください。"
+          }
+        }
+      }
+    },
+    "settings.mobile.dictation.test.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This build can't reach a transcription server."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このビルドは文字起こしサーバーに接続できません。"
+          }
+        }
+      }
+    },
+    "settings.mobile.dictation.test.invalidURL": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter an http:// or https:// address, e.g. http://127.0.0.1:9477/v1."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "http:// または https:// のアドレスを入力してください（例: http://127.0.0.1:9477/v1）。"
+          }
+        }
+      }
+    },
+    "settings.mobile.dictation.test.timeout": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server didn't answer in time."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サーバーが時間内に応答しませんでした。"
+          }
+        }
+      }
+    },
+    "settings.mobile.dictation.test.http": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server answered HTTP %lld."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サーバーが HTTP %lld を返しました。"
+          }
+        }
+      }
+    },
+    "settings.mobile.dictation.test.malformed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server's answer isn't an OpenAI-compatible model list."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サーバーの応答が OpenAI 互換のモデル一覧ではありません。"
+          }
+        }
+      }
+    },
+    "settings.mobile.dictation.test.unreachable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't reach the server: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サーバーに接続できませんでした: %@"
+          }
+        }
+      }
+    },
+    "settings.search.alias.setting.mobile.dictationServerURL": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mobile ios iphone dictation voice speech transcription whisper server url"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "モバイル ios iphone 音声入力 音声 文字起こし whisper サーバー url"
+          }
+        }
+      }
+    },
+    "settings.search.alias.setting.mobile.dictationModel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mobile ios iphone dictation voice speech transcription whisper model"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "モバイル ios iphone 音声入力 音声 文字起こし whisper モデル"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

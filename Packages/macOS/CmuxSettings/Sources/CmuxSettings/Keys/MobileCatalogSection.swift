@@ -53,6 +53,24 @@ public struct MobileCatalogSection: SettingCatalogSection {
         userDefaultsKey: "mobile.phoneNotifications"
     )
 
+    /// Base URL of an OpenAI-compatible speech-to-text server that transcribes
+    /// paired iPhones' dictation, e.g. `http://127.0.0.1:9477/v1`. The phone
+    /// sends its clip to this Mac, which posts it to `<url>/audio/transcriptions`,
+    /// so a server listening only on this Mac's loopback works. Empty turns
+    /// dictation through the Mac off.
+    public let dictationServerURL = DefaultsKey<String>(
+        id: "mobile.dictation.serverURL",
+        defaultValue: "",
+        userDefaultsKey: "mobile.dictation.serverURL"
+    )
+
+    /// The model named in each transcription request.
+    public let dictationModel = DefaultsKey<String>(
+        id: "mobile.dictation.model",
+        defaultValue: "whisper-1",
+        userDefaultsKey: "mobile.dictation.model"
+    )
+
     /// Creates the Mobile settings catalog section.
     public init() {}
 }

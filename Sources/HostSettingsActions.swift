@@ -366,6 +366,36 @@ final class HostSettingsActions: SettingsHostActions {
         }
     }
 
+    func mobileDictationModels(serverURL: String) async -> MobileDictationModelsResult {
+        guard let url = MobileDictationTranscriber.serverURL(serverURL) else {
+            return .failed(String(
+                localized: "settings.mobile.dictation.test.invalidURL",
+                defaultValue: "Enter an http:// or https:// address, e.g. http://127.0.0.1:9477/v1."
+            ))
+        }
+        do {
+            return .models(try await MobileDictationTranscriber().models(at: url))
+        } catch {
+            hostSettingsLogger.error("dictation server test failed: \(String(describing: error), privacy: .public)")
+            return .failed(Self.dictationTestFailureMessage(error))
+        }
+    }
+
+    private static func dictationTestFailureMessage(_ failure: MobileDictationTranscriber.Failure) -> String {
+        switch failure {
+        case .timedOut:
+            String(localized: "settings.mobile.dictation.test.timeout", defaultValue: "The server didn't answer in time.")
+        case let .httpStatus(status, _):
+            String(localized: "settings.mobile.dictation.test.http", defaultValue: "The server answered HTTP \(status).")
+        case .malformedResponse:
+            String(localized: "settings.mobile.dictation.test.malformed", defaultValue: "The server's answer isn't an OpenAI-compatible model list.")
+        case let .unreachable(detail):
+            String(localized: "settings.mobile.dictation.test.unreachable", defaultValue: "Couldn't reach the server: \(detail)")
+        case .notConfigured, .invalidRequest, .unsupportedFormat, .emptyAudio, .tooLarge:
+            String(localized: "settings.mobile.dictation.test.unreachable", defaultValue: "Couldn't reach the server: \(String(describing: failure))")
+        }
+    }
+
     private static func pairedDeviceSnapshots(_ devices: [MobilePairedDevice]) -> [MobilePairedDeviceSnapshot] {
         devices.map { MobilePairedDeviceSnapshot(id: $0.id, name: $0.name, pairedAt: $0.pairedAt, lastSeenAt: $0.lastSeenAt) }
     }

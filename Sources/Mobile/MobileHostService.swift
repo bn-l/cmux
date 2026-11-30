@@ -358,7 +358,11 @@ final class MobileHostService {
     /// `macDeviceID` is the host key fingerprint: it is what the phone pinned
     /// at pairing, so it identifies this Mac (and this cmux build's pairing
     /// state) without a separate device-id file.
-    nonisolated static func identityStatusPayload(routesPayload: [[String: Any]], macDeviceID: String) -> [String: Any] {
+    nonisolated static func identityStatusPayload(
+        routesPayload: [[String: Any]],
+        macDeviceID: String,
+        defaults: UserDefaults = .standard
+    ) -> [String: Any] {
         var payload = publicStatusPayload(routesPayload: routesPayload)
         payload["mac_device_id"] = macDeviceID
         if let displayName = MobileHostIdentity.displayName() {
@@ -370,6 +374,11 @@ final class MobileHostService {
         }
         if let appBuild = build.appBuild {
             payload["mac_app_build"] = appBuild
+        }
+        // Present only while a transcription server is set, so the phone
+        // offers "On my Mac" dictation exactly when it can work.
+        if let dictation = MobileDictationTranscriber.server(defaults: defaults) {
+            payload["dictation"] = ["model": dictation.model]
         }
         return payload
     }
@@ -1062,6 +1071,12 @@ final class MobileHostService {
                     }
                     if MobileDeviceAuthenticator.methods.contains(request.method) {
                         return await MobileHostService.shared.handleDeviceAuth(request, connectionID: id)
+                    }
+                    if request.method == MobileDictationTranscriber.method {
+                        return await MobileDictationTranscriber().handle(
+                            params: request.params,
+                            server: MobileDictationTranscriber.server(defaults: .standard)
+                        )
                     }
                     return await TerminalController.shared.mobileHostHandleRPC(request)
                 },

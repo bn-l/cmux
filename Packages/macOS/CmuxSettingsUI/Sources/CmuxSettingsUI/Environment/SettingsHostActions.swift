@@ -172,6 +172,11 @@ public protocol SettingsHostActions: AnyObject {
     /// host removed it.
     func removeMobilePairedDevice(id: String) async -> Bool
 
+    /// Asks the dictation transcription server at `serverURL` for its models
+    /// (`GET <url>/models`), for the Mobile section's model picker and Test
+    /// button.
+    func mobileDictationModels(serverURL: String) async -> MobileDictationModelsResult
+
     /// Shows the Sleepy Mode screensaver as a non-locking preview (any key/click
     /// exits, no Touch ID). The host owns the overlay window.
     func sleepyModePreview()
@@ -244,6 +249,11 @@ public extension SettingsHostActions {
 
     /// Default: nothing to remove, for hosts without a live mobile service.
     func removeMobilePairedDevice(id: String) async -> Bool { false }
+
+    /// Default: no transcription client, for previews/tests.
+    func mobileDictationModels(serverURL: String) async -> MobileDictationModelsResult {
+        .failed(String(localized: "settings.mobile.dictation.test.unavailable", defaultValue: "This build can't reach a transcription server."))
+    }
 
     func sidebarFontSize() -> SettingsFontSize {
         SettingsFontSize(points: 12.5, minimum: 10, maximum: 20, defaultValue: 12.5)

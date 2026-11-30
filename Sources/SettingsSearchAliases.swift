@@ -130,6 +130,8 @@ enum SettingsSearchAliasIndex {
         "mobile:iOSPairingPort": localized("settings.search.alias.setting.mobile.iOSPairingPort", defaultValue: "mobile ios iphone pairing port tcp listener firewall conflict bind"),
         "mobile:iOSPairingDisplayName": localized("settings.search.alias.setting.mobile.iOSPairingDisplayName", defaultValue: "mobile ios iphone pairing display name mac hostname device label"),
         "mobile:phoneNotifications": localized("settings.search.alias.setting.mobile.phoneNotifications", defaultValue: "mobile ios iphone phone notifications forward away idle locked alert"),
+        "mobile:dictationServerURL": localized("settings.search.alias.setting.mobile.dictationServerURL", defaultValue: "mobile ios iphone dictation voice speech transcription whisper server url"),
+        "mobile:dictationModel": localized("settings.search.alias.setting.mobile.dictationModel", defaultValue: "mobile ios iphone dictation voice speech transcription whisper model"),
         "automation:socket-mode": localized("settings.search.alias.setting.automation.socket-mode", defaultValue: "automation.socketControlMode api socket unix domain control server auth allow password disabled"),
         "automation:socket-password": localized("settings.search.alias.setting.automation.socket-password", defaultValue: "automation.socketPassword auth token credential secret password access key"),
         "automation:claude-code": localized("settings.search.alias.setting.automation.claude-code", defaultValue: "automation.claudeCodeIntegration claude code hooks agent integration status notifications"),

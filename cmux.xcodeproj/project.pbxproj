@@ -872,6 +872,8 @@ C0DE71B10000000000000001 /* AppDelegate+AgentChatNotifications.swift in Sources 
 		5732A0035732A0035732A003 /* MinimalModeTitlebarEventSurfaceLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5732B0035732B0035732B003 /* MinimalModeTitlebarEventSurfaceLayer.swift */; };
 		69D00A4324702191EA40387B /* MobileDeviceAuthenticator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F966F2FE1787AD9FF62B7DFA /* MobileDeviceAuthenticator.swift */; };
 		31CDDFBA396BBB7A5B74AA48 /* MobileDeviceAuthenticatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B78537159F267738D11C97F7 /* MobileDeviceAuthenticatorTests.swift */; };
+		35BD7709C82B2CB52EE53ED0 /* MobileDictationTranscriber.swift in Sources */ = {isa = PBXBuildFile; fileRef = 564CED5D02C3B3B9169BD13A /* MobileDictationTranscriber.swift */; };
+		A0FA90D2EF085C4C26467492 /* MobileDictationTranscriberTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A7A506A44B379AD21696D00 /* MobileDictationTranscriberTests.swift */; };
 		C7A50B000000000000000016 /* MobileHostBuildIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A50B000000000000000015 /* MobileHostBuildIdentity.swift */; };
 		5BDAE7AE6E036E1970A91AA2 /* MobileHostListenerSecurityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8375BEEC2F7B94313F17D13 /* MobileHostListenerSecurityTests.swift */; };
 		DE71CE000000000000000008 /* MobileHostNetworkPathMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE71CE000000000000000007 /* MobileHostNetworkPathMonitor.swift */; };
@@ -2525,6 +2527,8 @@ C0DE71B10000000000000002 /* AppDelegate+AgentChatNotifications.swift */ = {isa =
 		5732B0035732B0035732B003 /* MinimalModeTitlebarEventSurfaceLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MinimalModeTitlebarEventSurfaceLayer.swift; sourceTree = "<group>"; };
 		F966F2FE1787AD9FF62B7DFA /* MobileDeviceAuthenticator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Pairing/MobileDeviceAuthenticator.swift"; sourceTree = "<group>"; };
 		B78537159F267738D11C97F7 /* MobileDeviceAuthenticatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileDeviceAuthenticatorTests.swift; sourceTree = "<group>"; };
+		564CED5D02C3B3B9169BD13A /* MobileDictationTranscriber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileDictationTranscriber.swift; sourceTree = "<group>"; };
+		4A7A506A44B379AD21696D00 /* MobileDictationTranscriberTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileDictationTranscriberTests.swift; sourceTree = "<group>"; };
 		C7A50B000000000000000015 /* MobileHostBuildIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileHostBuildIdentity.swift; sourceTree = "<group>"; };
 		E8375BEEC2F7B94313F17D13 /* MobileHostListenerSecurityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileHostListenerSecurityTests.swift; sourceTree = "<group>"; };
 		DE71CE000000000000000007 /* MobileHostNetworkPathMonitor.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MobileHostNetworkPathMonitor.swift; sourceTree = "<group>"; };
@@ -4560,6 +4564,7 @@ C0DE71B10000000000000002 /* AppDelegate+AgentChatNotifications.swift */ = {isa =
 		F1000003A1B2C3D4E5F60718 /* cmuxTests */ = {
 			isa = PBXGroup;
 			children = (
+				4A7A506A44B379AD21696D00 /* MobileDictationTranscriberTests.swift */,
 				AE2B220BD06B493F76731E58 /* MobileNotificationRelayTests.swift */,
 				21A419364BE8B38777ED61E2 /* MobileNotificationPresenceGateTests.swift */,
 				F2000001A1B2C3D4E5F60718 /* UpdatePillReleaseVisibilityTests.swift */,
@@ -5017,6 +5022,7 @@ C0DE71B10000000000000002 /* AppDelegate+AgentChatNotifications.swift */ = {isa =
 		59065015952E1B5BE5E23519 /* Mobile */ = {
 			isa = PBXGroup;
 			children = (
+				564CED5D02C3B3B9169BD13A /* MobileDictationTranscriber.swift */,
 				0B8862BC31A1A8B486A3D359 /* MobileNotificationRelay.swift */,
 				47BDC06F004C02A52B05E4A0 /* MobileHostRPC.swift */,
 				7ACA497A6831165EA879C642 /* MobileHostService.swift */,
@@ -5940,6 +5946,7 @@ C0DE71B10000000000000002 /* AppDelegate+AgentChatNotifications.swift */ = {isa =
 					5732A0025732A0025732A002 /* MinimalModeSidebarTitlebarControlsOverlay.swift in Sources */,
 					5732A0035732A0035732A003 /* MinimalModeTitlebarEventSurfaceLayer.swift in Sources */,
 				69D00A4324702191EA40387B /* MobileDeviceAuthenticator.swift in Sources */,
+				35BD7709C82B2CB52EE53ED0 /* MobileDictationTranscriber.swift in Sources */,
 				C7A50B000000000000000016 /* MobileHostBuildIdentity.swift in Sources */,
 				DE71CE000000000000000008 /* MobileHostNetworkPathMonitor.swift in Sources */,
 				4E673EDE464BF3AB80E94C1D /* MobileHostRPC.swift in Sources */,
@@ -6861,6 +6868,7 @@ C0DE71B10000000000000002 /* AppDelegate+AgentChatNotifications.swift */ = {isa =
 				606500010000000000000001 /* MenuBarOnlyActivationPolicyTests.swift in Sources */,
 					C0DE70520000000000000002 /* MenuBarProfilingLauncherTests.swift in Sources */,
 				31CDDFBA396BBB7A5B74AA48 /* MobileDeviceAuthenticatorTests.swift in Sources */,
+				A0FA90D2EF085C4C26467492 /* MobileDictationTranscriberTests.swift in Sources */,
 				5BDAE7AE6E036E1970A91AA2 /* MobileHostListenerSecurityTests.swift in Sources */,
 				15457A7F8C17A0AC9E9618FC /* MobileNotificationPresenceGateTests.swift in Sources */,
 				0FD330A519DA77D20014DFF1 /* MobileNotificationRelayTests.swift in Sources */,

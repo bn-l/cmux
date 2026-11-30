@@ -12,6 +12,13 @@ public struct MobileSection: View {
     @State private var port: DefaultsValueModel<Int>
     @State private var displayName: DefaultsValueModel<String>
     @State private var phoneNotifications: DefaultsValueModel<PhoneNotificationForwarding>
+    @State private var dictationServerURL: DefaultsValueModel<String>
+    @State private var dictationModel: DefaultsValueModel<String>
+    /// The server's model ids from the last Test, for the model picker.
+    @State private var dictationModels: [String] = []
+    /// The last Test's outcome, shown under the model row.
+    @State private var dictationTestResult: MobileDictationModelsResult?
+    @State private var isTestingDictation = false
     @State private var status: MobilePairingStatusModel
     @State private var pairedDevices: MobilePairedDevicesModel
     /// The device whose Remove button was clicked, pending confirmation.
@@ -50,6 +57,8 @@ public struct MobileSection: View {
         _port = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.mobile.iOSPairingPort))
         _displayName = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.mobile.iOSPairingDisplayName))
         _phoneNotifications = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.mobile.phoneNotifications))
+        _dictationServerURL = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.mobile.dictationServerURL))
+        _dictationModel = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.mobile.dictationModel))
         _status = State(initialValue: MobilePairingStatusModel(hostActions: hostActions))
         _pairedDevices = State(initialValue: MobilePairedDevicesModel(hostActions: hostActions))
         self.hostActions = hostActions
@@ -95,6 +104,7 @@ public struct MobileSection: View {
                     defaultValue: "Click Apply to change the port. cmux checks the port is free first: if it's in use, the current listener keeps running untouched; if it's free, it rebinds and connected devices reconnect on the new port."
                 ))
             }
+            dictationCard
             pairedDevicesCard
         }
         .task { startObservingSettings() }
@@ -171,6 +181,8 @@ public struct MobileSection: View {
             port,
             displayName,
             phoneNotifications,
+            dictationServerURL,
+            dictationModel,
             status,
             pairedDevices,
         ]
@@ -353,6 +365,106 @@ public struct MobileSection: View {
             .labelsHidden()
             .pickerStyle(.menu)
             .accessibilityIdentifier("SettingsMobilePhoneNotificationsPicker")
+        }
+    }
+
+    /// Dictation from paired iPhones, transcribed by a speech-to-text server
+    /// this Mac can reach. The phone sends its recording here; it never
+    /// contacts the server itself.
+    @ViewBuilder
+    private var dictationCard: some View {
+        SettingsCard {
+            SettingsCardRow(
+                configurationReview: .settingsOnly,
+                searchAnchorID: "setting:mobile:dictationServerURL",
+                String(localized: "settings.mobile.dictation.server", defaultValue: "Dictation Server"),
+                subtitle: String(
+                    localized: "settings.mobile.dictation.server.subtitle",
+                    defaultValue: "An OpenAI-compatible speech-to-text API. Paired iPhones send their dictation to this Mac, which forwards it here. Leave empty to dictate on the iPhone."
+                ),
+                controlWidth: Self.columnWidth
+            ) {
+                TextField(
+                    "http://127.0.0.1:9477/v1",
+                    text: Binding(get: { dictationServerURL.current }, set: {
+                        dictationServerURL.set($0)
+                        dictationTestResult = nil
+                    })
+                )
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { testDictationServer() }
+                .accessibilityIdentifier("SettingsMobileDictationServerField")
+            }
+            SettingsCardDivider()
+            SettingsCardRow(
+                configurationReview: .settingsOnly,
+                searchAnchorID: "setting:mobile:dictationModel",
+                String(localized: "settings.mobile.dictation.model", defaultValue: "Dictation Model"),
+                subtitle: String(localized: "settings.mobile.dictation.model.subtitle", defaultValue: "Test lists the models the server offers."),
+                controlWidth: Self.columnWidth
+            ) {
+                HStack(spacing: 8) {
+                    Picker("", selection: Binding(get: { dictationModel.current }, set: { dictationModel.set($0) })) {
+                        ForEach(Self.modelChoices(fetched: dictationModels, current: dictationModel.current), id: \.self) { model in
+                            Text(model).tag(model)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .accessibilityIdentifier("SettingsMobileDictationModelPicker")
+
+                    Button(String(localized: "settings.mobile.dictation.test", defaultValue: "Test")) {
+                        testDictationServer()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(isTestingDictation || dictationServerURL.current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("SettingsMobileDictationTestButton")
+                }
+            }
+            if let dictationTestResult {
+                statusCaption { dictationTestText(dictationTestResult) }
+            }
+        }
+    }
+
+    /// The fetched models, with the saved model kept first if the server
+    /// doesn't list it (so the picker never silently changes it).
+    static func modelChoices(fetched: [String], current: String) -> [String] {
+        if current.isEmpty || fetched.contains(current) { return fetched }
+        return [current] + fetched
+    }
+
+    private func testDictationServer() {
+        let url = dictationServerURL.current
+        guard !isTestingDictation, !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        isTestingDictation = true
+        Task {
+            let result = await hostActions.mobileDictationModels(serverURL: url)
+            if case let .models(models) = result { dictationModels = models }
+            dictationTestResult = result
+            isTestingDictation = false
+        }
+    }
+
+    @ViewBuilder
+    private func dictationTestText(_ result: MobileDictationModelsResult) -> some View {
+        switch result {
+        case let .models(models) where models.contains(dictationModel.current):
+            Label(
+                String(localized: "settings.mobile.dictation.test.ok", defaultValue: "Connected. The server offers \(dictationModel.current)."),
+                systemImage: "checkmark.circle.fill"
+            )
+            .foregroundStyle(.secondary)
+        case .models:
+            Label(
+                String(localized: "settings.mobile.dictation.test.missingModel", defaultValue: "Connected, but the server doesn't list \(dictationModel.current). Pick one of its models."),
+                systemImage: "exclamationmark.triangle.fill"
+            )
+            .foregroundStyle(.orange)
+        case let .failed(message):
+            Label(message, systemImage: "xmark.octagon.fill")
+                .foregroundStyle(.red)
         }
     }
 
