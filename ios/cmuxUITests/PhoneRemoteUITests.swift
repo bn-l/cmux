@@ -14,6 +14,7 @@ import XCTest
 /// - `tapContains:<text>`: same, label containing `<text>`
 /// - `type:<text>`: type into the focused field; backspaces (`\b`) delete
 ///   characters before the cursor
+/// - `clear:<identifier>`: empty that text field
 /// - `swipeUp` / `swipeDown`
 /// - `wait:<seconds>`
 /// - `shot:<name>`: screenshot, attached as `<name>`
@@ -49,6 +50,8 @@ final class PhoneRemoteUITests: XCTestCase {
             try tap(NSPredicate(format: "label CONTAINS[c] %@", argument), describing: argument)
         case "type":
             front.typeText(argument)
+        case "clear":
+            clear(identifier: argument)
         case "swipeUp":
             front.swipeUp()
         case "swipeDown":
@@ -84,6 +87,28 @@ final class PhoneRemoteUITests: XCTestCase {
             }
         }
         XCTFail("Nothing to tap matching \(text)")
+    }
+
+    /// Empties a text field or text view. A tap at the centre can leave the
+    /// cursor at the start, so this taps the right end and deletes the
+    /// field's length back from there.
+    @MainActor
+    private func clear(identifier: String) {
+        let field = front.descendants(matching: .any)[identifier]
+        guard field.waitForExistence(timeout: 5) else {
+            XCTFail("No field \(identifier)")
+            return
+        }
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
+        let length = (field.value as? String ?? "").count
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: length))
+        // The app updates the field's value a moment after the keystrokes.
+        let emptied = NSPredicate { _, _ in
+            let left = field.value as? String ?? ""
+            return left.isEmpty || left == field.placeholderValue
+        }
+        let result = XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: emptied, object: field)], timeout: 3)
+        XCTAssertEqual(result, .completed, "\(identifier) still holds: \(field.value as? String ?? "")")
     }
 
     private static func split(_ action: String) -> (String, String) {
