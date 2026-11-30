@@ -294,6 +294,12 @@ struct MobileSettingsView: View {
                 Text(L10n.string("mobile.settings.dictation.engine", defaultValue: "Transcribe"))
             }
             .accessibilityIdentifier("MobileSettingsDictationPicker")
+            NavigationLink {
+                MobileMicrophonePriorityView()
+            } label: {
+                Text(L10n.string("mobile.settings.dictation.microphones", defaultValue: "Microphones"))
+            }
+            .accessibilityIdentifier("MobileSettingsMicrophones")
         } header: {
             Text(L10n.string("mobile.settings.dictation", defaultValue: "Dictation"))
         } footer: {

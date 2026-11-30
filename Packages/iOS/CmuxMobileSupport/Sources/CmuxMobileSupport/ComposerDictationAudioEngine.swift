@@ -81,7 +81,10 @@ final class ComposerDictationAudioEngine: @unchecked Sendable {
                 // valid for `.record`, and `.notifyOthersOnDeactivation` is only
                 // valid on deactivation, so both are omitted here; passing them
                 // throws on OSes that enforce the documented restrictions.
-                try session.setCategory(.record, mode: .measurement)
+                // Records from the user's first-choice microphone that is
+                // connected (Settings > Dictation > Microphones).
+                try MicrophonePriority.setRecordingCategory(session)
+                MicrophonePriority.applyPreferredInput(to: session)
                 try session.setActive(true)
                 // Set before later setup so a failure still deactivates in teardown.
                 isActive = true

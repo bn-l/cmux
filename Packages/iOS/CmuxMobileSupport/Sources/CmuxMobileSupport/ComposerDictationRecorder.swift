@@ -27,12 +27,11 @@ final class ComposerDictationRecorder: DictationClipRecording, @unchecked Sendab
         ]
     }
 
-    /// Sets up and activates the audio session for recording a clip. The mode
-    /// is `.measurement`, as for on-device dictation: a real iPhone refuses
-    /// `.record` with the playback mode `.spokenAudio` (OSStatus -50), though
-    /// the simulator accepts it.
+    /// Sets up and activates the audio session for recording a clip, on the
+    /// user's first-choice microphone that is connected.
     static func activateSession(_ session: AVAudioSession) throws {
-        try session.setCategory(.record, mode: .measurement)
+        try MicrophonePriority.setRecordingCategory(session)
+        MicrophonePriority.applyPreferredInput(to: session)
         try session.setActive(true)
     }
 
