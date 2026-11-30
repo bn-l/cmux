@@ -326,8 +326,6 @@ struct TerminalComposerView: View {
                     isPickerPresented = true
                 }
 
-                micButton
-
                 // The field and its send button share ONE rounded glass container,
                 // rendered through the same support component as GUI chat. `.bottom`
                 // alignment pins the button to the field's last line as it grows.
@@ -386,6 +384,8 @@ struct TerminalComposerView: View {
                     .accessibilityIdentifier("MobileComposerSend")
                     .accessibilityLabel(L10n.string("mobile.composer.send", defaultValue: "Send"))
                 }
+
+                micButton
             }
         }
         .padding(.horizontal, 12)
@@ -406,8 +406,8 @@ struct TerminalComposerView: View {
         }
     }
 
-    /// Mic button for on-device voice dictation, beside the attach button on the
-    /// leading side. Tapping toggles dictation; while listening it shows a filled,
+    /// Mic button for voice dictation, to the right of the message box.
+    /// Tapping toggles dictation; while listening it shows a filled,
     /// tinted mic. Disabled when the recognizer is unavailable or permission was
     /// denied so the user is never left tapping a dead control.
     private var micButton: some View {
