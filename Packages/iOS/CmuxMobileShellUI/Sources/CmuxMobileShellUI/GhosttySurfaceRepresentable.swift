@@ -196,12 +196,25 @@ struct GhosttySurfaceRepresentable: UIViewRepresentable {
                         return
                     }
                     surfaceView.markViewportReportConfirmed()
-                    if case .remoteGrid = self.activeViewportPolicy {
+                    switch self.activeViewportPolicy {
+                    case .remoteGrid:
                         surfaceView.applyConfirmedViewSize(
                             cols: effectiveGrid.columns,
                             rows: effectiveGrid.rows,
                             reportID: report.id
                         )
+                    case .natural:
+                        // The Mac caps the grid at its own pane; use the cap so
+                        // its output lines up with the phone's rows.
+                        if surfaceView.applyNaturalGridEcho(
+                            cols: effectiveGrid.columns,
+                            rows: effectiveGrid.rows,
+                            reportID: report.id,
+                            reportedColumns: report.columns,
+                            reportedRows: report.rows
+                        ) {
+                            self.scheduleReplayAfterGridSettles()
+                        }
                     }
                 }
             )
@@ -275,7 +288,31 @@ struct GhosttySurfaceRepresentable: UIViewRepresentable {
             }
         }
 
+        /// Pending replay after a capped grid change (see
+        /// ``scheduleReplayAfterGridSettles()``).
+        private var settledGridReplayTask: Task<Void, Never>?
+
+        /// After the phone's grid follows the Mac's cap, the Mac's redraw for
+        /// its new size can land before the phone takes that size, and the
+        /// replay the viewport resync asks for can still carry the Mac's
+        /// pre-resize screen; either leaves rows missing (seen on the iPhone:
+        /// the last lines and the prompt blank after lowering the keyboard).
+        /// A full replay once both sides have settled repaints the whole
+        /// screen at the agreed size. A newer grid change restarts the wait.
+        @MainActor
+        func scheduleReplayAfterGridSettles() {
+            settledGridReplayTask?.cancel()
+            settledGridReplayTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled, let self else { return }
+                MobileDebugLog.anchormux("terminal.output.settled_grid_replay surface=\(self.surfaceID)")
+                self.store?.terminalOutputNeedsReplay(surfaceID: self.surfaceID)
+            }
+        }
+
         func detach() {
+            settledGridReplayTask?.cancel()
+            settledGridReplayTask = nil
             outputTask?.cancel()
             outputTask = nil
             liveFontTask?.cancel()

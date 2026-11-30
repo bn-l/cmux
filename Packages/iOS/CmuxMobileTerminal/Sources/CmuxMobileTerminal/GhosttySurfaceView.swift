@@ -3047,8 +3047,73 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
         return true
     }
 
+    /// Apply the Mac's echo for a natural-grid report while the primary screen
+    /// is showing (the `natural` policy).
+    ///
+    /// The Mac's grid is the smaller of the phone's report and its own pane, so
+    /// a phone taller than the Mac's pane gets fewer rows back. The PTY and the
+    /// output then have the Mac's size; laid onto the phone's larger grid, every
+    /// absolute row in that output landed on the wrong line and a prompt redraw
+    /// (cursor up, clear to end of screen) wiped the rows under it. So while the
+    /// echo is smaller, the phone uses it (the rest is letterboxed), and natural
+    /// chunks keep it (``useNaturalViewSize()``) until a newer report goes out.
+    /// An echo equal to the report returns to the natural grid.
+    ///
+    /// - Returns: Whether the phone's grid changed. The Mac's redraw for its
+    ///   new size can arrive before the phone takes that size and land on the
+    ///   wrong rows, so the caller then asks the Mac to replay the screen.
+    @discardableResult
+    public func applyNaturalGridEcho(cols: Int, rows: Int, reportID: UInt64, reportedColumns: Int, reportedRows: Int) -> Bool {
+        guard reportID == viewportReportID else {
+            MobileDebugLog.anchormux(
+                "zoom.viewport.staleNaturalEcho id=\(reportID) latest=\(viewportReportID) grid=\(cols)x\(rows)"
+            )
+            return false
+        }
+        markViewportReportConfirmed()
+        let changed: Bool
+        if cols == reportedColumns && rows == reportedRows {
+            naturalGridCap = nil
+            changed = clearEffectiveGrid()
+        } else {
+            naturalGridCap = (cols, rows, reportedColumns, reportedRows)
+            changed = updateEffectiveGrid(cols: cols, rows: rows, confirmedViewportEcho: true)
+        }
+        MobileDebugLog.anchormux(
+            "zoom.naturalEcho grid=\(cols)x\(rows) reported=\(reportedColumns)x\(reportedRows) id=\(reportID) capped=\(naturalGridCap != nil) changed=\(changed)"
+        )
+        if changed {
+            setNeedsGeometrySync(reassertNaturalSize: false)
+        }
+        return changed
+    }
+
+    /// The Mac's smaller grid for a natural report, and the grid that report
+    /// asked for (see ``applyNaturalGridEcho(cols:rows:reportID:reportedColumns:reportedRows:)``).
+    private var naturalGridCap: (cols: Int, rows: Int, reportedColumns: Int, reportedRows: Int)?
+
+    /// The cap still in force: the one for the natural grid the phone reports
+    /// now. The surface re-sends an unchanged grid at times; that keeps the cap
+    /// (dropping it until the Mac answered again would flip the grid back and
+    /// forth). A different natural grid (the keyboard moved) leaves no cap until
+    /// the Mac answers it.
+    private var currentNaturalGridCap: (cols: Int, rows: Int)? {
+        guard let cap = naturalGridCap,
+              let reported = lastReportedSize,
+              reported.columns == cap.reportedColumns,
+              reported.rows == cap.reportedRows else { return nil }
+        return (cap.cols, cap.rows)
+    }
+
+    /// Whether the pinned grid is the natural-grid cap (not a full-screen
+    /// program's remote grid).
+    private var effectiveGridIsNaturalCap: Bool {
+        guard let cap = currentNaturalGridCap, let eff = effectiveGrid else { return false }
+        return cap.cols == eff.cols && cap.rows == eff.rows
+    }
+
     public func useNaturalViewSize() {
-        guard clearEffectiveGrid() else { return }
+        guard useNaturalOrCappedGrid() else { return }
         setNeedsGeometrySync(reassertNaturalSize: false)
     }
 
@@ -3057,11 +3122,20 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
     /// - Returns: `false` when the surface reset before the geometry applied.
     @discardableResult
     public func useNaturalViewSizeAndWait() async -> Bool {
-        let changed = clearEffectiveGrid()
+        let changed = useNaturalOrCappedGrid()
         if changed || needsGeometrySync {
             return await syncSurfaceGeometryAndWait(shouldReassertNaturalSize: false)
         }
         return true
+    }
+
+    /// The natural grid, or the Mac's cap on it while one is in force.
+    /// Returns whether the grid changed.
+    private func useNaturalOrCappedGrid() -> Bool {
+        if let cap = currentNaturalGridCap {
+            return updateEffectiveGrid(cols: cap.cols, rows: cap.rows, confirmedViewportEcho: false)
+        }
+        return clearEffectiveGrid()
     }
 
     private func clearEffectiveGrid() -> Bool {
@@ -3379,7 +3453,10 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
     ) {
         // Never fight an in-flight explicit zoom step.
         guard pendingFontSize == nil else { return }
-        guard let eff = effectiveGrid else {
+        // A natural-grid cap (the Mac's pane has fewer rows than the phone) keeps
+        // the user's font: stretching it to fill would narrow the columns the
+        // phone reports and so the Mac's terminal. The spare rows stay empty.
+        guard let eff = effectiveGrid, !effectiveGridIsNaturalCap else {
             if abs(liveFontSize - userBaseFontSize) >= 0.25 {
                 MobileDebugLog.anchormux("zoom.autofit.decay live=\(liveFontSize) base=\(userBaseFontSize)")
                 applyAbsoluteFontSize(userBaseFontSize)
