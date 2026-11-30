@@ -89,10 +89,12 @@ if [[ -n "$(git -C "$ROOT" status --porcelain --untracked-files=normal -- ios Pa
   GIT_SHA="${GIT_SHA}+"
 fi
 
-if [[ -n "$PAIR_MAC_TAG" ]]; then
+# The code lives five minutes, so it is fetched only once the build is done.
+fetch_mac_offer() {
+  [[ -n "$PAIR_MAC_TAG" ]] || return 0
+  local socket cli offer_json
   socket="/tmp/cmux-debug-${PAIR_MAC_TAG}.sock"
-  clis=("$HOME/Library/Developer/Xcode/DerivedData/cmux-${PAIR_MAC_TAG}/Build/Products/Debug/"*.app/Contents/Resources/bin/cmux)
-  cli="${clis[0]}"
+  cli="$HOME/Library/Developer/Xcode/DerivedData/cmux-${PAIR_MAC_TAG}/Build/Products/Debug/cmux DEV ${PAIR_MAC_TAG}.app/Contents/Resources/bin/cmux"
   [[ -x "$cli" ]] || cli=""
   if [[ -z "$cli" || ! -S "$socket" ]]; then
     echo "error: tagged Mac build '$PAIR_MAC_TAG' is not running (socket $socket, CLI ${cli:-missing})" >&2
@@ -105,7 +107,7 @@ if [[ -n "$PAIR_MAC_TAG" ]]; then
     exit 1
   fi
   echo "==> Pairing code issued by '$PAIR_MAC_TAG' (valid 5 minutes)"
-fi
+}
 
 build() {
   local destination="$1"
@@ -142,6 +144,7 @@ if [[ "$TARGET" == "device" ]]; then
   echo "==> Building for $DEVICE_NAME ($DEVICE_UDID)"
   build "id=$DEVICE_UDID"
   APP="$DERIVED/Build/Products/Debug-iphoneos/cmux.app"
+  fetch_mac_offer
   echo "==> Installing $APP"
   xcrun devicectl device install app --device "$DEVICE_ID" "$APP"
   if [[ $LAUNCH -eq 1 ]]; then
@@ -161,6 +164,7 @@ else
   echo "==> Building for $SIMULATOR_NAME ($SIM_UDID)"
   build "platform=iOS Simulator,id=$SIM_UDID"
   APP="$DERIVED/Build/Products/Debug-iphonesimulator/cmux.app"
+  fetch_mac_offer
   echo "==> Installing $APP"
   xcrun simctl install "$SIM_UDID" "$APP"
   if [[ $LAUNCH -eq 1 ]]; then
