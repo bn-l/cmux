@@ -628,6 +628,55 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
             name: UIResponder.keyboardWillChangeFrameNotification,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleComposerTextDidBeginEditing(_:)),
+            name: UITextView.textDidBeginEditingNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleComposerTextDidBeginEditing(_:)),
+            name: UITextField.textDidBeginEditingNotification,
+            object: nil
+        )
+    }
+
+    /// The message box's keyboard has no word-suggestion bar. SwiftUI can turn
+    /// off autocorrection but not spell checking or inline predictions, and iOS
+    /// keeps the bar while any of them is on (the terminal's own input turns all
+    /// three off and has no bar). Set on the field's text view when it starts
+    /// editing, and reload the keyboard if that changed anything.
+    @objc private func handleComposerTextDidBeginEditing(_ notification: Notification) {
+        guard let input = notification.object as? UIView,
+              input.isDescendant(of: composerContainer) else { return }
+        let changed = Self.turnOffTextSuggestions(input)
+        MobileDebugLog.anchormux("composer.textBeganEditing class=\(type(of: input)) suggestionsTurnedOff=\(changed)")
+        if changed {
+            input.reloadInputViews()
+        }
+    }
+
+    /// Turns off autocorrection, spell checking and inline predictions on a text
+    /// view or field. Returns whether anything changed.
+    static func turnOffTextSuggestions(_ input: UIView) -> Bool {
+        if let textView = input as? UITextView {
+            guard textView.autocorrectionType != .no || textView.spellCheckingType != .no
+                || textView.inlinePredictionType != .no else { return false }
+            textView.autocorrectionType = .no
+            textView.spellCheckingType = .no
+            textView.inlinePredictionType = .no
+            return true
+        }
+        if let field = input as? UITextField {
+            guard field.autocorrectionType != .no || field.spellCheckingType != .no
+                || field.inlinePredictionType != .no else { return false }
+            field.autocorrectionType = .no
+            field.spellCheckingType = .no
+            field.inlinePredictionType = .no
+            return true
+        }
+        return false
     }
 
     @objc private func handleAppWillResignActive() {
@@ -1383,6 +1432,11 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
             view.bottomAnchor.constraint(equalTo: composerContainer.bottomAnchor),
         ])
         composerContainer.isHidden = false
+        // Before the first focus too, so the suggestion bar never flashes up.
+        view.layoutIfNeeded()
+        if let input = composerContainer.firstFocusableTextInputInSubtree() {
+            _ = Self.turnOffTextSuggestions(input)
+        }
     }
 
     /// Set the height (points) the open composer band reserves below the docked

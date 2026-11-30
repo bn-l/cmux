@@ -338,12 +338,11 @@ struct TerminalComposerView: View {
                     // room. Each added line grows this view, which the host reserves above the
                     // always-visible toolbar; the toolbar and keyboard never move.
                     .lineLimit(composerLineLimit)
-                    // Natural-language to an agent, so normal iOS text assistance
-                    // is on (autocorrect, sentence-case, spell check). The raw
-                    // terminal input field keeps these OFF; only the composer
-                    // enables them.
+                    // Sentence case for messages to agents, but no autocorrect:
+                    // iOS shows its word-suggestion bar above the keyboard
+                    // whenever autocorrect is on, and the user doesn't want it.
                     .textInputAutocapitalization(.sentences)
-                    .autocorrectionDisabled(false)
+                    .autocorrectionDisabled(true)
                     .focused($isFieldFocused)
                     // Lock the field while dictation owns the text (`.listening`
                     // or `.stopping`). Every recognition callback rewrites the
