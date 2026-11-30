@@ -3719,7 +3719,14 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
         )
     }
 
-    func testExplicitWheelScrollKeepsScrollbackPinnedAgainstLaterBottomPacket() {
+    /// Ghostty samples its viewport under the terminal lock and its packets reach the
+    /// main thread in order, so a bottom packet after the wheel's own packet means the
+    /// viewport really went back to the bottom (a keystroke with `scroll-to-bottom`, a
+    /// prompt jump). The scroll view must follow; staying put would leave the scrollbar
+    /// on a row the terminal no longer shows, and in smooth mode the next gesture would
+    /// commit that stale row back to Ghostty. Output arriving while history is being
+    /// read is covered by TerminalScrollbackPinningTests against a live terminal.
+    func testScrollViewFollowsGhosttyBackToBottomAfterWheelScroll() {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 360, height: 240),
             styleMask: [.titled, .closable],
@@ -3795,9 +3802,9 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
 
         XCTAssertEqual(
             scrollView.contentView.bounds.origin.y,
-            50 * rowPoints,
+            0,
             accuracy: 0.01,
-            "A passive bottom packet should not yank the viewport after an explicit wheel scroll into scrollback"
+            "When Ghostty reports its viewport back at the bottom, the scroll view must follow it"
         )
     }
 
