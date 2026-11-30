@@ -311,5 +311,10 @@ public protocol ControlDebugContext: AnyObject {
     ///
     /// - Returns: The `cmux-benp://pair` URL, or why there is none.
     func controlDebugMobilePairingOffer() -> (url: String?, unavailableReason: String?)
+
+    /// Unpairs every phone for `debug.mobile.remove_paired_devices`.
+    ///
+    /// - Returns: How many were removed.
+    func controlDebugMobileRemovePairedDevices() -> Int
 #endif
 }

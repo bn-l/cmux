@@ -66,6 +66,8 @@ extension ControlCommandCoordinator {
             return debugNotificationDeliveryCounts()
         case "debug.mobile.pairing_offer":
             return debugMobilePairingOffer()
+        case "debug.mobile.remove_paired_devices":
+            return debugMobileRemovePairedDevices()
         case "debug.browser.address_bar_focused":
             return debugBrowserAddressBarFocused(request.params)
         case "debug.browser.favicon":

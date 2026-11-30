@@ -421,5 +421,21 @@ extension TerminalController: ControlDebugContext {
         }
         return (issued.offer.urlString, nil)
     }
+
+    // MARK: - debug.mobile.remove_paired_devices
+
+    func controlDebugMobileRemovePairedDevices() -> Int {
+        let host = MobileHostService.shared
+        var removed = 0
+        for device in host.pairedDevices {
+            do {
+                try host.removePairedDevice(id: device.id)
+                removed += 1
+            } catch {
+                NSLog("debug.mobile.remove_paired_devices: removing %@ failed: %@", device.id, String(describing: error))
+            }
+        }
+        return removed
+    }
 #endif
 }

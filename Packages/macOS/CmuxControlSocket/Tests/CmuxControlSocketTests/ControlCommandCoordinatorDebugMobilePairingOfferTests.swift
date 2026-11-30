@@ -47,3 +47,35 @@ private final class FakeMobilePairingOfferContext: ControlCommandContext {
     }
 }
 #endif
+
+#if DEBUG
+@MainActor
+private final class FakeMobileRemovalContext: ControlCommandContext {
+    var removedCount = 0
+    private(set) var calls = 0
+
+    func controlDebugMobileRemovePairedDevices() -> Int {
+        calls += 1
+        return removedCount
+    }
+}
+
+/// `debug.mobile.remove_paired_devices` lets an end-to-end test remove the
+/// phone it is driving and watch it lose access.
+@MainActor
+@Suite struct ControlCommandCoordinatorDebugMobileRemovalTests {
+    @Test func reportsHowManyPhonesWereRemoved() {
+        // Arrange
+        let context = FakeMobileRemovalContext()
+        context.removedCount = 2
+
+        // Act
+        let result = ControlCommandCoordinator(context: context)
+            .handleDebug(ControlRequest(id: nil, method: "debug.mobile.remove_paired_devices", params: [:]))
+
+        // Assert
+        #expect(result == .ok(.object(["removed": .int(2)])))
+        #expect(context.calls == 1)
+    }
+}
+#endif
