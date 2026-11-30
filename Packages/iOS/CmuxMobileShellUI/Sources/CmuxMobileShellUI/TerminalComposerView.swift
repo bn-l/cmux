@@ -63,23 +63,28 @@ struct TerminalComposerView: View {
     /// lifecycle moves on. Held as `@State` so it survives this value type's
     /// frequent re-creation.
     @State private var stagingTask = StagingTaskBox()
-    /// On-device voice dictation for the field. Owned here so its lifecycle is
-    /// the composer's: it is torn down on send, focus loss, `onDisappear`, and a
-    /// terminal switch so the mic never stays hot after the user leaves. An
-    /// `@Observable` reference type is held with `@State`; SwiftUI tracks the
-    /// `state` it reads (mic button enabled/listening) automatically.
-    @State private var dictation = ComposerDictationController()
-    /// "On my Mac" dictation: records a clip and has the paired Mac transcribe
-    /// it. Same lifecycle as ``dictation``.
-    @State private var macDictation = MacDictationController()
-    /// The user's pick in Settings > Dictation (`""` until they pick).
-    @AppStorage(MobileDictationPreference.defaultsKey) private var dictationPreference = ""
+    /// Dictation into the field, shared with the mic column beside the dock
+    /// (``TerminalComposerMicColumn``), which starts and stops it. Its lifecycle
+    /// is the composer's: it is torn down on send, focus loss, `onDisappear`, and
+    /// a terminal switch so the mic never stays hot after the user leaves.
+    let dictationSession: TerminalComposerDictation
 
-    init(store: CMUXMobileShellStore, terminalID: String, requestHeightRemeasure: @escaping () -> Void) {
+    init(
+        store: CMUXMobileShellStore,
+        terminalID: String,
+        dictation: TerminalComposerDictation,
+        requestHeightRemeasure: @escaping () -> Void
+    ) {
         self.store = store
         self.terminalID = terminalID
+        self.dictationSession = dictation
         self.requestHeightRemeasure = requestHeightRemeasure
     }
+
+    /// On-device voice dictation.
+    private var dictation: ComposerDictationController { dictationSession.onDevice }
+    /// "On my Mac" dictation.
+    private var macDictation: MacDictationController { dictationSession.onMac }
 
     /// Single-line height of the round attach button beside the field. It stays
     /// pinned to the bottom edge of the (taller) field via the outer `HStack`'s
@@ -117,19 +122,13 @@ struct TerminalComposerView: View {
         store.composerCanSend(forTerminalID: terminalID) && !macDictation.locksComposerField
     }
 
-    /// Whether a new dictation goes through the Mac.
-    private var dictatesOnMac: Bool {
-        MobileDictationPreference.resolved(stored: dictationPreference, macModel: store.macDictationModel) == .mac
-    }
-
     /// Whether either dictation owns the field.
     private var dictationLocksField: Bool {
-        dictation.locksComposerField || macDictation.locksComposerField
+        dictationSession.locksField
     }
 
     private func cancelDictation() {
-        dictation.cancel()
-        macDictation.cancel()
+        dictationSession.cancel()
     }
 
     /// This terminal's staged image attachments, shown as the chip row above the
@@ -384,8 +383,6 @@ struct TerminalComposerView: View {
                     .accessibilityIdentifier("MobileComposerSend")
                     .accessibilityLabel(L10n.string("mobile.composer.send", defaultValue: "Send"))
                 }
-
-                micButton
             }
         }
         .padding(.horizontal, 12)
@@ -404,52 +401,6 @@ struct TerminalComposerView: View {
             guard !items.isEmpty else { return }
             stagePickedItems(items)
         }
-    }
-
-    /// Mic button for voice dictation, to the right of the message box.
-    /// Tapping toggles dictation; while listening it shows a filled,
-    /// tinted mic. Disabled when the recognizer is unavailable or permission was
-    /// denied so the user is never left tapping a dead control.
-    private var micButton: some View {
-        let listening = dictation.state.isListening || macDictation.state.isListening
-        return MobileComposerIconButton(
-            systemImage: "mic",
-            activeSystemImage: "mic.fill",
-            isActive: listening,
-            foregroundStyle: listening ? AnyShapeStyle(Color.red) : AnyShapeStyle(TerminalPalette.foreground.opacity(0.7)),
-            size: controlHeight,
-            pulsesWhenActive: true,
-            isDisabled: dictatesOnMac ? !macDictation.isAvailable || macDictation.isTranscribing : !dictation.isAvailable,
-            accessibilityIdentifier: "MobileComposerMic",
-            accessibilityLabel: listening
-                ? L10n.string("mobile.composer.mic.stop", defaultValue: "Stop dictation")
-                : L10n.string("mobile.composer.mic.start", defaultValue: "Start dictation")
-        ) {
-            toggleDictation()
-        }
-    }
-
-    /// Toggle voice dictation. On start the current text is captured as the merge
-    /// base and partial transcriptions are written back into `terminalInputText`
-    /// (base + transcript) so dictation appends to whatever was already typed.
-    private func toggleDictation() {
-        // A dictation already under way finishes where it started, even if the
-        // Mac's offer changed meanwhile.
-        let macActive = macDictation.state != .idle && macDictation.state != .unavailable
-        let useMac = macActive || (!dictation.locksComposerField && dictatesOnMac)
-        guard useMac else {
-            dictation.toggle(existingText: store.terminalInputText) { merged in
-                store.terminalInputText = merged
-            }
-            return
-        }
-        macDictation.toggle(
-            existingText: store.terminalInputText,
-            transcribe: { [store] audio, format in
-                try await store.transcribeDictationOnMac(audio, format: format)
-            },
-            onText: { merged in store.terminalInputText = merged }
-        )
     }
 
     /// What dictation is doing, above the field: the recording timer, the

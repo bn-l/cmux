@@ -139,6 +139,9 @@ struct GhosttySurfaceRepresentable: UIViewRepresentable {
         /// surface's composer band. Built lazily on first open and torn down on
         /// dismantle; mounted/unmounted by ``setComposerMounted(_:)``.
         private var composerController: UIHostingController<TerminalComposerView>?
+        /// Hosts the mic column right of the key row and the composer band; built,
+        /// mounted and torn down with ``composerController``.
+        private var micController: UIHostingController<TerminalComposerMicColumn>?
         private var composerMounted = false
         /// The theme generation already pushed to the live runtime, so a repeated
         /// `updateUIView` for the same generation does not rebuild the config again.
@@ -291,9 +294,14 @@ struct GhosttySurfaceRepresentable: UIViewRepresentable {
             composerMounted = mounted
             composerMountGeneration &+= 1
             if mounted {
-                let controller = composerController ?? makeComposerController(store: store)
-                composerController = controller
+                if composerController == nil || micController == nil {
+                    let dictation = TerminalComposerDictation()
+                    composerController = makeComposerController(store: store, dictation: dictation)
+                    micController = makeMicController(store: store, dictation: dictation)
+                }
+                guard let controller = composerController, let micController else { return }
                 surfaceView.mountComposerView(controller.view)
+                surfaceView.mountSideColumnView(micController.view, width: TerminalComposerMicColumn.width)
                 // The field opens at one line; report its initial height without
                 // animation (the composer's open transition already animates), then
                 // live grows/shrinks animate.
@@ -314,6 +322,7 @@ struct GhosttySurfaceRepresentable: UIViewRepresentable {
                           self.composerMountGeneration == generation,
                           !self.composerMounted else { return }
                     self.surfaceView?.mountComposerView(nil)
+                    self.surfaceView?.mountSideColumnView(nil, width: 0)
                 }
             }
         }
@@ -323,8 +332,11 @@ struct GhosttySurfaceRepresentable: UIViewRepresentable {
         /// changes; the coordinator measures the ideal height with `sizeThatFits` and
         /// sizes the surface band.
         @MainActor
-        private func makeComposerController(store: CMUXMobileShellStore) -> UIHostingController<TerminalComposerView> {
-            let view = TerminalComposerView(store: store, terminalID: surfaceID) { [weak self] in
+        private func makeComposerController(
+            store: CMUXMobileShellStore,
+            dictation: TerminalComposerDictation
+        ) -> UIHostingController<TerminalComposerView> {
+            let view = TerminalComposerView(store: store, terminalID: surfaceID, dictation: dictation) { [weak self] in
                 // Content changed (a line added/removed, or cleared after send): live
                 // grows/shrinks animate. `setComposerBandHeight` is idempotent on
                 // unchanged heights, so a no-op change is harmless.
@@ -336,6 +348,22 @@ struct GhosttySurfaceRepresentable: UIViewRepresentable {
             // height flows separately through `sizeThatFits`. Clear background so the
             // terminal/glass shows through.
             controller.view.backgroundColor = .clear
+            return controller
+        }
+
+        /// Build the hosting controller for the mic column. It fills the column the
+        /// surface frames, so it needs no measuring.
+        @MainActor
+        private func makeMicController(
+            store: CMUXMobileShellStore,
+            dictation: TerminalComposerDictation
+        ) -> UIHostingController<TerminalComposerMicColumn> {
+            let controller = UIHostingController(rootView: TerminalComposerMicColumn(store: store, dictation: dictation))
+            controller.view.backgroundColor = .clear
+            // The surface already places the column above the keyboard. Left on,
+            // SwiftUI's keyboard safe area squeezed the button to a sliver above
+            // the column while the keyboard was up.
+            controller.safeAreaRegions = []
             return controller
         }
 
@@ -369,7 +397,8 @@ struct GhosttySurfaceRepresentable: UIViewRepresentable {
             let hostView: UIView = controller.view
             hostView.setNeedsLayout()
             hostView.layoutIfNeeded()
-            let width = max(1, surfaceView.bounds.width)
+            // The band ends where the mic column starts.
+            let width = max(1, surfaceView.bounds.width - TerminalComposerMicColumn.width)
             let target = CGSize(width: width, height: .greatestFiniteMagnitude)
             let fitting = controller.sizeThatFits(in: target)
             surfaceView.setComposerBandHeight(fitting.height, animated: animated)
@@ -389,7 +418,9 @@ struct GhosttySurfaceRepresentable: UIViewRepresentable {
         @MainActor
         func tearDownComposer() {
             surfaceView?.mountComposerView(nil)
+            surfaceView?.mountSideColumnView(nil, width: 0)
             composerController = nil
+            micController = nil
             composerMounted = false
         }
 

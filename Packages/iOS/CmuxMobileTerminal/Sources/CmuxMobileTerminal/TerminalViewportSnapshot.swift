@@ -7,6 +7,10 @@ struct TerminalViewportSnapshot {
     let keyboardOccupancy: CGFloat
     let composerFrame: CGRect
     let toolbarFrame: CGRect
+    /// The column right of the toolbar and composer band, spanning both. Just
+    /// past the right edge while the composer is closed or the chrome hidden,
+    /// so it slides in and out with the dock.
+    let sideColumnFrame: CGRect
     let layoutViewportRect: CGRect
     let liveViewportRect: CGRect
 

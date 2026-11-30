@@ -32,10 +32,15 @@ struct TerminalViewportCoordinator {
         let effectiveComposerHeight = inputs.chromeHidden ? 0 : inputs.composerBandHeight
         let composerTop = bottomEdge - effectiveComposerHeight
         let composerY = max(0, composerTop)
+        // While the composer is open, the side column takes the right edge of
+        // both rows; the toolbar and the band end where it starts.
+        let sideColumnWidth = min(max(0, inputs.sideColumnWidth), bounds.width)
+        let sideColumnShown = effectiveComposerHeight > 0 && sideColumnWidth > 0
+        let rowWidth = bounds.width - (sideColumnShown ? sideColumnWidth : 0)
         let composerFrame = CGRect(
             x: 0,
             y: composerY,
-            width: bounds.width,
+            width: rowWidth,
             height: max(0, bottomEdge - composerY)
         )
         let toolbarBottom = effectiveComposerHeight > 0 ? composerFrame.minY : bottomEdge
@@ -44,8 +49,14 @@ struct TerminalViewportCoordinator {
         let toolbarFrame = CGRect(
             x: 0,
             y: toolbarTop,
-            width: bounds.width,
+            width: rowWidth,
             height: max(0, toolbarBottom - toolbarTop)
+        )
+        let sideColumnFrame = CGRect(
+            x: sideColumnShown ? rowWidth : bounds.width,
+            y: toolbarFrame.minY,
+            width: sideColumnWidth,
+            height: max(0, (sideColumnShown ? composerFrame.maxY : toolbarFrame.maxY) - toolbarFrame.minY)
         )
 
         let layoutViewport = CGRect(
@@ -65,6 +76,7 @@ struct TerminalViewportCoordinator {
             keyboardOccupancy: occupancy,
             composerFrame: composerFrame,
             toolbarFrame: toolbarFrame,
+            sideColumnFrame: sideColumnFrame,
             layoutViewportRect: layoutViewport,
             liveViewportRect: CGRect(
                 x: 0,

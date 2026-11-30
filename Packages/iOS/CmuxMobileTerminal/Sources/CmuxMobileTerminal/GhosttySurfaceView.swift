@@ -523,11 +523,7 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
             // is a sibling of `composerContainer`, so `endEditing` on the container
             // alone would resign nothing and the keyboard would stay up.
             if self.keyboardVisible {
-                if self.inputProxy.isFirstResponder {
-                    self.resignInput()
-                } else {
-                    self.composerContainer.endEditing(true)
-                }
+                self.lowerKeyboard()
             } else {
                 self.focusInput()
             }
@@ -746,6 +742,12 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
     /// above it upward while the band stays pinned to the keyboard — the keyboard
     /// itself never moves.
     private var composerBandHeight: CGFloat = 0
+    /// The column on the right that spans the docked toolbar and the open composer
+    /// band. The host mounts the mic into it (``mountSideColumnView(_:width:)``);
+    /// positioned by ``layoutBottomDock()`` from the same snapshot as the two rows.
+    private let sideColumnContainer = UIView()
+    /// Width the host asked for when it mounted the side column.
+    private var sideColumnWidth: CGFloat = 0
     /// True once SwiftUI has dismantled the hosting representable for this
     /// surface. A dismantled surface performs no render, output, or
     /// accessibility work so a view SwiftUI has removed cannot keep driving the
@@ -925,8 +927,37 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
         // is visible above the strip.
         toolbar.layer.zPosition = Self.bottomChromeZPosition
         toolbar.clipsToBounds = false
+        // iOS gives apps no touches on the system keyboard, so a downward swipe
+        // on the key row just above it is what lowers the keyboard.
+        let swipeDown = UISwipeGestureRecognizer(target: self, action: #selector(handleToolbarSwipeDown(_:)))
+        swipeDown.direction = .down
+        swipeDown.delegate = self
+        toolbar.addGestureRecognizer(swipeDown)
+        toolbarSwipeDownRecognizer = swipeDown
         updateDockedToolbarVisibility()
         layoutBottomDock()
+    }
+
+    /// The downward swipe on the docked key row (``installPersistentToolbar()``).
+    private weak var toolbarSwipeDownRecognizer: UISwipeGestureRecognizer?
+
+    @objc private func handleToolbarSwipeDown(_ gesture: UISwipeGestureRecognizer) {
+        guard gesture.state == .ended, keyboardVisible else { return }
+        lowerKeyboard()
+    }
+
+    /// Lower the keyboard, leaving the toolbar and any open composer (and its
+    /// draft) in place. Resigns whichever responder owns the keyboard: with the
+    /// composer open the terminal's hidden input proxy can still hold first
+    /// responder (a terminal tap focuses the proxy without closing the band), and
+    /// the proxy is a sibling of `composerContainer`, so `endEditing` on the
+    /// container alone would resign nothing.
+    private func lowerKeyboard() {
+        if inputProxy.isFirstResponder {
+            resignInput()
+        } else {
+            composerContainer.endEditing(true)
+        }
     }
 
     /// Layer `zPosition` for the bottom chrome (toolbar + composer band), placing it
@@ -999,7 +1030,8 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
             chromeHidden: chromeHidden,
             chromeVisible: dockedToolbarShouldBeVisible && dockedToolbar?.isHidden == false,
             toolbarFrame: dockedToolbar?.frame,
-            toolbarPresentationFrame: dockedToolbar?.layer.presentation()?.frame
+            toolbarPresentationFrame: dockedToolbar?.layer.presentation()?.frame,
+            sideColumnWidth: sideColumnContainer.subviews.isEmpty ? 0 : sideColumnWidth
         ))
     }
 
@@ -1061,6 +1093,7 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
         // Its frame already collapses to `.zero` while hidden (see
         // ``bottomDockFrames()``); toggling `isHidden` also stops it intercepting taps.
         composerContainer.isHidden = !shouldShow || composerContainer.subviews.isEmpty
+        sideColumnContainer.isHidden = !shouldShow || sideColumnContainer.subviews.isEmpty
         reservedToolbarHeight = reserved
         layoutRenderedTerminalForCurrentViewport()
         setNeedsGeometrySync()
@@ -1295,6 +1328,32 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
         composerContainer.clipsToBounds = false
         composerContainer.layer.zPosition = Self.bottomChromeZPosition
         addSubview(composerContainer)
+        sideColumnContainer.backgroundColor = .clear
+        sideColumnContainer.isHidden = true
+        sideColumnContainer.clipsToBounds = false
+        sideColumnContainer.layer.zPosition = Self.bottomChromeZPosition
+        addSubview(sideColumnContainer)
+        layoutBottomDock()
+    }
+
+    /// Mount (or unmount, with `nil`) the host-built view for the column right of the
+    /// toolbar and composer band; both rows narrow by `width` while the composer is
+    /// open. Pinned edge-to-edge like the composer field, so the column's frame from
+    /// ``layoutBottomDock()`` drives its size.
+    public func mountSideColumnView(_ view: UIView?, width: CGFloat) {
+        sideColumnContainer.subviews.forEach { $0.removeFromSuperview() }
+        sideColumnWidth = view == nil ? 0 : max(0, width)
+        if let view {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            sideColumnContainer.addSubview(view)
+            NSLayoutConstraint.activate([
+                view.leadingAnchor.constraint(equalTo: sideColumnContainer.leadingAnchor),
+                view.trailingAnchor.constraint(equalTo: sideColumnContainer.trailingAnchor),
+                view.topAnchor.constraint(equalTo: sideColumnContainer.topAnchor),
+                view.bottomAnchor.constraint(equalTo: sideColumnContainer.bottomAnchor),
+            ])
+        }
+        sideColumnContainer.isHidden = view == nil || chromeHidden
         layoutBottomDock()
     }
 
@@ -1386,9 +1445,9 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
     /// own curve/duration through ``startKeyboardHeightAnimation(to:transition:)``.
     private static let composerReflowDuration: TimeInterval = 0.25
 
-    private func bottomDockFrames() -> (composer: CGRect, toolbar: CGRect) {
+    private func bottomDockFrames() -> (composer: CGRect, toolbar: CGRect, sideColumn: CGRect) {
         let snapshot = viewportSnapshot()
-        return (snapshot.composerFrame, snapshot.toolbarFrame)
+        return (snapshot.composerFrame, snapshot.toolbarFrame, snapshot.sideColumnFrame)
     }
 
     /// Position the composer band and docked toolbar from one viewport snapshot.
@@ -1399,6 +1458,7 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
     private func layoutBottomDock(using snapshot: TerminalViewportSnapshot) {
         composerContainer.frame = snapshot.composerFrame
         dockedToolbar?.frame = snapshot.toolbarFrame
+        sideColumnContainer.frame = snapshot.sideColumnFrame
     }
 
     /// Animate the whole bottom dock (composer band + toolbar) to its current target
@@ -1419,6 +1479,7 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
         ) { [weak self] in
             self?.composerContainer.frame = frames.composer
             self?.dockedToolbar?.frame = frames.toolbar
+            self?.sideColumnContainer.frame = frames.sideColumn
         } completion: { [weak self] _ in
             // Settle the terminal on the toolbar's final frame (see
             // setComposerBandHeight).
@@ -3728,7 +3789,20 @@ extension GhosttySurfaceView: UIGestureRecognizerDelegate {
            let touched = touch.view, touched.isDescendant(of: composerContainer) {
             return false
         }
+        if !sideColumnContainer.isHidden,
+           let touched = touch.view, touched.isDescendant(of: sideColumnContainer) {
+            return false
+        }
         return true
+    }
+
+    /// The key row's swipe-down runs alongside the row's own horizontal
+    /// scrolling and its buttons, so neither blocks the other.
+    public func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        gestureRecognizer === toolbarSwipeDownRecognizer
     }
 }
 
