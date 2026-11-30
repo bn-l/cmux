@@ -1364,7 +1364,14 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
                 delay: 0,
                 options: [.curveEaseInOut, .beginFromCurrentState],
                 animations: apply,
-                completion: { _ in completion?() }
+                completion: { [weak self] _ in
+                    // The terminal follows the toolbar's on-screen (presentation)
+                    // frame, which inside the animation block is still the old
+                    // one. Without this the render rect stayed where the band
+                    // was: 49 pt too high after a close, the top rows hidden.
+                    self?.layoutRenderedTerminalForCurrentViewport()
+                    completion?()
+                }
             )
         } else {
             apply()
@@ -1412,6 +1419,10 @@ public final class GhosttySurfaceView: UIView, TerminalSurfaceHosting {
         ) { [weak self] in
             self?.composerContainer.frame = frames.composer
             self?.dockedToolbar?.frame = frames.toolbar
+        } completion: { [weak self] _ in
+            // Settle the terminal on the toolbar's final frame (see
+            // setComposerBandHeight).
+            self?.layoutRenderedTerminalForCurrentViewport()
         }
     }
 
