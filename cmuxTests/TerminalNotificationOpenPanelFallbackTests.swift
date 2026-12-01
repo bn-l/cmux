@@ -38,6 +38,7 @@ struct TerminalNotificationOpenPanelFallbackTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.identifier = NSUserInterfaceItemIdentifier("cmux.main.\(windowId.uuidString)")
         window.makeKeyAndOrderFront(nil)
 

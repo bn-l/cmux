@@ -2,10 +2,56 @@ import CmuxCommandPalette
 import CmuxSettings
 
 extension KeyboardShortcutSettings.Action {
+    var allowsBareFirstStroke: Bool {
+        switch self {
+        case .diffViewerScrollDown,
+             .diffViewerScrollUp,
+             .diffViewerScrollHalfPageDown,
+             .diffViewerScrollHalfPageUp,
+             .diffViewerScrollDownEmacs,
+             .diffViewerScrollUpEmacs,
+             .diffViewerScrollToBottom,
+             .diffViewerScrollToTop,
+             .diffViewerOpenFileSearch,
+             .diffViewerNextFile,
+             .diffViewerPreviousFile,
+             .diffViewerNextHunk,
+             .diffViewerPreviousHunk,
+             .diffViewerToggleViewed:
+            return true
+        default:
+            return false
+        }
+    }
+
+    var isBrowserContentShortcut: Bool {
+        switch self {
+        case .diffViewerScrollDown,
+             .diffViewerScrollUp,
+             .diffViewerScrollHalfPageDown,
+             .diffViewerScrollHalfPageUp,
+             .diffViewerScrollDownEmacs,
+             .diffViewerScrollUpEmacs,
+             .diffViewerScrollToBottom,
+             .diffViewerScrollToTop,
+             .diffViewerOpenFileSearch,
+             .diffViewerNextFile,
+             .diffViewerPreviousFile,
+             .diffViewerNextHunk,
+             .diffViewerPreviousHunk,
+             .diffViewerToggleViewed:
+            return true
+        default:
+            return false
+        }
+    }
+
     enum ShortcutContext: Equatable {
         case application
+        case commandPaletteVisible
         case nonBrowserPanel
         case browserPanel
+        case viewerPanel
         case browserOrFilePreviewTextEditor
         case markdownPanel
         case canvasLayout
@@ -30,8 +76,10 @@ extension KeyboardShortcutSettings.Action {
         ) -> Bool {
             switch self {
             case .application: return true
+            case .commandPaletteVisible: return false
             case .nonBrowserPanel: return !focusedBrowserPanel
             case .browserPanel: return focusedBrowserPanel
+            case .viewerPanel: return focusedBrowserPanel || focusedMarkdownPanel
             case .browserOrFilePreviewTextEditor: return focusedBrowserPanel || focusedFilePreviewTextEditor
             case .markdownPanel: return focusedMarkdownPanel
             case .canvasLayout: return workspaceCanvasLayout
@@ -44,7 +92,7 @@ extension KeyboardShortcutSettings.Action {
         }
 
         func isAvailable(_ context: ShortcutEventFocusContext) -> Bool {
-            isAvailable(
+            return isAvailable(
                 focusedBrowserPanel: context.browserPanel != nil,
                 focusedMarkdownPanel: context.markdownPanel != nil,
                 focusedFilePreviewTextEditor: context.filePreviewTextEditorFocused,
@@ -53,7 +101,10 @@ extension KeyboardShortcutSettings.Action {
         }
 
         func isAvailable(commandPaletteContext context: CommandPaletteContextSnapshot) -> Bool {
-            isAvailable(
+            if self == .commandPaletteVisible {
+                return true
+            }
+            return isAvailable(
                 focusedBrowserPanel: context.bool(CommandPaletteContextKeys.panelIsBrowser),
                 focusedMarkdownPanel: context.bool(CommandPaletteContextKeys.panelIsMarkdown),
                 focusedFilePreviewTextEditor: context.bool(CommandPaletteContextKeys.panelIsFilePreviewTextEditor),
@@ -64,8 +115,10 @@ extension KeyboardShortcutSettings.Action {
         var defaultWhenClause: ShortcutWhenClause {
             switch self {
             case .application: return .always
+            case .commandPaletteVisible: return .key(ShortcutContextKnownKey.commandPaletteVisible.rawValue)
             case .nonBrowserPanel: return .not(.atom(.browserFocus))
             case .browserPanel: return .atom(.browserFocus)
+            case .viewerPanel: return .or(.atom(.browserFocus), .atom(.markdownFocus))
             case .browserOrFilePreviewTextEditor:
                 return .or(.atom(.browserFocus), .atom(.filePreviewTextEditorFocus))
             case .markdownPanel: return .atom(.markdownFocus)
@@ -89,6 +142,15 @@ extension KeyboardShortcutSettings.Action {
                 || (self == .nonBrowserPanel && other == .markdownPanel) {
                 return true
             }
+            if self == .viewerPanel || other == .viewerPanel {
+                let paired = self == .viewerPanel ? other : self
+                switch paired {
+                case .browserPanel, .browserOrFilePreviewTextEditor, .markdownPanel, .nonBrowserPanel, .canvasLayout:
+                    return true
+                default:
+                    return false
+                }
+            }
             if self == .browserOrFilePreviewTextEditor || other == .browserOrFilePreviewTextEditor {
                 let paired = self == .browserOrFilePreviewTextEditor ? other : self
                 switch paired {
@@ -108,16 +170,35 @@ extension KeyboardShortcutSettings.Action {
                     && other != .browserOrFilePreviewTextEditor
                     && self != .markdownPanel
                     && other != .markdownPanel
+                    && self != .viewerPanel
+                    && other != .viewerPanel
             }
             return false
         }
     }
 
+    var hasPriorityShortcutRouting: Bool {
+        switch self {
+        case .commandPaletteNext, .commandPalettePrevious:
+            return true
+        default:
+            return false
+        }
+    }
+
+
     var shortcutContext: ShortcutContext {
         switch self {
-        case .diffViewerScrollDown, .diffViewerScrollUp, .diffViewerScrollToBottom,
-             .diffViewerScrollToTop, .diffViewerOpenFileSearch:
+        case .diffViewerScrollDown, .diffViewerScrollUp,
+             .diffViewerScrollHalfPageDown, .diffViewerScrollHalfPageUp,
+             .diffViewerScrollDownEmacs, .diffViewerScrollUpEmacs, .diffViewerScrollToBottom,
+             .diffViewerScrollToTop:
+            return .viewerPanel
+        case .diffViewerOpenFileSearch, .diffViewerNextFile, .diffViewerPreviousFile,
+             .diffViewerNextHunk, .diffViewerPreviousHunk, .diffViewerToggleViewed:
             return .browserPanel
+        case .commandPaletteNext, .commandPalettePrevious:
+            return .commandPaletteVisible
         case .renameTab, .renameWorkspace, .sendCtrlFToTerminal, .clearScreenKeepScrollback:
             return .nonBrowserPanel
         case .browserBack, .browserForward, .browserReload, .browserHardReload,

@@ -1,4 +1,5 @@
 import AppKit
+import os
 import SwiftUI
 import CmuxTerminalCore
 
@@ -27,6 +28,8 @@ enum AppearanceMode: String, CaseIterable, Identifiable {
         }
     }
 }
+
+nonisolated private let appearanceLogger = Logger(subsystem: "com.cmuxterm.app", category: "appearance")
 
 enum AppearanceSettings {
     struct LiveApplyEnvironment {
@@ -220,12 +223,49 @@ enum AppearanceSettings {
             duringLaunch: duringLaunch,
             environment: environment
         )
+        appearanceLogger.notice(
+            "apply mode=\(normalized.rawValue, privacy: .public) source=\(source, privacy: .public) duringLaunch=\(duringLaunch, privacy: .public) appAppearance=\(appearance?.name.rawValue ?? "follow-system", privacy: .public) appleInterfaceStyle=\(SystemAppearance.current().interfaceStyle ?? "light", privacy: .public)"
+        )
         environment.setApplicationAppearance(appearance)
         if synchronizeTerminalTheme {
             environment.synchronizeTerminalThemeWithAppearance(appearance, source)
         }
         return normalized
     }
+
+    /// Releases the concrete appearance pinned while launching in system mode.
+    ///
+    /// During launch, system mode pins `NSApp.appearance` to the light or dark
+    /// value read from the `AppleInterfaceStyle` default, because touching
+    /// `effectiveAppearance` before `applicationDidFinishLaunching` can crash
+    /// on Tahoe. Nothing used to clear that pin, so the app ignored every
+    /// later macOS light/dark change, and a stale launch-time read kept cmux
+    /// dark under a light system (or the reverse) until it was restarted.
+    /// Clearing it hands the appearance back to AppKit, which follows the
+    /// live system setting; the terminal theme re-resolves from it too.
+    ///
+    /// - Returns: Whether a launch pin was released (system mode only).
+    @discardableResult
+    static func releaseLaunchAppearancePin(
+        defaults: UserDefaults = .standard,
+        source: String,
+        environment: LiveApplyEnvironment = .live
+    ) -> Bool {
+#if DEBUG
+        launchPinReleaseSourcesForTesting.insert(source)
+#endif
+        guard mode(for: defaults.string(forKey: appearanceModeKey)) == .system else { return false }
+        appearanceLogger.notice("launchPin.release source=\(source, privacy: .public)")
+        environment.setApplicationAppearance(nil)
+        environment.synchronizeTerminalThemeWithAppearance(nil, source)
+        return true
+    }
+
+#if DEBUG
+    /// Every caller that released the launch pin, so tests can check that
+    /// app launch reaches it.
+    nonisolated(unsafe) static var launchPinReleaseSourcesForTesting: Set<String> = []
+#endif
 
     private static func applicationAppearance(
         for mode: AppearanceMode,

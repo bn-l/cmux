@@ -1,4 +1,5 @@
 import AppKit
+import os
 import CmuxAppKitSupportUI
 import CmuxAuthRuntime
 import CmuxBrowser
@@ -381,6 +382,8 @@ final class CmuxMainThreadTurnProfiler {
     }
 }
 #endif
+
+nonisolated private let sessionSaveLogger = Logger(subsystem: "com.cmuxterm.app", category: "session")
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate, NSMenuItemValidation, NSMenuDelegate, CmuxConfigStoreReloadEnvironment {
@@ -1108,6 +1111,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         AppIconLaunchState.markDidFinishLaunching()
         AppearanceSettingsUserDefaultsObserver.shared.startObserving()
         systemAppearanceObserver.startObserving()
+        // After the observer starts, so releasing the launch pin reaches the
+        // chrome and terminal through the normal appearance-change path.
+        AppearanceSettings.releaseLaunchAppearancePin(source: "AppDelegate.didFinishLaunching")
         BrowserSystemProxyWatcher.shared.startObserving()
         if isRunningUnderXCTest {
             NSApp.setActivationPolicy(UnitTestHostActivation.isBlocked ? .prohibited : .regular)
@@ -1906,6 +1912,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let lineFormat = env["CMUX_UI_TEST_TERMINAL_CMD_CLICK_LINE_FORMAT"]?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let linePrefix = env["CMUX_UI_TEST_TERMINAL_CMD_CLICK_LINE_PREFIX"] ?? ""
+        let fixtureIsDirectory = env["CMUX_UI_TEST_TERMINAL_CMD_CLICK_FILE_IS_DIRECTORY"] == "1"
         let displaySuffix = env["CMUX_UI_TEST_TERMINAL_CMD_CLICK_DISPLAY_SUFFIX"] ?? ""
         let displayAsAbsolutePath = env["CMUX_UI_TEST_TERMINAL_CMD_CLICK_DISPLAY_AS_ABSOLUTE_PATH"] == "1"
         if let rawOpenSupportedFiles = env["CMUX_UI_TEST_OPEN_SUPPORTED_FILES_IN_CMUX"]?
@@ -2509,6 +2516,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     payload["lastCommandError"] = "Stationary command click did not open a URL"
                 }
 
+            case "report_open_panels":
+                // cmux opens routed files one main-loop turn after the click
+                // (`CommandClickFileOpenRouter.deferredOpenFileInCmux`), so
+                // tests poll this instead of reading the click's own result.
+                let canonicalPaths: ([String]) -> [String] = { paths in
+                    paths.map { ($0 as NSString).resolvingSymlinksInPath }.sorted()
+                }
+                payload["lastCommandMarkdownPanelPaths"] = canonicalPaths(
+                    workspace.panels.values.compactMap { ($0 as? MarkdownPanel)?.filePath }
+                )
+                payload["lastCommandFilePreviewPanelPaths"] = canonicalPaths(
+                    workspace.panels.values.compactMap { ($0 as? FilePreviewPanel)?.filePath }
+                )
+                payload["lastCommandSucceeded"] = "1"
+
             case "select_token_and_hold_command":
                 guard let selectionStart = pointFromPayload("tokenSelectionStartInTerminal", in: terminalPanel),
                       let selectionEnd = pointFromPayload("tokenSelectionEndInTerminal", in: terminalPanel) else {
@@ -2640,7 +2662,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     at: expectedFileURL.deletingLastPathComponent(),
                     withIntermediateDirectories: true
                 )
-                if !FileManager.default.fileExists(atPath: expectedFileURL.path) {
+                if fixtureIsDirectory {
+                    try FileManager.default.createDirectory(at: expectedFileURL, withIntermediateDirectories: true)
+                } else if !FileManager.default.fileExists(atPath: expectedFileURL.path) {
                     try "fixture\n".write(to: expectedFileURL, atomically: true, encoding: .utf8)
                 }
                 if !FileManager.default.fileExists(atPath: siblingFileURL.path) {
@@ -3593,7 +3617,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            // Save before returning: macOS can end the process soon after
+            // posting this, and a Task would only run on a later turn.
+            MainActor.assumeIsolated {
                 guard let self else { return }
                 self.isTerminatingApp = true
                 _ = self.saveSessionSnapshotIncludingProcessDetectedIndexes(includeScrollback: true, removeWhenEmpty: false)
@@ -3607,7 +3633,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            Task { @MainActor [weak self] in
+            MainActor.assumeIsolated {
                 guard let self else { return }
                 if self.isTerminatingApp {
                     _ = self.saveSessionSnapshotIncludingProcessDetectedIndexes(includeScrollback: true, removeWhenEmpty: false)
@@ -3860,6 +3886,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 #if DEBUG
         debugLogSessionSaveSnapshot(snapshot, includeScrollback: includeScrollback)
 #endif
+        if includeScrollback {
+            let terminals = snapshot.windows
+                .flatMap(\.tabManager.workspaces)
+                .flatMap(\.panels)
+                .compactMap(\.terminal)
+            sessionSaveLogger.notice(
+                "save.withOutput terminating=\(self.isTerminatingApp, privacy: .public) terminals=\(terminals.count, privacy: .public) withOutput=\(terminals.filter { $0.scrollback?.isEmpty == false }.count, privacy: .public)"
+            )
+        }
         persistSessionSnapshot(
             snapshot,
             removeWhenEmpty: false,
@@ -5469,6 +5504,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func focusMainWindow(windowId: UUID) -> Bool {
         guard let window = windowForMainWindowId(windowId) else { return false }
+        // Without a registered context only an on-screen (recoverable) window may be
+        // focused; a closed window whose objects linger must not be brought back.
+        guard mainWindowContexts.values.contains(where: { $0.windowId == windowId })
+            || isPresentableUnregisteredMainWindow(window) else {
+            return false
+        }
         let didFocus = mainWindowVisibilityController.focus(window, reason: .focusMainWindow)
         if didFocus {
             publishCmuxWindowLifecycle(name: "window.focused", windowId: windowId, origin: "focus_request")
@@ -10030,13 +10071,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
 
         guard key.contains("Exit") else {
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.writeGotoSplitTestData([
-                    key: self.isWebViewFocused(panel) ? "true" : "false",
-                    "\(key)PanelId": panelId.uuidString
-                ])
+            // The omnibar takes focus on a later SwiftUI update than this
+            // notification (onChange of the pending focus request), so one
+            // sample on the next main-queue turn could still see WebKit as first
+            // responder. Sample until the field editor holds focus or the deadline
+            // passes, then record that state.
+            let deadline = Date().addingTimeInterval(1.5)
+            func sample() {
+                guard let currentPanel = self.tabManager?.selectedWorkspace?.browserPanel(for: panelId) else { return }
+                let webViewFocused = self.isWebViewFocused(currentPanel)
+                let fieldEditorFocused =
+                    (currentPanel.webView.window?.firstResponder as? NSTextView)?.isFieldEditor == true
+                guard (webViewFocused || !fieldEditorFocused), Date() < deadline else {
+                    self.writeGotoSplitTestData([
+                        key: webViewFocused ? "true" : "false",
+                        "\(key)PanelId": panelId.uuidString
+                    ])
+                    return
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { sample() }
             }
+            DispatchQueue.main.async { sample() }
             return
         }
 
@@ -10891,8 +10946,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                         "notifId2": fixture.notification2?.id.uuidString ?? "",
                         "workspaceTitle1": fixture.workspaceTitle1,
                         "workspaceTitle2": fixture.workspaceTitle2,
-                        "expectedLatestWindowId": window1.windowId.uuidString,
-                        "expectedLatestTabId": tabId1.uuidString,
+                        "expectedJumpWindowId": window1.windowId.uuidString,
+                        "expectedJumpTabId": tabId1.uuidString,
                     ], at: path)
                     self.prepareMultiWindowNotificationSourceTerminalIfNeeded(
                         at: path,
@@ -10957,7 +11012,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 return
             }
             panelsCancellable?.cancel()
+            // panelsPublisher is a CurrentValueSubject: it replays its value on
+            // subscribe. Without dropFirst that replay re-entered attemptFocus
+            // synchronously, which subscribed again, recursing until the main
+            // thread's stack overflowed whenever focus did not settle at once.
             panelsCancellable = workspace.panelsPublisher
+                .dropFirst()
                 .map { _ in () }
                 .sink { _ in attemptFocus() }
             guard let terminalPanel = workspace.terminalPanel(for: surfaceId) else {
@@ -12029,7 +12089,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
         let paletteUsesInlineTextHandling = commandPaletteShortcutWindow.map { isCommandPaletteMultilineTextResponderActive(in: $0) } ?? false
 
-        let paletteSelectionDelta = commandPaletteSelectionDeltaForKeyboardNavigation(flags: event.modifierFlags, chars: chars, keyCode: event.keyCode, nextShortcut: KeyboardShortcutSettings.shortcutIfBound(for: .commandPaletteNext), previousShortcut: KeyboardShortcutSettings.shortcutIfBound(for: .commandPalettePrevious))
+        let paletteSelectionDelta = contextAwareCommandPaletteSelectionDelta(for: event)
 
         if shouldRouteCommandPaletteSelectionNavigation(
             delta: paletteSelectionDelta,

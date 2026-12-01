@@ -326,8 +326,10 @@ final class AgentSessionAutoResumeSettingsTests: XCTestCase {
             source.updatePanelShellActivityState(panelId: sourcePanelId, state: .unknown)
             let snapshot = source.sessionSnapshot(includeScrollback: false, restorableAgentIndex: sourceIndex)
 
-            XCTAssertNil(snapshot.panels.first?.terminal?.wasAgentRunning,
-                         "unknown shell state should be persisted as nil for legacy auto-resume behavior")
+            // Unknown shell activity is not evidence the agent stopped: it saves as an explicit
+            // fail-open true, so a nil flag keeps meaning only "snapshot predates the field".
+            XCTAssertEqual(snapshot.panels.first?.terminal?.wasAgentRunning, true,
+                           "unknown shell state should persist an explicit fail-open true")
 
             let restored = Workspace()
             restored.restoreSessionSnapshot(snapshot)
@@ -770,6 +772,257 @@ final class AgentSessionAutoResumeSettingsTests: XCTestCase {
         let data = try JSONSerialization.data(withJSONObject: jsonObject, options: [.prettyPrinted])
         try data.write(to: storeURL, options: .atomic)
         return RestorableAgentSessionIndex.load(homeDirectory: home.path, environment: [:])
+    }
+}
+
+// MARK: - Ask Before Resuming Agent Sessions (main9 Plan 2)
+
+extension AgentSessionAutoResumeSettingsTests {
+    private func withAgentResumeSettings<T>(
+        autoResume: Bool?,
+        askBeforeResuming: Bool?,
+        body: () throws -> T
+    ) throws -> T {
+        try withRestoredDefaults(key: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey) {
+            try withRestoredDefaults(key: AgentSessionAutoResumeSettings.askBeforeResumingAgentSessionsKey) {
+                let defaults = UserDefaults.standard
+                if let autoResume {
+                    defaults.set(autoResume, forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
+                } else {
+                    defaults.removeObject(forKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey)
+                }
+                if let askBeforeResuming {
+                    defaults.set(askBeforeResuming, forKey: AgentSessionAutoResumeSettings.askBeforeResumingAgentSessionsKey)
+                } else {
+                    defaults.removeObject(forKey: AgentSessionAutoResumeSettings.askBeforeResumingAgentSessionsKey)
+                }
+                return try body()
+            }
+        }
+    }
+
+    /// A saved workspace whose terminal was running a Codex session at quit.
+    @MainActor
+    private func runningAgentSnapshot(sessionId: String) throws -> SessionWorkspaceSnapshot {
+        let source = Workspace()
+        let sourcePanelId = try XCTUnwrap(source.focusedPanelId)
+        let index = try makeRestorableAgentIndex(
+            workspaceId: source.id,
+            panelId: sourcePanelId,
+            sessionId: sessionId
+        )
+        source.updatePanelShellActivityState(panelId: sourcePanelId, state: .commandRunning)
+        let snapshot = source.sessionSnapshot(includeScrollback: false, restorableAgentIndex: index)
+        XCTAssertEqual(snapshot.panels.first?.terminal?.wasAgentRunning, true)
+        return snapshot
+    }
+
+    @MainActor
+    private func restoredTerminal(
+        from snapshot: SessionWorkspaceSnapshot
+    ) throws -> (workspace: Workspace, panelId: UUID, panel: TerminalPanel) {
+        let workspace = Workspace()
+        workspace.restoreSessionSnapshot(snapshot)
+        let panelId = try XCTUnwrap(workspace.focusedPanelId)
+        return (workspace, panelId, try XCTUnwrap(workspace.terminalPanel(for: panelId)))
+    }
+
+    @MainActor
+    func testAskBeforeResumingRunsNothingAndOffersTheAgent() throws {
+        try withAgentResumeSettings(autoResume: true, askBeforeResuming: true) {
+            // Arrange
+            let snapshot = try runningAgentSnapshot(sessionId: "codex-ask-offer-session")
+
+            // Act
+            let restored = try restoredTerminal(from: snapshot)
+
+            // Assert
+            XCTAssertFalse(restored.panel.surface.debugInitialInputMetadata().hasInitialInput)
+            XCTAssertNil(restored.panel.surface.debugInitialCommand(), "Ask mode must not start the agent")
+            XCTAssertEqual(restored.panel.agentResumeOffer?.sessionId, "codex-ask-offer-session")
+            XCTAssertEqual(restored.panel.surface.debugPendingSocketInputForTesting().items, 0)
+        }
+    }
+
+    @MainActor
+    func testFocusingAnOfferedTerminalDoesNotResumeIt() throws {
+        try withAgentResumeSettings(autoResume: true, askBeforeResuming: true) {
+            // Arrange
+            let restored = try restoredTerminal(from: try runningAgentSnapshot(sessionId: "codex-ask-focus-session"))
+
+            // Act
+            restored.workspace.focusPanel(restored.panelId)
+            restored.panel.focus()
+
+            // Assert
+            XCTAssertNotNil(restored.panel.agentResumeOffer)
+            XCTAssertEqual(restored.panel.surface.debugPendingSocketInputForTesting().items, 0)
+        }
+    }
+
+    @MainActor
+    func testAcceptingTheOfferTypesTheResumeCommand() throws {
+        try withAgentResumeSettings(autoResume: true, askBeforeResuming: true) {
+            // Arrange
+            let restored = try restoredTerminal(from: try runningAgentSnapshot(sessionId: "codex-ask-accept-session"))
+            let before = restored.panel.surface.debugPendingSocketInputForTesting()
+
+            // Act
+            let accepted = restored.workspace.acceptAgentResumeOffer(panelId: restored.panelId)
+
+            // Assert
+            let after = restored.panel.surface.debugPendingSocketInputForTesting()
+            XCTAssertTrue(accepted)
+            XCTAssertNil(restored.panel.agentResumeOffer)
+            XCTAssertGreaterThan(after.bytes, before.bytes, "Resume must type the agent's resume command")
+            XCTAssertEqual(restored.workspace.restoredAgentResumeStatesByPanelId[restored.panelId], .awaitingAutoResumeCommand)
+            // The resumed agent then owns the shell like an auto-resumed one.
+            restored.workspace.updatePanelShellActivityState(panelId: restored.panelId, state: .commandRunning)
+            XCTAssertEqual(
+                restored.workspace.sessionSnapshot(includeScrollback: false).panels.first?.terminal?.agent?.sessionId,
+                "codex-ask-accept-session"
+            )
+        }
+    }
+
+    @MainActor
+    func testDismissingTheOfferForgetsTheSavedAgent() throws {
+        try withAgentResumeSettings(autoResume: true, askBeforeResuming: true) {
+            // Arrange
+            let restored = try restoredTerminal(from: try runningAgentSnapshot(sessionId: "codex-ask-dismiss-session"))
+
+            // Act
+            restored.workspace.dismissAgentResumeOffer(panelId: restored.panelId)
+
+            // Assert
+            XCTAssertNil(restored.panel.agentResumeOffer)
+            XCTAssertEqual(restored.panel.surface.debugPendingSocketInputForTesting().items, 0)
+            XCTAssertNil(restored.workspace.sessionSnapshot(includeScrollback: false).panels.first?.terminal?.agent)
+        }
+    }
+
+    @MainActor
+    func testRunningAnotherCommandWithdrawsTheOffer() throws {
+        try withAgentResumeSettings(autoResume: true, askBeforeResuming: true) {
+            // Arrange
+            let restored = try restoredTerminal(from: try runningAgentSnapshot(sessionId: "codex-ask-other-command-session"))
+            restored.workspace.updatePanelShellActivityState(panelId: restored.panelId, state: .promptIdle)
+
+            // Act
+            restored.workspace.updatePanelShellActivityState(panelId: restored.panelId, state: .commandRunning)
+
+            // Assert
+            XCTAssertNil(restored.panel.agentResumeOffer)
+            XCTAssertNil(restored.workspace.sessionSnapshot(includeScrollback: false).panels.first?.terminal?.agent)
+        }
+    }
+
+    @MainActor
+    func testUnansweredOfferIsOfferedAgainOnTheNextLaunch() throws {
+        try withAgentResumeSettings(autoResume: true, askBeforeResuming: true) {
+            // Arrange: the shell under the banner sits at its prompt.
+            let first = try restoredTerminal(from: try runningAgentSnapshot(sessionId: "codex-ask-unanswered-session"))
+            first.workspace.updatePanelShellActivityState(panelId: first.panelId, state: .promptIdle)
+
+            // Act
+            let snapshot = first.workspace.sessionSnapshot(includeScrollback: false)
+            let second = try restoredTerminal(from: snapshot)
+
+            // Assert
+            XCTAssertEqual(snapshot.panels.first?.terminal?.wasAgentRunning, true)
+            XCTAssertEqual(second.panel.agentResumeOffer?.sessionId, "codex-ask-unanswered-session")
+            XCTAssertNil(second.panel.surface.debugInitialCommand())
+        }
+    }
+
+    @MainActor
+    func testAskBeforeResumingHasNoEffectWhileResumeIsOff() throws {
+        try withAgentResumeSettings(autoResume: false, askBeforeResuming: true) {
+            // Act
+            let restored = try restoredTerminal(from: try runningAgentSnapshot(sessionId: "codex-ask-resume-off-session"))
+
+            // Assert
+            XCTAssertFalse(AgentSessionAutoResumeSettings.asksBeforeResuming())
+            XCTAssertNil(restored.panel.agentResumeOffer)
+            XCTAssertNil(restored.panel.surface.debugInitialCommand())
+        }
+    }
+
+    @MainActor
+    func testAskBeforeResumingIsOffByDefault() throws {
+        try withAgentResumeSettings(autoResume: nil, askBeforeResuming: nil) {
+            // Act
+            let restored = try restoredTerminal(from: try runningAgentSnapshot(sessionId: "codex-ask-default-session"))
+
+            // Assert
+            XCTAssertFalse(AgentSessionAutoResumeSettings.asksBeforeResuming())
+            XCTAssertNil(restored.panel.agentResumeOffer)
+            try assertAgentAutoResumeUsesStartupCommand(
+                restored.panel,
+                scriptContains: ["'resume'", "codex-ask-default-session"]
+            )
+        }
+    }
+
+    // Agent Hibernation can put an idle terminal to sleep while its Resume
+    // banner is still unanswered; the card it becomes must keep waiting.
+    @MainActor
+    func testHibernatingAnOfferedTerminalKeepsWaitingForResume() throws {
+        try withAgentResumeSettings(autoResume: true, askBeforeResuming: true) {
+            // Arrange
+            let restored = try restoredTerminal(from: try runningAgentSnapshot(sessionId: "codex-ask-then-hibernate-session"))
+            let agent = try XCTUnwrap(restored.panel.agentResumeOffer)
+
+            // Act
+            restored.workspace.enterAgentHibernation(
+                panelId: restored.panelId,
+                agent: agent,
+                lastActivityAt: Date()
+            )
+            let autoResumed = restored.workspace.resumeAgentHibernation(panelId: restored.panelId, focus: false)
+
+            // Assert
+            XCTAssertTrue(restored.panel.isAgentHibernated)
+            XCTAssertNil(restored.panel.agentResumeOffer)
+            XCTAssertTrue(restored.panel.hibernationAwaitsExplicitResume)
+            XCTAssertFalse(autoResumed, "Becoming visible or selected must not start the agent")
+        }
+    }
+
+    @MainActor
+    func testHibernatedAgentWaitsForItsResumeButtonInAskMode() throws {
+        try withAgentResumeSettings(autoResume: true, askBeforeResuming: true) {
+            // Arrange
+            var snapshot = try runningAgentSnapshot(sessionId: "codex-ask-hibernated-session")
+            let panelIndex = try XCTUnwrap(snapshot.panels.indices.first)
+            snapshot.panels[panelIndex].terminal?.hibernation = SessionAgentHibernationSnapshot(
+                hibernatedAt: Date().timeIntervalSince1970 - 60,
+                lastActivityAt: Date().timeIntervalSince1970 - 120
+            )
+            let restored = try restoredTerminal(from: snapshot)
+            XCTAssertTrue(restored.panel.isAgentHibernated)
+            XCTAssertTrue(restored.panel.hibernationAwaitsExplicitResume)
+
+            // Act: the automatic wakes (visible, selected, focused) all refuse.
+            let autoResumed = restored.workspace.resumeAgentHibernation(panelId: restored.panelId, focus: false)
+            restored.panel.focus()
+
+            // Assert
+            XCTAssertFalse(autoResumed)
+            XCTAssertTrue(restored.panel.isAgentHibernated)
+
+            // Act: the card's Resume button.
+            let explicitlyResumed = restored.workspace.resumeAgentHibernation(
+                panelId: restored.panelId,
+                focus: false,
+                explicit: true
+            )
+
+            // Assert
+            XCTAssertTrue(explicitlyResumed)
+            XCTAssertFalse(restored.panel.isAgentHibernated)
+            XCTAssertFalse(restored.panel.hibernationAwaitsExplicitResume)
+        }
     }
 }
 

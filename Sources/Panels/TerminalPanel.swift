@@ -116,8 +116,17 @@ final class TerminalPanel: Panel, ObservableObject {
 
     @Published private(set) var agentHibernationState: AgentHibernationPanelState?
 
+    /// A restored agent this terminal offers to resume (Ask Before Resuming
+    /// Agent Sessions). Nothing runs until the user accepts.
+    @Published var agentResumeOffer: SessionRestorableAgentSnapshot?
+    /// A hibernated agent restored in ask mode wakes only on its Resume
+    /// button or explicit input, never because it became visible or focused.
+    @Published var hibernationAwaitsExplicitResume = false
+
     var onRequestWorkspacePaneFlash: ((WorkspaceAttentionFlashReason) -> Void)?
     var onRequestAgentHibernationResume: ((Bool) -> Bool)?
+    var onAcceptAgentResumeOffer: (() -> Void)?
+    var onDismissAgentResumeOffer: (() -> Void)?
 
     private var cancellables = Set<AnyCancellable>()
 
@@ -710,6 +719,7 @@ final class TerminalPanel: Panel, ObservableObject {
         }
         let resumeStartupInput = state.agent.resumeStartupInput()
         agentHibernationState = nil
+        hibernationAwaitsExplicitResume = false
         surface.prepareAgentHibernationResume(initialInput: resumeStartupInput)
         requestViewReattach()
         surface.requestBackgroundSurfaceStartIfNeeded()
@@ -767,6 +777,8 @@ final class TerminalPanel: Panel, ObservableObject {
 
     private func resumeForExplicitInputIfNeeded() {
         guard isAgentHibernated else { return }
+        // Typed or sent input is the user asking for this agent.
+        hibernationAwaitsExplicitResume = false
         _ = requestAgentHibernationResume(focus: false)
     }
 

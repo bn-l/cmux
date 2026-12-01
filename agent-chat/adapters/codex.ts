@@ -316,6 +316,10 @@ function approvalResponse(method: string, approve: boolean): { result: unknown }
   }
 }
 
+export function handleCodexServerMessageForTest(srv: Pick<AppServer, "sessionsByThread" | "write">, msg: any) {
+  handleServerMessage(srv as AppServer, msg);
+}
+
 function handleServerMessage(srv: AppServer, msg: any) {
   const p = msg.params ?? {};
   const threadKey = p.threadId ?? p.conversationId;
@@ -381,6 +385,11 @@ function handleServerMessage(srv: AppServer, msg: any) {
         u ? `${u.inputTokens ?? 0} in · ${u.outputTokens ?? 0} out` : null,
         secs,
       ].filter(Boolean).join(" · ");
+      // A turn rejected up front (e.g. modelNotFound) completes with status
+      // "failed" and no items; without this the chat shows an empty reply.
+      if (p.turn?.status === "failed") {
+        sess.emit({ kind: "error", message: truncate(p.turn?.error?.message ?? "turn failed", 400) });
+      }
       sess.emit({ kind: "done", stats, generation } as any);
       sess.setStatus("idle");
       break;
@@ -632,6 +641,11 @@ async function listModels(): Promise<ModelInfo[]> {
 export function mergeCodexModels(binaryModels: ModelInfo[], remote = agentModelCatalog.provider("codex")): ModelInfo[] {
   if (!remote) return binaryModels;
   const binary = new Map(binaryModels.map((model) => [model.value, model]));
+  // model/list is per account: a catalog default the binary does not offer
+  // (an API-only model on a ChatGPT login) fails every turn with modelNotFound.
+  const defaultModel = binaryModels.length === 0 || binary.has(remote.defaultModel ?? "")
+    ? remote.defaultModel
+    : binaryModels.find((model) => model.isDefault)?.value ?? binaryModels[0]?.value;
   const merged = remote.models.map((model) => {
     const reported = binary.get(model.id);
     binary.delete(model.id);
@@ -650,10 +664,10 @@ export function mergeCodexModels(binaryModels: ModelInfo[], remote = agentModelC
       defaultEffort,
       serviceTiers: model.serviceTiers ?? reported?.serviceTiers ?? [],
       defaultServiceTier: model.defaultServiceTier !== undefined ? model.defaultServiceTier : reported?.defaultServiceTier ?? null,
-      isDefault: model.id === remote.defaultModel,
+      isDefault: model.id === defaultModel,
     };
   });
-  return [...merged, ...binary.values()];
+  return [...merged, ...[...binary.values()].map((model) => ({ ...model, isDefault: model.value === defaultModel }))];
 }
 
 function normalizeModel(m: any): ModelInfo {

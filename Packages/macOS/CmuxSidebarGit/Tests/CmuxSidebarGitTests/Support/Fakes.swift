@@ -145,24 +145,6 @@ final class RecordingPullRequestProbing: PullRequestProbing {
     }
 }
 
-/// A `CommandRunning` that fails the test if any subprocess is spawned.
-struct ForbiddenCommandRunner: CommandRunning {
-    func run(
-        directory: String,
-        executable: String,
-        arguments: [String],
-        timeout: TimeInterval?
-    ) async -> CommandResult {
-        CommandResult(
-            stdout: "",
-            stderr: "unexpected subprocess: \(executable) \(arguments.joined(separator: " "))",
-            exitStatus: 1,
-            timedOut: false,
-            executionError: "unexpected subprocess"
-        )
-    }
-}
-
 extension GitWorkspaceMetadata {
     static func repository(branch: String, isDirty: Bool = false) -> GitWorkspaceMetadata {
         GitWorkspaceMetadata(

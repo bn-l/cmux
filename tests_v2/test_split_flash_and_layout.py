@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from cmux import cmux, cmuxError
+from cmux import cmux, cmuxError, local_page_url
 
 
 SOCKET_PATH = os.environ.get("CMUX_SOCKET_PATH", "/tmp/cmux-debug.sock")
@@ -147,18 +147,44 @@ def main() -> int:
             raise cmuxError(f"Expected >= 2 panes after split, got {len(panes)}")
         _assert_selected_panels_healthy(after)
 
-        # Drag-to-split from a single-surface pane should also avoid EmptyPanelView flashes.
+        # Dragging a pane's only surface out would leave the source pane empty; since the
+        # split-off command (upstream 3f4134235dc, #3484) surface.drag_to_split rejects that
+        # without touching the layout.
         drag_workspace = c.new_workspace()
         c.select_workspace(drag_workspace)
         time.sleep(0.2)
+        single_before = c.layout_debug()
+        _assert_selected_panels_healthy(single_before)
+        single_selected = single_before.get("selectedPanels") or []
+        if not single_selected:
+            raise cmuxError("layout_debug returned no selectedPanels for drag split setup")
+        single_panel_id = single_selected[0].get("panelId")
+        if not single_panel_id:
+            raise cmuxError("drag split setup selected panel has no panelId")
+        single_panes_before = len(single_before.get("layout", {}).get("panes") or [])
+        c.reset_empty_panel_count()
+        try:
+            c.drag_surface_to_split(single_panel_id, "right")
+        except cmuxError as exc:
+            if "invalid_state" not in str(exc):
+                raise
+        else:
+            raise cmuxError("drag-to-split of a pane's only surface should be rejected with invalid_state")
+        time.sleep(0.2)
+        single_after = c.layout_debug()
+        single_panes_after = len(single_after.get("layout", {}).get("panes") or [])
+        if single_panes_after != single_panes_before or c.empty_panel_count() != 0:
+            raise cmuxError(
+                f"rejected drag split changed the layout: panes {single_panes_before}->{single_panes_after}, "
+                f"empty panels={c.empty_panel_count()}"
+            )
+        _assert_selected_panels_healthy(single_after)
+
+        # Drag-to-split of one of two surfaces should avoid EmptyPanelView flashes.
+        drag_panel_id = c.new_surface()
+        time.sleep(0.3)
         drag_before = c.layout_debug()
         _assert_selected_panels_healthy(drag_before)
-        drag_selected = drag_before.get("selectedPanels") or []
-        if not drag_selected:
-            raise cmuxError("layout_debug returned no selectedPanels for drag split setup")
-        drag_panel_id = drag_selected[0].get("panelId")
-        if not drag_panel_id:
-            raise cmuxError("drag split setup selected panel has no panelId")
         drag_panes_before = len(drag_before.get("layout", {}).get("panes") or [])
 
         c.reset_empty_panel_count()
@@ -179,7 +205,7 @@ def main() -> int:
 
         # Browser split should also avoid EmptyPanelView flashes.
         c.reset_empty_panel_count()
-        _browser_id = c.open_browser("https://example.com")
+        _browser_id = c.open_browser(local_page_url())
         time.sleep(0.4)
         flashes = c.empty_panel_count()
         if flashes != 0:

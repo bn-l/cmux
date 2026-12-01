@@ -105,39 +105,30 @@ final class CommandPaletteIdentifierClipboardUITests: XCTestCase {
             capturedOpenPath(at: capturePath, timeout: 3.0),
             "Expected the palette action to attempt opening a file"
         )
-        let expectedPath = (loginHomeDirectoryPath() as NSString)
-            .appendingPathComponent(".config/cmux/cmux.json")
+        // The app runs with the throwaway home UITestLaunchIsolation gave it, so
+        // the palette must open the cmux.json under that home, never the
+        // developer's real one.
+        let appHome = try XCTUnwrap(
+            app.launchEnvironment["CFFIXED_USER_HOME"],
+            "UITestLaunchIsolation did not give the app a home"
+        )
+        let expectedPath = (appHome as NSString).appendingPathComponent(".config/cmux/cmux.json")
         XCTAssertEqual(openedPath, expectedPath)
     }
 
-    private func loginHomeDirectoryPath() -> String {
-        if let passwd = getpwuid(getuid()), let home = passwd.pointee.pw_dir {
-            return String(cString: home)
-        }
-        return FileManager.default.homeDirectoryForCurrentUser.path
-    }
-
     private func launchAndActivate(_ app: XCUIApplication) {
-        let options = XCTExpectedFailure.Options()
-        options.isStrict = false
-        XCTExpectFailure("App activation may fail on headless CI runners", options: options) {
-            app.launch()
-        }
+        app.launch()
 
         if app.state == .runningForeground { return }
 
         var reachedForeground = false
-        let activateOptions = XCTExpectedFailure.Options()
-        activateOptions.isStrict = false
-        XCTExpectFailure("App activation may fail on headless CI runners", options: activateOptions) {
-            reachedForeground = pollUntil(timeout: 4.0) {
-                if app.state != .runningForeground {
-                    app.activate()
-                }
-                return app.state == .runningForeground
+        reachedForeground = pollUntil(timeout: 4.0) {
+            if app.state != .runningForeground {
+                app.activate()
             }
-            XCTAssertTrue(reachedForeground, "App did not reach runningForeground before UI interactions")
+            return app.state == .runningForeground
         }
+        XCTAssertTrue(reachedForeground, "App did not reach runningForeground before UI interactions")
         if reachedForeground || app.state == .runningBackground {
             return
         }

@@ -207,7 +207,7 @@ struct CampfireHookNotificationTests {
         context: HookContext,
         connectionLimit: Int
     ) {
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             var accepted = 0
             while accepted < connectionLimit {
                 var clientAddr = sockaddr_un()
@@ -223,7 +223,7 @@ struct CampfireHookNotificationTests {
                 }
                 accepted += 1
 
-                DispatchQueue.global(qos: .userInitiated).async {
+                cliTestRunBlocking {
                     defer { Darwin.close(clientFD) }
                     var pending = Data()
                     var buffer = [UInt8](repeating: 0, count: 4096)
@@ -289,7 +289,7 @@ struct CampfireHookNotificationTests {
         let stdinPipe = Pipe()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = arguments
-        process.environment = environment
+        process.environment = cliTestIsolatedEnvironment(environment)
         process.standardInput = stdinPipe
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
@@ -303,7 +303,7 @@ struct CampfireHookNotificationTests {
         try? stdinPipe.fileHandleForWriting.close()
 
         let exitSignal = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             process.waitUntilExit()
             exitSignal.signal()
         }

@@ -205,6 +205,7 @@ struct FilePreviewTextEditorTextKitTests {
                 backing: .buffered,
                 defer: false
             )
+            window.isReleasedWhenClosed = false
             let textView = SavingTextView.makeFilePreviewTextView()
             window.contentView = NSView(frame: window.contentRect(forFrameRect: window.frame))
             window.contentView?.addSubview(textView)

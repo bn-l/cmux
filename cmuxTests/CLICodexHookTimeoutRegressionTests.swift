@@ -17,7 +17,9 @@ struct CLICodexHookTimeoutRegressionTests {
         let legacyFeedEvents = [
             "PreToolUse", "PermissionRequest", "PostToolUse", "PreCompact", "PostCompact", "SubagentStart", "SubagentStop",
         ]
-        let legacyScriptsDir = FileManager.default.homeDirectoryForCurrentUser
+        // The CLI resolves ~/.cmux/hooks through homeDirectoryForCurrentUser, which the
+        // test environment pins to this test's HOME (CFFIXED_USER_HOME), never the real home.
+        let legacyScriptsDir = root
             .appendingPathComponent(".cmux", isDirectory: true)
             .appendingPathComponent("hooks", isDirectory: true)
         var legacyHooks: [String: Any] = [
@@ -255,7 +257,7 @@ struct CLICodexHookTimeoutRegressionTests {
         )
         #expect(oldPrompt.status == 0, Comment(rawValue: oldPrompt.stderr))
         #expect(oldPrompt.stdout == "{}\n")
-        #expect(waitForCondition(timeout: 2) {
+        #expect(waitForConditionBlocking(timeout: 2) {
             commands.snapshot().contains { $0.hasPrefix("set_status codex Running ") }
         })
 
@@ -268,7 +270,7 @@ struct CLICodexHookTimeoutRegressionTests {
         )
         #expect(currentPrompt.status == 0, Comment(rawValue: currentPrompt.stderr))
         #expect(currentPrompt.stdout == "{}\n")
-        #expect(waitForCondition(timeout: 2) {
+        #expect(waitForConditionBlocking(timeout: 2) {
             let snapshot = commands.snapshot()
             return snapshot.contains { $0.hasPrefix("clear_notifications ") }
                 && snapshot.contains { $0.hasPrefix("set_status codex Running ") }
@@ -284,7 +286,7 @@ struct CLICodexHookTimeoutRegressionTests {
         )
         #expect(staleStop.status == 0, Comment(rawValue: staleStop.stderr))
         #expect(staleStop.stdout == "{}\n")
-        #expect(waitForCondition(timeout: 2) {
+        #expect(waitForConditionBlocking(timeout: 2) {
             commands.snapshot().count > staleStopStart
         })
 

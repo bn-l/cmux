@@ -271,7 +271,7 @@ final class CommandPaletteNucleoFFITests: XCTestCase {
         let entries = makeOpenFolderEntries()
         let corpus = searchCorpus(entries: entries)
         guard let index = CommandPaletteNucleoSearchIndex(entries: corpus) else {
-            throw XCTSkip("Build the nucleo FFI dylib before running production wrapper tests")
+            throw TestRequirementFailure("Build the nucleo FFI dylib before running production wrapper tests")
         }
 
         let resultIDs = index.search(
@@ -296,7 +296,7 @@ final class CommandPaletteNucleoFFITests: XCTestCase {
         if !libraryExists,
            !Self.cargoIsAvailable(),
            !Self.requiresCargoForFFIBuild() {
-            throw XCTSkip("Cargo is unavailable, so the optional nucleo FFI bundle build was skipped")
+            throw TestRequirementFailure("Cargo is unavailable, so the optional nucleo FFI bundle build was skipped")
         }
 
         XCTAssertTrue(
@@ -336,7 +336,7 @@ final class CommandPaletteNucleoFFITests: XCTestCase {
         let entries = makeOpenFolderEntries()
         let corpus = searchCorpus(entries: entries)
         guard let index = CommandPaletteNucleoSearchIndex(entries: corpus) else {
-            throw XCTSkip("Build the nucleo FFI dylib before running production wrapper tests")
+            throw TestRequirementFailure("Build the nucleo FFI dylib before running production wrapper tests")
         }
 
         let results = index.search(
@@ -493,7 +493,7 @@ final class CommandPaletteNucleoFFITests: XCTestCase {
             index = CommandPaletteNucleoSearchIndex(entries: corpus)
         }
         guard let productionIndex = index else {
-            throw XCTSkip("Build the nucleo FFI dylib before running production wrapper tests")
+            throw TestRequirementFailure("Build the nucleo FFI dylib before running production wrapper tests")
         }
         let queries = repeatedQueries(edgeCaseTypingQueries(), repetitions: 2)
 

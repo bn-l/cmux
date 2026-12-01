@@ -7,6 +7,14 @@ import Darwin
 #endif
 
 final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
+    override func tearDown() {
+        // The mock servers park an accept loop on the test's listener FD, and
+        // closing that FD does not wake a thread already blocked in poll/accept.
+        // Reap the loops here so none of them outlives the test that started it.
+        CLIMockAcceptLoopRegistry.shared.stopAll()
+        super.tearDown()
+    }
+
     /// A /clear SessionStart clears stale notifications and leaves Claude Idle
     /// until the next prompt: SessionStart establishes identity, work starts at
     /// UserPromptSubmit.
@@ -274,7 +282,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
     func testCodexStopReadsOversizedFinalTranscriptLine() throws {
         let context = try makeClaudeHookContext(name: "codex-oversized-final-transcript")
         defer { context.cleanup() }
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 32)
+        startAgentHookMockServerAccepting(context: context)
 
         let turnId = "oversized-final-turn"
         let transcriptURL = context.root.appendingPathComponent("oversized-final-codex-session.jsonl")
@@ -339,7 +347,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         _ = try runGit(["commit", "-m", "initial"])
         let initialCommit = try runGit(["rev-parse", "HEAD"])
 
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 32)
+        startAgentHookMockServerAccepting(context: context)
         let sessionId = "codex-last-turn-session"
         let sessionStart = runCodexHook(
             context: context,
@@ -648,7 +656,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         surfaceIds: [String],
         connectionLimit: Int
     ) {
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             var accepted = 0
             while accepted < connectionLimit {
                 var clientAddr = sockaddr_un()
@@ -664,7 +672,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
                 }
                 accepted += 1
 
-                DispatchQueue.global(qos: .userInitiated).async {
+                cliTestRunBlocking {
                     defer { Darwin.close(clientFD) }
                     var pending = Data()
                     var buffer = [UInt8](repeating: 0, count: 4096)
@@ -754,7 +762,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         standardInput: String,
         extraEnvironment: [String: String] = [:]
     ) -> ProcessRunResult {
-        let serverHandled = startMockServer(listenerFD: context.listenerFD, state: context.state, connectionCount: 4) { line in
+        let serverHandled = startMockServer(listenerFD: context.listenerFD, state: context.state) { line in
             guard let payload = self.jsonObject(line) else {
                 return "OK"
             }
@@ -1746,7 +1754,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
 
         let sessionId = "same-process-session"
         let launchEnvironment = codexLaunchEnvironment(context: context, sessionId: sessionId)
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 32)
+        startAgentHookMockServerAccepting(context: context)
 
         let parentPrompt = runCodexHook(
             context: context,
@@ -1833,7 +1841,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
 
         let sessionId = "notification-lifecycle-session"
         let launchEnvironment = codexLaunchEnvironment(context: context, sessionId: sessionId)
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 64)
+        startAgentHookMockServerAccepting(context: context)
 
         let prompt = runCodexHook(
             context: context,
@@ -1892,7 +1900,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         let newSessionId = "stale-idle-stop-new"
         let oldEnvironment = codexLaunchEnvironment(context: context, sessionId: oldSessionId)
         let newEnvironment = codexLaunchEnvironment(context: context, sessionId: newSessionId)
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 64)
+        startAgentHookMockServerAccepting(context: context)
 
         let oldPrompt = runCodexHook(
             context: context,
@@ -1952,7 +1960,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         let newSessionId = "stale-idle-notification-new"
         let oldEnvironment = codexLaunchEnvironment(context: context, sessionId: oldSessionId)
         let newEnvironment = codexLaunchEnvironment(context: context, sessionId: newSessionId)
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 64)
+        startAgentHookMockServerAccepting(context: context)
 
         let oldPrompt = runCodexHook(
             context: context,
@@ -2010,7 +2018,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
 
         let sessionId = "legacy-stop-turn-stack-session"
         let launchEnvironment = codexLaunchEnvironment(context: context, sessionId: sessionId)
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 48)
+        startAgentHookMockServerAccepting(context: context)
 
         let parentPrompt = runCodexHook(
             context: context,
@@ -2071,7 +2079,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
 
         let sessionId = "generic-turn-stack-session"
         let launchEnvironment = agentLaunchEnvironment(context: context, kind: "gemini", executable: "/usr/local/bin/gemini")
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 48)
+        startAgentHookMockServerAccepting(context: context)
 
         let parentPrompt = runAgentHook(
             context: context,
@@ -2146,7 +2154,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
 
         let sessionId = "mixed-anonymous-depth-session"
         let launchEnvironment = codexLaunchEnvironment(context: context, sessionId: sessionId)
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 64)
+        startAgentHookMockServerAccepting(context: context)
 
         let parentPrompt = runCodexHook(
             context: context,
@@ -2251,7 +2259,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
 
         let sessionId = "anonymous-depth-turn-stop-session"
         let launchEnvironment = codexLaunchEnvironment(context: context, sessionId: sessionId)
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 48)
+        startAgentHookMockServerAccepting(context: context)
 
         let parentPrompt = runCodexHook(
             context: context,
@@ -2318,7 +2326,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             eventType: "turn_aborted"
         )
         let launchEnvironment = codexLaunchEnvironment(context: context, sessionId: sessionId)
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 32)
+        startAgentHookMockServerAccepting(context: context)
 
         let interruptedPrompt = runCodexHook(
             context: context,
@@ -2370,7 +2378,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             #"{"type":"event_msg","payload":{"type":"task_started","turn_id":"old-turn"}}"#,
         ].joined(separator: "\n").write(to: transcriptURL, atomically: true, encoding: .utf8)
         let launchEnvironment = codexLaunchEnvironment(context: context, sessionId: sessionId)
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 64)
+        startAgentHookMockServerAccepting(context: context)
 
         let oldPrompt = runCodexHook(
             context: context,
@@ -2437,7 +2445,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             eventType: "turn_complete"
         )
         let launchEnvironment = codexLaunchEnvironment(context: context, sessionId: sessionId)
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 64)
+        startAgentHookMockServerAccepting(context: context)
 
         let parentPrompt = runCodexHook(
             context: context,
@@ -2535,7 +2543,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             #"{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"child-turn"}}"#,
         ].joined(separator: "\n").write(to: transcriptURL, atomically: true, encoding: .utf8)
         let launchEnvironment = codexLaunchEnvironment(context: context, sessionId: sessionId)
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 64)
+        startAgentHookMockServerAccepting(context: context)
 
         let parentPrompt = runCodexHook(
             context: context,
@@ -2612,7 +2620,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             .write(to: stateURL, options: .atomic)
 
         let launchEnvironment = codexLaunchEnvironment(context: context, sessionId: sessionId)
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 32)
+        startAgentHookMockServerAccepting(context: context)
 
         let childPromptStart = context.state.commands.count
         let childPrompt = runCodexHook(
@@ -2683,7 +2691,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             .write(to: stateURL, options: .atomic)
 
         let launchEnvironment = codexLaunchEnvironment(context: context, sessionId: sessionId)
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 32)
+        startAgentHookMockServerAccepting(context: context)
 
         let childPromptStart = context.state.commands.count
         let childPrompt = runCodexHook(
@@ -2753,7 +2761,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             .write(to: stateURL, options: .atomic)
 
         let launchEnvironment = codexLaunchEnvironment(context: context, sessionId: sessionId)
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 32)
+        startAgentHookMockServerAccepting(context: context)
 
         let childPromptStart = context.state.commands.count
         let childPrompt = runCodexHook(
@@ -2816,7 +2824,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             .write(to: stateURL, options: .atomic)
 
         let launchEnvironment = codexLaunchEnvironment(context: context, sessionId: sessionId)
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 48)
+        startAgentHookMockServerAccepting(context: context)
 
         let childPrompt = runCodexHook(
             context: context,
@@ -2895,7 +2903,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             .write(to: stateURL, options: .atomic)
 
         let launchEnvironment = codexLaunchEnvironment(context: context, sessionId: sessionId)
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 64)
+        startAgentHookMockServerAccepting(context: context)
 
         let childStopStart = context.state.commands.count
         let childStop = runCodexHook(
@@ -2983,7 +2991,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             .write(to: stateURL, options: .atomic)
 
         let launchEnvironment = codexLaunchEnvironment(context: context, sessionId: sessionId)
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 32)
+        startAgentHookMockServerAccepting(context: context)
 
         let childPromptStart = context.state.commands.count
         let childPrompt = runCodexHook(
@@ -3032,7 +3040,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             eventType: "turn_aborted"
         )
         let launchEnvironment = codexLaunchEnvironment(context: context, sessionId: sessionId)
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 48)
+        startAgentHookMockServerAccepting(context: context)
 
         let oldPrompt = runCodexHook(
             context: context,
@@ -3097,7 +3105,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             eventType: "turn_aborted"
         )
         let launchEnvironment = codexLaunchEnvironment(context: context, sessionId: sessionId)
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 48)
+        startAgentHookMockServerAccepting(context: context)
 
         let oldPrompt = runCodexHook(
             context: context,
@@ -3161,7 +3169,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             eventType: "turn_aborted"
         )
         let launchEnvironment = codexLaunchEnvironment(context: context, sessionId: sessionId)
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 32)
+        startAgentHookMockServerAccepting(context: context)
 
         let oldPrompt = runCodexHook(
             context: context,
@@ -3233,7 +3241,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             .write(to: stateURL, options: .atomic)
 
         let launchEnvironment = codexLaunchEnvironment(context: context, sessionId: sessionId)
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 32)
+        startAgentHookMockServerAccepting(context: context)
 
         let currentStopStart = context.state.commands.count
         let currentStop = runCodexHook(
@@ -3262,7 +3270,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
 
         let sessionId = "unseen-turn-stop-session"
         let launchEnvironment = codexLaunchEnvironment(context: context, sessionId: sessionId)
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 48)
+        startAgentHookMockServerAccepting(context: context)
 
         let oldPrompt = runCodexHook(
             context: context,
@@ -3308,7 +3316,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         defer { context.cleanup() }
 
         let sessionId = "managed-child-session"
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 16)
+        startAgentHookMockServerAccepting(context: context)
         let result = runCodexHook(
             context: context,
             subcommand: "stop",
@@ -3350,7 +3358,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             #"{"type":"response_item","payload":{"type":"message","role":"user","content":"<subagent_notification>old child finished</subagent_notification>"}}"#,
         ].joined(separator: "\n").write(to: transcriptURL, atomically: true, encoding: .utf8)
 
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 24)
+        startAgentHookMockServerAccepting(context: context)
         let launchEnvironment = codexLaunchEnvironment(context: context, sessionId: sessionId)
 
         let prompt = runCodexHook(
@@ -3403,7 +3411,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         try JSONSerialization.data(withJSONObject: store, options: [.prettyPrinted])
             .write(to: stateURL, options: .atomic)
 
-        startAgentHookMockServerAccepting(context: context, connectionLimit: 16)
+        startAgentHookMockServerAccepting(context: context)
         let result = runCodexHook(
             context: context,
             subcommand: "session-end",
@@ -3530,8 +3538,11 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         let createParams = try XCTUnwrap(params(for: "workspace.create", in: run.requests))
         let configureParams = try XCTUnwrap(params(for: "workspace.remote.configure", in: run.requests))
         let initialEnv = try XCTUnwrap(createParams["initial_env"] as? [String: String])
+        // ssh_options always carries cmux's connection-sharing defaults; the
+        // caller's agent socket must not turn into a ForwardAgent override.
+        let sshOptions = try XCTUnwrap(configureParams["ssh_options"] as? [String])
 
-        XCTAssertNil(configureParams["ssh_options"])
+        XCTAssertFalse(sshOptions.contains { $0.lowercased().hasPrefix("forwardagent") }, "ssh_options: \(sshOptions)")
         XCTAssertEqual(initialEnv["SSH_AUTH_SOCK"], agentSocketPath)
         XCTAssertEqual(configureParams["ssh_auth_sock"] as? String, agentSocketPath)
     }
@@ -3810,6 +3821,8 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         let listenerFD = try bindUnixSocket(at: socketPath)
         let bridge = try bindLoopbackTCP()
         let state = MockSocketServerState()
+        // The initial resize travels on its own socket connection (SSHPTYResizeMonitor).
+        let resizeObserved = DispatchSemaphore(value: 0)
         let workspaceId = "22222222-2222-2222-2222-222222222222"
         let surfaceId = "33333333-3333-3333-3333-333333333333"
         let sessionId = "ssh-\(workspaceId)-\(surfaceId)"
@@ -3845,6 +3858,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             case "workspace.remote.pty_resize":
                 XCTAssertEqual(params["attachment_token"] as? String, "attach-token")
                 XCTAssertEqual(params["surface_id"] as? String, surfaceId)
+                resizeObserved.signal()
                 return self.v2Response(id: id, ok: true, result: ["resized": true])
             case "workspace.remote.pty_sessions":
                 return self.v2Response(
@@ -3883,7 +3897,10 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
                 )
             }
         }
-        let bridgeHandled = startBridgeReadyThenCloseServer(listenerFD: bridge.fd)
+        let bridgeHandled = startBridgeReadyThenCloseServer(
+            listenerFD: bridge.fd,
+            waitBeforeClose: [resizeObserved]
+        )
 
         var environment = ProcessInfo.processInfo.environment
         environment["CMUX_SOCKET_PATH"] = socketPath
@@ -3919,6 +3936,8 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         let listenerFD = try bindUnixSocket(at: socketPath)
         let bridge = try bindLoopbackTCP()
         let state = MockSocketServerState()
+        // The initial resize travels on its own socket connection (SSHPTYResizeMonitor).
+        let resizeObserved = DispatchSemaphore(value: 0)
         let workspaceId = "22222222-2222-2222-2222-222222222222"
         let surfaceId = "33333333-3333-3333-3333-333333333333"
         let sessionId = "ssh-\(workspaceId)-\(surfaceId)"
@@ -3953,6 +3972,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
                 let params = payload["params"] as? [String: Any] ?? [:]
                 XCTAssertEqual(params["attachment_token"] as? String, "attach-token")
                 XCTAssertEqual(params["surface_id"] as? String, surfaceId)
+                resizeObserved.signal()
                 return self.v2Response(id: id, ok: true, result: ["resized": true])
             case "workspace.remote.pty_sessions":
                 return self.v2Response(
@@ -3985,7 +4005,10 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
                 )
             }
         }
-        let bridgeHandled = startBridgeReadyThenCloseServer(listenerFD: bridge.fd)
+        let bridgeHandled = startBridgeReadyThenCloseServer(
+            listenerFD: bridge.fd,
+            waitBeforeClose: [resizeObserved]
+        )
 
         var environment = ProcessInfo.processInfo.environment
         environment["CMUX_SOCKET_PATH"] = socketPath
@@ -4017,6 +4040,8 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         let listenerFD = try bindUnixSocket(at: socketPath)
         let bridge = try bindLoopbackTCP()
         let state = MockSocketServerState()
+        // The initial resize travels on its own socket connection (SSHPTYResizeMonitor).
+        let resizeObserved = DispatchSemaphore(value: 0)
         let workspaceId = "22222222-2222-2222-2222-222222222222"
         let sessionId = "ssh-manual-session"
         let token = "bridge-token"
@@ -4055,6 +4080,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             case "workspace.remote.pty_resize":
                 XCTAssertEqual(params["attachment_token"] as? String, "attach-token")
                 XCTAssertNil(params["surface_id"])
+                resizeObserved.signal()
                 return self.v2Response(id: id, ok: true, result: ["resized": true])
             case "workspace.remote.pty_sessions":
                 XCTAssertNil(params["surface_id"])
@@ -4073,7 +4099,10 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
                 )
             }
         }
-        let bridgeHandled = startBridgeReadyThenCloseServer(listenerFD: bridge.fd)
+        let bridgeHandled = startBridgeReadyThenCloseServer(
+            listenerFD: bridge.fd,
+            waitBeforeClose: [resizeObserved]
+        )
 
         var environment = ProcessInfo.processInfo.environment
         environment["CMUX_SOCKET_PATH"] = socketPath
@@ -4105,6 +4134,8 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         let listenerFD = try bindUnixSocket(at: socketPath)
         let bridge = try bindLoopbackTCP()
         let state = MockSocketServerState()
+        // The initial resize travels on its own socket connection (SSHPTYResizeMonitor).
+        let resizeObserved = DispatchSemaphore(value: 0)
         let workspaceId = "22222222-2222-2222-2222-222222222222"
         let surfaceId = "33333333-3333-3333-3333-333333333333"
         let sessionId = "ssh-\(workspaceId)-\(surfaceId)"
@@ -4139,6 +4170,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
                 let params = payload["params"] as? [String: Any] ?? [:]
                 XCTAssertEqual(params["attachment_token"] as? String, "attach-token")
                 XCTAssertEqual(params["surface_id"] as? String, surfaceId)
+                resizeObserved.signal()
                 return self.v2Response(id: id, ok: true, result: ["resized": true])
             case "workspace.remote.pty_sessions":
                 return self.v2Response(
@@ -4171,7 +4203,10 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
                 )
             }
         }
-        let bridgeHandled = startBridgeReadyThenResetAfterClientEOFServer(listenerFD: bridge.fd)
+        let bridgeHandled = startBridgeReadyThenResetAfterClientEOFServer(
+            listenerFD: bridge.fd,
+            waitBeforeClientEOF: [resizeObserved]
+        )
 
         var environment = ProcessInfo.processInfo.environment
         environment["CMUX_SOCKET_PATH"] = socketPath
@@ -4295,7 +4330,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         }
 
         let bridgeHandled = expectation(description: "bridge handshake captured")
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             defer { bridgeHandled.fulfill() }
             var clientAddr = sockaddr_in()
             var clientAddrLen = socklen_t(MemoryLayout<sockaddr_in>.size)
@@ -4360,7 +4395,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         XCTAssertEqual(handshakeReceived.wait(timeout: .now() + 5), .success)
 
         let exited = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             process.waitUntilExit()
             exited.signal()
         }
@@ -4454,10 +4489,24 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
                 )
             }
         }
-        let socketHandled = (0..<2).map { _ in startMockServer(listenerFD: listenerFD, state: state, handler: socketHandler) }
+        // The CLI opens two control connections. One owned accept loop serves both (a
+        // second server on the same listener would supersede the first and strand its
+        // expectation), and the expectation needs both connections to finish.
+        let socketHandled = expectation(description: "cli mock socket handled both connections")
+        socketHandled.expectedFulfillmentCount = 2
+        CLIMockAcceptLoopRegistry.shared.start(listenerFD: listenerFD, onConnection: { clientFD in
+            defer {
+                Darwin.close(clientFD)
+                socketHandled.fulfill()
+            }
+            cliMockServeLineFramedConnection(clientFD: clientFD) { line in
+                state.append(line)
+                return socketHandler(line)
+            }
+        }, onListenerClosed: {})
 
         let bridgeHandled = expectation(description: "controlled bridge handled")
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             defer { bridgeHandled.fulfill() }
             var clientAddr = sockaddr_in()
             var clientAddrLen = socklen_t(MemoryLayout<sockaddr_in>.size)
@@ -4525,13 +4574,13 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         allowResizeResponse.signal()
 
         let exited = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             process.waitUntilExit()
             exited.signal()
         }
         XCTAssertEqual(exited.wait(timeout: .now() + 5), .success)
 
-        wait(for: socketHandled, timeout: 5)
+        wait(for: [socketHandled], timeout: 5)
         let stdout = String(data: stdoutPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         let stderr = String(data: stderrPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         XCTAssertEqual(process.terminationStatus, 0, stderr)
@@ -4705,7 +4754,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         XCTAssertEqual(methods, ["workspace.remote.pty_bridge", "workspace.remote.pty_sessions", "workspace.remote.pty_attach_end"])
     }
 
-    func testSSHPTYAttachRequireExistingSessionNotFoundFailsWithoutWaitRetry() throws {
+    func testSSHPTYAttachSessionNotFoundFailsAfterOneRespawnAttempt() throws {
         let cliPath = try bundledCLIPath()
         let socketPath = makeSocketPath("sshreqmissing")
         let listenerFD = try bindUnixSocket(at: socketPath)
@@ -4731,7 +4780,6 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
                 XCTAssertEqual(params["workspace_id"] as? String, workspaceId)
                 XCTAssertEqual(params["session_id"] as? String, sessionId)
                 XCTAssertEqual(params["attachment_id"] as? String, surfaceId)
-                XCTAssertEqual(params["require_existing"] as? Bool, true)
                 return self.v2Response(
                     id: id,
                     ok: false,
@@ -4782,10 +4830,20 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
 
         wait(for: [socketHandled], timeout: 3)
         XCTAssertFalse(result.timedOut, result.stderr)
-        XCTAssertEqual(result.status, 1, result.stderr)
+        // A missing session is respawned once without --require-existing (#7366);
+        // when that attempt also finds no session, the attach fails with 253.
+        XCTAssertEqual(result.status, SSHPTYAttachExitCode.sessionNotFound.rawValue, result.stderr)
+        XCTAssertTrue(result.stderr.contains("remote session was lost; starting a new shell"), result.stderr)
         XCTAssertTrue(result.stderr.contains("persistent SSH PTY session is no longer running"), result.stderr)
         let methods = state.snapshot().compactMap { self.jsonObject($0)?["method"] as? String }
-        XCTAssertEqual(methods, ["workspace.remote.pty_bridge", "workspace.remote.pty_sessions", "workspace.remote.pty_attach_end"])
+        XCTAssertEqual(methods, ["workspace.remote.pty_bridge", "workspace.remote.pty_bridge", "workspace.remote.pty_sessions", "workspace.remote.pty_attach_end"])
+        let bridgeParameters = state.snapshot().compactMap { self.jsonObject($0) }
+            .filter { $0["method"] as? String == "workspace.remote.pty_bridge" }
+            .compactMap { $0["params"] as? [String: Any] }
+        XCTAssertEqual(bridgeParameters.compactMap { $0["require_existing"] as? Bool }, [true, false])
+        let lifecycleIDs = bridgeParameters.compactMap { $0["lifecycle_id"] as? String }
+        XCTAssertEqual(lifecycleIDs.count, 2)
+        XCTAssertEqual(Set(lifecycleIDs).count, 1, "Respawning a missing session must keep its logical generation")
     }
 
     func testSSHSessionListAllWorkspacesReportsQueryErrors() throws {
@@ -6025,121 +6083,6 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         )
     }
 
-    func testVMNewWindowFlagValidatesBeforeCreate() throws {
-        let cliPath = try bundledCLIPath()
-        let socketPath = makeSocketPath("vm-window-validate")
-        let listenerFD = try bindUnixSocket(at: socketPath)
-        let state = MockSocketServerState()
-        let missingWindowId = "11111111-1111-1111-1111-111111111111"
-
-        defer {
-            Darwin.close(listenerFD)
-            unlink(socketPath)
-        }
-
-        let serverHandled = startMockServer(listenerFD: listenerFD, state: state) { line in
-            guard let payload = self.jsonObject(line),
-                  let id = payload["id"] as? String,
-                  let method = payload["method"] as? String else {
-                return self.malformedRequestResponse(raw: line)
-            }
-
-            guard method == "window.list" else {
-                return self.v2Response(id: id, ok: false, error: ["code": "unexpected", "message": "unexpected method: \(method)"])
-            }
-            return self.v2Response(id: id, ok: true, result: ["windows": []])
-        }
-
-        var environment = ProcessInfo.processInfo.environment
-        environment["CMUX_SOCKET_PATH"] = socketPath
-
-        let result = runProcess(
-            executablePath: cliPath,
-            arguments: ["vm", "new", "--window", missingWindowId],
-            environment: environment,
-            timeout: 5
-        )
-
-        wait(for: [serverHandled], timeout: 5)
-        XCTAssertFalse(result.timedOut, result.stderr)
-        XCTAssertEqual(result.status, 1, result.stderr)
-        XCTAssertTrue(result.stderr.contains("Window not found: \(missingWindowId)"), result.stderr)
-        XCTAssertEqual(
-            state.commands.compactMap { self.jsonObject($0)?["method"] as? String },
-            ["window.list"]
-        )
-    }
-
-    func testVMNewWindowFlagAcceptsCaseInsensitiveUUID() throws {
-        let cliPath = try bundledCLIPath()
-        let socketPath = makeSocketPath("vm-window-case")
-        let listenerFD = try bindUnixSocket(at: socketPath)
-        let state = MockSocketServerState()
-        let listedWindowId = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"
-        let requestedWindowId = listedWindowId.lowercased()
-
-        defer {
-            Darwin.close(listenerFD)
-            unlink(socketPath)
-        }
-
-        let serverHandled = startMockServer(listenerFD: listenerFD, state: state) { line in
-            guard let payload = self.jsonObject(line),
-                  let id = payload["id"] as? String,
-                  let method = payload["method"] as? String else {
-                return self.malformedRequestResponse(raw: line)
-            }
-
-            switch method {
-            case "window.list":
-                return self.v2Response(
-                    id: id,
-                    ok: true,
-                    result: [
-                        "windows": [
-                            [
-                                "id": listedWindowId,
-                                "ref": "window:1",
-                                "index": 0,
-                            ],
-                        ],
-                    ]
-                )
-            case "vm.create":
-                return self.v2Response(
-                    id: id,
-                    ok: true,
-                    result: [
-                        "id": "vm-test-case-window",
-                        "provider": "freestyle",
-                        "image": "default",
-                    ]
-                )
-            default:
-                return self.v2Response(id: id, ok: false, error: ["code": "unexpected", "message": "unexpected method: \(method)"])
-            }
-        }
-
-        var environment = ProcessInfo.processInfo.environment
-        environment["CMUX_SOCKET_PATH"] = socketPath
-
-        let result = runProcess(
-            executablePath: cliPath,
-            arguments: ["vm", "new", "--window", requestedWindowId, "--detach"],
-            environment: environment,
-            timeout: 5
-        )
-
-        wait(for: [serverHandled], timeout: 5)
-        XCTAssertFalse(result.timedOut, result.stderr)
-        XCTAssertEqual(result.status, 0, result.stderr)
-        XCTAssertTrue(result.stdout.contains("OK vm-test-case-window"), result.stdout)
-        XCTAssertEqual(
-            state.commands.compactMap { self.jsonObject($0)?["method"] as? String },
-            ["window.list", "vm.create"]
-        )
-    }
-
     func testPipePaneWindowFlagDoesNotBecomePositionalCommandText() throws {
         let cliPath = try bundledCLIPath()
         let socketPath = makeSocketPath("pipe-window")
@@ -6363,10 +6306,13 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
                         ],
                     ]
                 )
-            case "surface.send_text":
+            case "surface.respawn":
                 XCTAssertEqual(params["window_id"] as? String, windowId)
                 XCTAssertEqual(params["surface_id"] as? String, surfaceId)
-                XCTAssertEqual(params["text"] as? String, "echo fresh\n")
+                XCTAssertEqual(params["tmux_start_command"] as? String, "echo fresh")
+                let command = params["command"] as? String ?? ""
+                XCTAssertTrue(command.contains("echo fresh"), command)
+                XCTAssertFalse(command.contains("--window"), command)
                 return self.v2Response(id: id, ok: true, result: ["surface_id": surfaceId])
             default:
                 return self.v2Response(id: id, ok: false, error: ["code": "unexpected", "message": "unexpected method: \(method)"])
@@ -6388,7 +6334,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         XCTAssertEqual(result.status, 0, result.stderr)
         XCTAssertEqual(
             state.commands.compactMap { self.jsonObject($0)?["method"] as? String },
-            ["window.list", "system.identify", "surface.send_text"]
+            ["window.list", "system.identify", "surface.respawn"]
         )
     }
 
@@ -7464,7 +7410,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         ]
         try JSONSerialization.data(withJSONObject: store, options: [.prettyPrinted]).write(to: storeURL, options: .atomic)
 
-        let serverHandled = startMockServer(listenerFD: listenerFD, state: state) { line in
+        startDetachedMockServer(listenerFD: listenerFD, state: state) { line in
             guard let payload = self.jsonObject(line) else {
                 return line.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{")
                     ? self.malformedRequestResponse(raw: line)
@@ -7498,9 +7444,12 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
             timeout: 5
         )
 
+        // This path is expected to reject the stale mapping without ever opening
+        // the control socket. Stop the owned accept loop explicitly; closing the
+        // listener alone does not wake poll(2) on Darwin.
+        CLIMockAcceptLoopRegistry.shared.stop(listenerFD: listenerFD)
         Darwin.close(listenerFD)
         listenerClosed = true
-        wait(for: [serverHandled], timeout: 5)
         XCTAssertFalse(result.timedOut, result.stderr)
         XCTAssertEqual(result.status, 0, result.stderr)
         XCTAssertEqual(result.stdout, "{}\n")
@@ -8448,52 +8397,21 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         )
     }
 
-    private func startAgentHookMockServerAccepting(
-        context: ClaudeHookContext,
-        connectionLimit: Int
-    ) {
-        DispatchQueue.global(qos: .userInitiated).async {
-            var accepted = 0
-            while accepted < connectionLimit {
-                var clientAddr = sockaddr_un()
-                var clientAddrLen = socklen_t(MemoryLayout<sockaddr_un>.size)
-                let clientFD = withUnsafeMutablePointer(to: &clientAddr) { ptr in
-                    ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockaddrPtr in
-                        Darwin.accept(context.listenerFD, sockaddrPtr, &clientAddrLen)
-                    }
-                }
-                if clientFD < 0 {
-                    if errno == EINTR { continue }
-                    return
-                }
-                accepted += 1
-
-                DispatchQueue.global(qos: .userInitiated).async {
-                    defer { Darwin.close(clientFD) }
-                    var pending = Data()
-                    var buffer = [UInt8](repeating: 0, count: 4096)
-                    while true {
-                        let count = Darwin.read(clientFD, &buffer, buffer.count)
-                        if count < 0 {
-                            if errno == EINTR { continue }
-                            return
-                        }
-                        if count == 0 { return }
-                        pending.append(buffer, count: count)
-                        while let newlineRange = pending.firstRange(of: Data([0x0A])) {
-                            let lineData = pending.subdata(in: 0..<newlineRange.lowerBound)
-                            pending.removeSubrange(0...newlineRange.lowerBound)
-                            guard let line = String(data: lineData, encoding: .utf8) else { continue }
-                            context.state.append(line)
-                            let response = self.agentHookMockResponse(line: line, context: context) + "\n"
-                            _ = response.withCString { ptr in
-                                Darwin.write(clientFD, ptr, strlen(ptr))
-                            }
-                        }
-                    }
-                }
-            }
+    /// Serves this context's agent-hook mock socket for the rest of the test. One
+    /// accept loop answers every connection, including the CLI's extra `system.top`
+    /// lookup connection, and the registry reaps the loop at teardown.
+    private func startAgentHookMockServerAccepting(context: ClaudeHookContext) {
+        let state = context.state
+        let mockResponse: @Sendable (String) -> String = { line in
+            self.agentHookMockResponse(line: line, context: context)
         }
+        CLIMockAcceptLoopRegistry.shared.start(listenerFD: context.listenerFD, onConnection: { clientFD in
+            defer { Darwin.close(clientFD) }
+            cliMockServeLineFramedConnection(clientFD: clientFD) { line in
+                state.append(line)
+                return mockResponse(line)
+            }
+        }, onListenerClosed: {})
     }
 
     private func agentHookMockResponse(line: String, context: ClaudeHookContext) -> String {
@@ -8539,7 +8457,7 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         standardInput: String,
         extraEnvironment: [String: String] = [:]
     ) -> ProcessRunResult {
-        let serverHandled = startMockServer(listenerFD: context.listenerFD, state: context.state, connectionCount: 4) { line in
+        let serverHandled = startMockServer(listenerFD: context.listenerFD, state: context.state) { line in
             guard let payload = self.jsonObject(line) else {
                 return "OK"
             }
@@ -9036,9 +8954,15 @@ final class CLINotifyProcessIntegrationRegressionTests: XCTestCase {
         }
         environment["CMUX_SOCKET_PATH"] = socketPath
         environment["HOME"] = homeURL.path
+        // Foundation expands `~` from the account record (or CFFIXED_USER_HOME),
+        // not $HOME, so CFFIXED_USER_HOME follows the (possibly overridden) HOME
+        // below. Drop the developer's agent socket; tests that need one pass
+        // SSH_AUTH_SOCK explicitly.
+        environment.removeValue(forKey: "SSH_AUTH_SOCK")
         for (key, value) in environmentOverrides {
             environment[key] = value
         }
+        environment["CFFIXED_USER_HOME"] = environment["HOME"]
 
         let commandArguments = jsonOutput
             ? ["--json", "--id-format", "uuids", "ssh", "example.test", "--no-focus"] + sshArguments
@@ -9157,7 +9081,9 @@ extension CLINotifyProcessIntegrationRegressionTests {
             .appendingPathComponent("cmux-spawn-id-e2e-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmpDir) }
-        let socketPath = tmpDir.appendingPathComponent("sock").path
+        // AF_UNIX sun_path holds 104 bytes and $TMPDIR alone can use most of it,
+        // so bind the control socket under a short /tmp path instead of tmpDir.
+        let socketPath = makeSocketPath("tmuxenv")
         let listenerFD = try bindUnixSocket(at: socketPath)
         defer { Darwin.close(listenerFD); unlink(socketPath) }
         let state = MockSocketServerState()

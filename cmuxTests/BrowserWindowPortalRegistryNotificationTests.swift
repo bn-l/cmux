@@ -60,6 +60,7 @@ struct BrowserWindowPortalRegistryNotificationTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
         let contentView = try #require(window.contentView)
@@ -120,6 +121,84 @@ struct BrowserWindowPortalRegistryNotificationTests {
         )
     }
 
+    /// A visible browser bound in a realized window, detached when `body` returns.
+    private func withBoundVisibleBrowser(
+        _ body: (CmuxWebView, WindowBrowserSlotView) throws -> Void
+    ) throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 320, height: 240),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.orderOut(nil) }
+        realizeWindowLayout(window)
+        let contentView = try #require(window.contentView)
+        let anchor = NSView(frame: NSRect(x: 20, y: 20, width: 180, height: 120))
+        contentView.addSubview(anchor)
+        let webView = CmuxWebView(frame: .zero, configuration: WKWebViewConfiguration())
+        defer { BrowserWindowPortalRegistry.detach(webView: webView) }
+        BrowserWindowPortalRegistry.bind(webView: webView, to: anchor, visibleInUI: true, zPriority: 2)
+        BrowserWindowPortalRegistry.synchronizeForAnchor(anchor)
+        advanceAnimations()
+        let slot = try #require(webView.superview as? WindowBrowserSlotView)
+        try #require(!slot.isHidden, "fixture browser should start visible")
+        try body(webView, slot)
+    }
+
+    /// A socket-created background tab selects itself and then hands the selection
+    /// back to the browser in one main-loop turn. SwiftUI sees the browser's inputs
+    /// end where they started and never re-renders it, so the reselect itself must
+    /// undo the deselect hide; before the fix the browser stayed blank.
+    @Test func tabReselectShowsBrowserHiddenByTabDeselect() throws {
+        try withBoundVisibleBrowser { webView, slot in
+            BrowserWindowPortalRegistry.hide(webView: webView, source: "tabDeselected", restorableOnReselect: true)
+            advanceAnimations()
+            #expect(slot.isHidden)
+
+            let restored = BrowserWindowPortalRegistry.restoreHiddenByTabDeselect(webView: webView, source: "tabReselected")
+            advanceAnimations()
+
+            #expect(restored)
+            #expect(!slot.isHidden)
+            #expect(BrowserWindowPortalRegistry.debugSnapshot(for: webView)?.visibleInUI == true)
+            #expect(
+                !BrowserWindowPortalRegistry.restoreHiddenByTabDeselect(webView: webView, source: "tabReselected"),
+                "A restore consumes the deselect state; a second reselect has nothing to undo"
+            )
+        }
+    }
+
+    /// Once SwiftUI renders the deselected browser as hidden, its answer stands.
+    @Test func swiftUIVisibilityUpdateCancelsTabReselectRestore() throws {
+        try withBoundVisibleBrowser { webView, slot in
+            BrowserWindowPortalRegistry.hide(webView: webView, source: "tabDeselected", restorableOnReselect: true)
+            BrowserWindowPortalRegistry.updateEntryVisibility(for: webView, visibleInUI: false, zPriority: 0)
+
+            let restored = BrowserWindowPortalRegistry.restoreHiddenByTabDeselect(webView: webView, source: "tabReselected")
+            advanceAnimations()
+
+            #expect(!restored)
+            #expect(slot.isHidden)
+        }
+    }
+
+    /// Hides for other reasons (workspace retire, SwiftUI releasing the host) are not
+    /// undone by selecting the tab.
+    @Test func tabReselectDoesNotUndoOtherHides() throws {
+        try withBoundVisibleBrowser { webView, slot in
+            BrowserWindowPortalRegistry.hide(webView: webView, source: "tabDeselected", restorableOnReselect: true)
+            BrowserWindowPortalRegistry.hide(webView: webView, source: "workspaceRetire")
+
+            let restored = BrowserWindowPortalRegistry.restoreHiddenByTabDeselect(webView: webView, source: "tabReselected")
+            advanceAnimations()
+
+            #expect(!restored)
+            #expect(slot.isHidden)
+        }
+    }
+
     /// A split-zoom retry flushes its host window without touching peers.
     @Test func browserSplitZoomRetriesFlushOnlyOwningWindow() async throws {
         let contentView = CountingContentView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
@@ -129,6 +208,7 @@ struct BrowserWindowPortalRegistryNotificationTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.contentView = contentView
         defer { window.orderOut(nil) }
         window.orderFrontRegardless()
@@ -140,6 +220,7 @@ struct BrowserWindowPortalRegistryNotificationTests {
             backing: .buffered,
             defer: false
         )
+        unrelatedWindow.isReleasedWhenClosed = false
         unrelatedWindow.contentView = unrelatedContentView
         defer { unrelatedWindow.orderOut(nil) }
         unrelatedWindow.orderFrontRegardless()
@@ -184,6 +265,7 @@ struct BrowserWindowPortalRegistryNotificationTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.contentView = contentView
         defer { window.orderOut(nil) }
         window.orderFrontRegardless()
@@ -225,6 +307,7 @@ struct BrowserWindowPortalRegistryNotificationTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
         let contentView = try #require(window.contentView)

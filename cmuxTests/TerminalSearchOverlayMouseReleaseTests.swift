@@ -9,83 +9,98 @@ import CmuxTerminal
 #endif
 
 @MainActor
-@Suite("Terminal search overlay mouse release")
+@Suite("Terminal search overlay mouse release", .serialized)
 struct TerminalSearchOverlayMouseReleaseTests {
     @Test("Search overlay forwards terminal mouse release during selection drag")
-    func searchOverlayForwardsTerminalMouseReleaseDuringSelectionDrag() throws {
-        let surface = makeTerminalSurface()
-        defer { surface.releaseSurfaceForTesting() }
+    func searchOverlayForwardsTerminalMouseReleaseDuringSelectionDrag() async throws {
+        try await withFocusedTerminal { surface, hostedView, window in
+            hostedView.setSearchOverlay(searchState: TerminalSurface.SearchState(needle: "needle"))
+            #expect(await waitUntil(description: "search overlay to mount on a live surface") {
+                hostedView.debugHasSearchOverlay() && surface.hasLiveSurface
+            })
 
-        let (hostedView, window) = try attachToWindow(surface: surface)
-        defer { window.orderOut(nil) }
+            let terminalView = try #require(surfaceView(in: hostedView) as? GhosttyNSView)
+            let overlay = try #require(hostedView.debugSearchOverlayHostingViewForTesting())
+            // The terminal must already own workspace focus before the press so this
+            // gesture selects text instead of only activating the pane.
+            terminalView.desiredFocus = true
+            try #require(terminalView.terminalPointerShouldForwardActivation())
 
-        hostedView.setSearchOverlay(searchState: TerminalSurface.SearchState(needle: "needle"))
-        #expect(waitUntil(description: "search overlay to mount") {
-            hostedView.debugHasSearchOverlay()
-        })
+            let downLocation = terminalView.convert(NSPoint(x: 24, y: 24), to: nil)
+            terminalView.mouseDown(with: makeMouseEvent(type: .leftMouseDown, location: downLocation, window: window))
+            #expect(
+                hostedView.debugSurfaceHasPendingLeftMouseReleaseForTesting(),
+                "Terminal selection should own the left-button release after mouseDown"
+            )
 
-        let terminalView = try #require(surfaceView(in: hostedView) as? GhosttyNSView)
-        let overlay = try #require(hostedView.debugSearchOverlayHostingViewForTesting())
+            let overlayLocation = overlay.convert(NSPoint(x: overlay.bounds.midX, y: overlay.bounds.midY), to: nil)
+            overlay.mouseDragged(with: makeMouseEvent(type: .leftMouseDragged, location: overlayLocation, window: window))
+            #expect(
+                hostedView.debugSurfaceHasPendingLeftMouseReleaseForTesting(),
+                "Dragging across the find overlay must keep terminal selection ownership until mouseUp"
+            )
 
-        let downLocation = terminalView.convert(NSPoint(x: 24, y: 24), to: nil)
-        terminalView.mouseDown(with: makeMouseEvent(type: .leftMouseDown, location: downLocation, window: window))
-        #expect(
-            hostedView.debugSurfaceHasPendingLeftMouseReleaseForTesting(),
-            "Terminal selection should own the left-button release after mouseDown"
-        )
-
-        let overlayLocation = overlay.convert(NSPoint(x: overlay.bounds.midX, y: overlay.bounds.midY), to: nil)
-        overlay.mouseDragged(with: makeMouseEvent(type: .leftMouseDragged, location: overlayLocation, window: window))
-        #expect(
-            hostedView.debugSurfaceHasPendingLeftMouseReleaseForTesting(),
-            "Dragging across the find overlay must keep terminal selection ownership until mouseUp"
-        )
-
-        overlay.mouseUp(with: makeMouseEvent(type: .leftMouseUp, location: overlayLocation, window: window))
-        #expect(
-            !hostedView.debugSurfaceHasPendingLeftMouseReleaseForTesting(),
-            "An overlay-captured mouseUp must release the terminal selection"
-        )
+            overlay.mouseUp(with: makeMouseEvent(type: .leftMouseUp, location: overlayLocation, window: window))
+            #expect(
+                !hostedView.debugSurfaceHasPendingLeftMouseReleaseForTesting(),
+                "An overlay-captured mouseUp must release the terminal selection"
+            )
+        }
     }
 
     @Test("Search overlay release clears pending selection after surface release")
-    func searchOverlayMouseReleaseClearsSelectionDragAfterSurfaceRelease() throws {
-        let surface = makeTerminalSurface()
-        defer { surface.releaseSurfaceForTesting() }
+    func searchOverlayMouseReleaseClearsSelectionDragAfterSurfaceRelease() async throws {
+        try await withFocusedTerminal { surface, hostedView, window in
+            hostedView.setSearchOverlay(searchState: TerminalSurface.SearchState(needle: "needle"))
+            #expect(await waitUntil(description: "search overlay to mount on a live surface") {
+                hostedView.debugHasSearchOverlay() && surface.hasLiveSurface
+            })
 
-        let (hostedView, window) = try attachToWindow(surface: surface)
-        defer { window.orderOut(nil) }
+            let terminalView = try #require(surfaceView(in: hostedView) as? GhosttyNSView)
+            let overlay = try #require(hostedView.debugSearchOverlayHostingViewForTesting())
+            terminalView.desiredFocus = true
+            try #require(terminalView.terminalPointerShouldForwardActivation())
 
-        hostedView.setSearchOverlay(searchState: TerminalSurface.SearchState(needle: "needle"))
-        #expect(waitUntil(description: "search overlay to mount") {
-            hostedView.debugHasSearchOverlay()
-        })
+            let downLocation = terminalView.convert(NSPoint(x: 24, y: 24), to: nil)
+            terminalView.mouseDown(with: makeMouseEvent(type: .leftMouseDown, location: downLocation, window: window))
+            #expect(hostedView.debugSurfaceHasPendingLeftMouseReleaseForTesting())
 
-        let terminalView = try #require(surfaceView(in: hostedView) as? GhosttyNSView)
-        let overlay = try #require(hostedView.debugSearchOverlayHostingViewForTesting())
+            surface.releaseSurfaceForTesting()
+            #expect(surface.surface == nil)
 
-        let downLocation = terminalView.convert(NSPoint(x: 24, y: 24), to: nil)
-        terminalView.mouseDown(with: makeMouseEvent(type: .leftMouseDown, location: downLocation, window: window))
-        #expect(hostedView.debugSurfaceHasPendingLeftMouseReleaseForTesting())
-
-        surface.releaseSurfaceForTesting()
-        #expect(surface.surface == nil)
-
-        let overlayLocation = overlay.convert(NSPoint(x: overlay.bounds.midX, y: overlay.bounds.midY), to: nil)
-        overlay.mouseUp(with: makeMouseEvent(type: .leftMouseUp, location: overlayLocation, window: window))
-        #expect(
-            !hostedView.debugSurfaceHasPendingLeftMouseReleaseForTesting(),
-            "The pending terminal release state must clear even if the Ghostty surface is gone"
-        )
+            let overlayLocation = overlay.convert(NSPoint(x: overlay.bounds.midX, y: overlay.bounds.midY), to: nil)
+            overlay.mouseUp(with: makeMouseEvent(type: .leftMouseUp, location: overlayLocation, window: window))
+            #expect(
+                !hostedView.debugSurfaceHasPendingLeftMouseReleaseForTesting(),
+                "The pending terminal release state must clear even if the Ghostty surface is gone"
+            )
+        }
     }
 
-    private func makeTerminalSurface() -> TerminalSurface {
-        TerminalSurface(
-            tabId: UUID(),
-            context: GHOSTTY_SURFACE_CONTEXT_SPLIT,
-            configTemplate: nil,
-            workingDirectory: nil
-        )
+    /// Runs `body` with a terminal its workspace already has focused, so the first
+    /// press selects text instead of only activating the pane (the focus-click
+    /// guard in GhosttyNSView.mouseDown resolves the workspace through AppDelegate).
+    private func withFocusedTerminal(
+        _ body: (TerminalSurface, GhosttySurfaceScrollView, NSWindow) async throws -> Void
+    ) async throws {
+        try await AppContextSerialGate.withExclusiveAppContext {
+            let previousAppDelegate = AppDelegate.shared
+            let appDelegate = AppDelegate()
+            let manager = TabManager(autoWelcomeIfNeeded: false)
+            AppDelegate.shared = appDelegate
+            appDelegate.tabManager = manager
+            defer {
+                manager.tabs.forEach { $0.teardownAllPanels() }
+                AppDelegate.shared = previousAppDelegate
+            }
+
+            let workspace = try #require(manager.selectedWorkspace)
+            let panel = try #require(workspace.focusedTerminalPanel)
+            let (hostedView, window) = try attachToWindow(surface: panel.surface)
+            defer { window.orderOut(nil) }
+
+            try await body(panel.surface, hostedView, window)
+        }
     }
 
     private func attachToWindow(surface: TerminalSurface) throws -> (GhosttySurfaceScrollView, NSWindow) {
@@ -96,6 +111,7 @@ struct TerminalSearchOverlayMouseReleaseTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let contentView = try #require(window.contentView)
         hostedView.frame = contentView.bounds
         hostedView.autoresizingMask = [.width, .height]
@@ -105,6 +121,10 @@ struct TerminalSearchOverlayMouseReleaseTests {
         window.displayIfNeeded()
         contentView.layoutSubtreeIfNeeded()
         hostedView.layoutSubtreeIfNeeded()
+        // A visible, active hosted view creates the live Ghostty surface; without it
+        // mouseDown has no surface to start a selection on.
+        hostedView.setVisibleInUI(true)
+        hostedView.setActive(true)
 
         return (hostedView, window)
     }
@@ -135,15 +155,22 @@ struct TerminalSearchOverlayMouseReleaseTests {
             .first
     }
 
+    /// Waits for `condition`, yielding the main actor between checks. The search
+    /// overlay mounts from a main-actor task (MainActorDeferredActionScheduler);
+    /// a nested RunLoop spin inside this main-actor test never lets that task run,
+    /// so the wait suspends through the main queue instead.
     private func waitUntil(
         timeout: TimeInterval = 1.0,
         description: String,
         _ condition: @escaping () -> Bool
-    ) -> Bool {
+    ) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if condition() {
                 return true
+            }
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
             }
             _ = RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
         }

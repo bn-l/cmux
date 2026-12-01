@@ -4,7 +4,7 @@ Regression test: cmd+p switcher rows expose right-side type labels.
 
 Expected trailing labels:
 - switcher.workspace.* => Workspace
-- switcher.surface.* => Surface
+- switcher.surface.* => the surface's kind (Terminal here; Browser, Markdown, ... for others)
 """
 
 import os
@@ -61,7 +61,7 @@ def _open_switcher(client: cmux, window_id: str) -> None:
 
 
 def main() -> int:
-    with cmux(SOCKET_PATH) as client:
+    with cmux(SOCKET_PATH) as client, client.switcher_searching_all_surfaces():
         client.activate_app()
         time.sleep(0.2)
 
@@ -90,6 +90,17 @@ def main() -> int:
             message="switcher query did not update to workspace token",
         )
 
+        # Surface rows join the results when the asynchronous search over the larger
+        # all-surfaces corpus finishes; until then the workspace row can show alone.
+        _wait_until(
+            lambda: any(
+                str((row or {}).get("command_id") or "").startswith("switcher.surface.")
+                for row in (_palette_results(client, window_id, limit=60).get("results") or [])
+            ),
+            timeout_s=8.0,
+            message="switcher results never produced a surface row for the query",
+        )
+
         rows = (_palette_results(client, window_id, limit=60).get("results") or [])
         if not rows:
             raise cmuxError("switcher returned no rows for token query")
@@ -112,14 +123,14 @@ def main() -> int:
         if bad_workspace:
             raise cmuxError(f"workspace rows missing 'Workspace' trailing label: {bad_workspace}")
 
-        bad_surface = [row for row in surface_rows if str((row or {}).get("trailing_label") or "") != "Surface"]
+        bad_surface = [row for row in surface_rows if str((row or {}).get("trailing_label") or "") != "Terminal"]
         if bad_surface:
-            raise cmuxError(f"surface rows missing 'Surface' trailing label: {bad_surface}")
+            raise cmuxError(f"terminal surface rows missing 'Terminal' trailing label: {bad_surface}")
 
         _set_palette_visible(client, window_id, False)
         client.close_workspace(workspace_id)
 
-    print("PASS: cmd+p switcher rows report Workspace/Surface trailing labels")
+    print("PASS: cmd+p switcher rows report Workspace and surface-kind trailing labels")
     return 0
 
 

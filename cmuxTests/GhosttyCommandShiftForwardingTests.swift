@@ -33,6 +33,7 @@ final class GhosttyCommandShiftForwardingTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let contentView = try XCTUnwrap(window.contentView)
         hostedView.frame = contentView.bounds
         hostedView.autoresizingMask = [.width, .height]
@@ -69,11 +70,9 @@ final class GhosttyCommandShiftForwardingTests: XCTestCase {
         defer { window.orderOut(nil) }
 
         // Headless CI runners can't initialize a Metal-backed Ghostty surface
-        // (embedded_window logs error.OutOfMemory). Skip rather than report a
-        // misleading key-forwarding failure; the same test still exercises
-        // the real path on developer machines and CI environments with a
-        // logged-in GUI session.
-        try XCTSkipUnless(
+        // (embedded_window logs error.OutOfMemory). Fail with that reason rather
+        // than a misleading key-forwarding failure.
+        try requireTestPrecondition(
             hostedTerminal.surface.hasLiveSurface,
             "Ghostty surface failed to initialize on this host; Metal/embedded_window unavailable."
         )

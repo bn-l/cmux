@@ -321,6 +321,15 @@ final class DisplayResolutionRegressionUITests: XCTestCase {
         for (key, value) in launchEnvironment(targetDisplayID: targetDisplayID) {
             env[key] = value
         }
+        // Process launches bypass UITestLaunchIsolation, so keep this app out of
+        // the developer's real home the same way.
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-ui-test-home-\(launchTag)", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: home) }
+        env["HOME"] = home.path
+        env["CFFIXED_USER_HOME"] = home.path
+        env["XDG_CONFIG_HOME"] = home.appendingPathComponent(".config", isDirectory: true).path
         proc.environment = env
 
         let logPath = FileManager.default.temporaryDirectory

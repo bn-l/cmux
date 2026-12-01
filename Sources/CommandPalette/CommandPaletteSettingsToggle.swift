@@ -447,6 +447,33 @@ enum CommandPaletteSettingsToggleCommands {
                 }
             ),
             CommandPaletteSettingToggleDescriptor(
+                commandId: commandIdPrefix + "askBeforeResumingAgentSessions",
+                settingsKey: "terminal.askBeforeResumingAgentSessions",
+                title: {
+                    String(
+                        localized: "settings.terminal.agentAskBeforeResume",
+                        defaultValue: "Ask Before Resuming Agent Sessions"
+                    )
+                },
+                sectionTitle: terminal,
+                keywords: ["terminal.askBeforeResumingAgentSessions", "terminal", "agent", "resume", "ask", "confirm", "sessions", "reopen", "restore"],
+                isOn: { defaults in AgentSessionAutoResumeSettings.asksBeforeResuming(defaults: defaults) },
+                setOn: { newValue, defaults, notificationCenter in
+                    if newValue {
+                        AgentSessionAutoResumeSettings.setEnabled(
+                            true,
+                            defaults: defaults,
+                            notificationCenter: notificationCenter
+                        )
+                    }
+                    AgentSessionAutoResumeSettings.setAsksBeforeResuming(
+                        newValue,
+                        defaults: defaults,
+                        notificationCenter: notificationCenter
+                    )
+                }
+            ),
+            CommandPaletteSettingToggleDescriptor(
                 commandId: commandIdPrefix + "agentHibernation",
                 settingsKey: "terminal.agentHibernation.enabled",
                 title: {

@@ -532,8 +532,8 @@ def _wait_connected_proxy_port(client: cmux, workspace_id: str, timeout: float =
 
 def main() -> int:
     if not _docker_available():
-        print("SKIP: docker is not available")
-        return 0
+        print("FAIL: docker is not available")
+        return 1
 
     cli = _find_cli_binary()
     repo_root = Path(__file__).resolve().parents[1]
@@ -695,10 +695,36 @@ def main() -> int:
             _must(bool(workspace_id_shared), f"cmux ssh output missing workspace_id for shared transport test: {payload_shared}")
 
             _, shared_proxy_port = _wait_connected_proxy_port(client, workspace_id_shared)
+            # Each `cmux ssh` workspace runs a persistent SSH PTY with its own daemon slot, and
+            # the proxy broker keys tunnels by that slot (proxyBrokerTransportKey; see
+            # WorkspaceRemoteConnectionTests), so a second identical `cmux ssh` gets its own
+            # proxy endpoint instead of the first one's. Both endpoints must carry egress.
+            first_slot = str(payload.get("persistent_daemon_slot") or "")
+            second_slot = str(payload_shared.get("persistent_daemon_slot") or "")
             _must(
-                shared_proxy_port == proxy_port,
-                f"identical SSH transports should share one local proxy endpoint: {proxy_port} vs {shared_proxy_port}",
+                first_slot.startswith("ssh-") and second_slot.startswith("ssh-") and first_slot != second_slot,
+                f"each cmux ssh workspace should own a persistent daemon slot: {first_slot!r} vs {second_slot!r}",
             )
+            _must(
+                shared_proxy_port != proxy_port,
+                f"workspaces with different daemon slots should not share a proxy endpoint: {proxy_port} vs {shared_proxy_port}",
+            )
+            for label, port in (("second", shared_proxy_port), ("first", proxy_port)):
+                body = ""
+                deadline_http = time.time() + 15.0
+                while time.time() < deadline_http:
+                    try:
+                        body = _curl_via_socks(port, f"http://127.0.0.1:{REMOTE_HTTP_PORT}/")
+                    except Exception:
+                        time.sleep(0.5)
+                        continue
+                    if "cmux-ssh-forward-ok" in body:
+                        break
+                    time.sleep(0.3)
+                _must(
+                    "cmux-ssh-forward-ok" in body,
+                    f"{label} workspace's proxy endpoint {port} returned unexpected body with both workspaces open: {body[:120]!r}",
+                )
 
             try:
                 client.close_workspace(workspace_id_shared)
@@ -713,7 +739,7 @@ def main() -> int:
                 pass
 
         print(
-            "PASS: docker SSH proxy endpoint is reachable, handles HTTP + WebSocket egress over SOCKS and CONNECT through remote host, and is shared across identical transports; "
+            "PASS: docker SSH proxy endpoint is reachable, handles HTTP + WebSocket egress over SOCKS and CONNECT through remote host, and a second identical workspace gets its own working endpoint; "
             f"uploaded cmuxd-remote size={binary_size_bytes} bytes, version={daemon_version}, platform={daemon_platform}"
         )
         return 0

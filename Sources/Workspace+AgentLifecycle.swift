@@ -1,5 +1,8 @@
 import CmuxWorkspaces
 import Foundation
+import os
+
+nonisolated private let agentResumeOfferLogger = Logger(subsystem: "com.cmuxterm.app", category: "agent-resume")
 
 extension Workspace {
     func allowsAgentContinuation(forPanelId panelId: UUID) -> Bool {
@@ -105,10 +108,51 @@ extension Workspace {
         }
     }
 
+    /// Types the offered agent's resume command into its terminal.
+    @discardableResult
+    func acceptAgentResumeOffer(panelId: UUID) -> Bool {
+        guard let terminalPanel = terminalPanel(for: panelId),
+              let agent = terminalPanel.agentResumeOffer else {
+            return false
+        }
+        terminalPanel.agentResumeOffer = nil
+        guard let input = agent.resumeStartupInput() else {
+            agentResumeOfferLogger.error(
+                "offer.accept.noInput kind=\(agent.kind.rawValue, privacy: .public)"
+            )
+            return false
+        }
+        restoredAgentResumeStatesByPanelId[panelId] = .awaitingAutoResumeCommand
+        switch terminalPanel.sendInputResult(input) {
+        case .sent, .queued:
+            return true
+        case let failure:
+            agentResumeOfferLogger.error(
+                "offer.accept.sendFailed kind=\(agent.kind.rawValue, privacy: .public) result=\(String(describing: failure), privacy: .public)"
+            )
+            restoredAgentResumeStatesByPanelId[panelId] = .manualResumeAvailable
+            terminalPanel.agentResumeOffer = agent
+            return false
+        }
+    }
+
+    /// Forgets the offered agent; the terminal stays a plain shell.
+    func dismissAgentResumeOffer(panelId: UUID) {
+        guard let terminalPanel = terminalPanel(for: panelId),
+              let agent = terminalPanel.agentResumeOffer else {
+            return
+        }
+        invalidateRestoredAgentSnapshot(
+            panelId: panelId,
+            restoredAgent: restoredAgentSnapshotsByPanelId[panelId] ?? agent
+        )
+    }
+
     private func invalidateRestoredAgentSnapshot(
         panelId: UUID,
         restoredAgent: SessionRestorableAgentSnapshot
     ) {
+        terminalPanel(for: panelId)?.agentResumeOffer = nil
         let fingerprint = TabManager.restorableAgentSnapshotFingerprint(restoredAgent)
         invalidatedRestoredAgentFingerprintsByPanelId[panelId] = fingerprint
         clearRestoredAgentResumeBinding(panelId: panelId, restoredAgent: restoredAgent)

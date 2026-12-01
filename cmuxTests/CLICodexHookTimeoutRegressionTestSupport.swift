@@ -119,7 +119,7 @@ func startCodexHookMockSocketServerAccepting(
     surfaceId: String,
     connectionLimit: Int
 ) {
-    DispatchQueue.global(qos: .userInitiated).async {
+    cliTestRunBlocking {
         var accepted = 0
         while accepted < connectionLimit {
             var clientAddr = sockaddr_un()
@@ -134,7 +134,7 @@ func startCodexHookMockSocketServerAccepting(
                 return
             }
             accepted += 1
-            DispatchQueue.global(qos: .userInitiated).async {
+            cliTestRunBlocking {
                 handleCodexHookMockSocketClient(fd: clientFD, commands: commands, surfaceId: surfaceId)
             }
         }
@@ -214,7 +214,7 @@ func runCodexHookProcess(
     let stdinPipe = standardInput == nil ? nil : Pipe()
     process.executableURL = URL(fileURLWithPath: executablePath)
     process.arguments = arguments
-    process.environment = environment
+    process.environment = cliTestIsolatedEnvironment(environment)
     process.standardInput = stdinPipe ?? FileHandle.nullDevice
     process.standardOutput = stdoutPipe
     process.standardError = stderrPipe
@@ -230,7 +230,7 @@ func runCodexHookProcess(
     }
 
     let exitSignal = DispatchSemaphore(value: 0)
-    DispatchQueue.global(qos: .userInitiated).async {
+    cliTestRunBlocking {
         process.waitUntilExit()
         exitSignal.signal()
     }
@@ -265,7 +265,18 @@ func waitForFile(_ url: URL, containing expected: String, timeout: TimeInterval)
     return false
 }
 
-func waitForCondition(timeout: TimeInterval, pollInterval: TimeInterval = 0.02, _ condition: () -> Bool) -> Bool {
+/// Polls `condition` while blocking the calling thread with `Thread.sleep`.
+///
+/// Use it only for conditions a background thread satisfies, such as a socket
+/// accumulator or a file a child process writes. It runs no run loop, so on the
+/// main thread it starves main-queue and main-actor work and the condition can
+/// never become true. Main-thread waits belong in the per-file XCTWaiter
+/// helpers, which pump the main queue between polls.
+func waitForConditionBlocking(
+    timeout: TimeInterval,
+    pollInterval: TimeInterval = 0.02,
+    _ condition: () -> Bool
+) -> Bool {
     let deadline = Date().addingTimeInterval(timeout)
     while Date() < deadline {
         if condition() {

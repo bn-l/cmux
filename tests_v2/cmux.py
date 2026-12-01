@@ -18,67 +18,63 @@ Notes:
 """
 
 import base64
+import contextlib
 import errno
-import glob
 import json
 import os
+import re
 import select
 import socket
 import time
+import urllib.parse
 import uuid
 from typing import Any, Dict, List, Optional, Tuple, Union
+
+
+LOCAL_PAGE_MARKER = "cmux-local-test-page"
+
+
+def local_page_url(marker: str = LOCAL_PAGE_MARKER) -> str:
+    """A self-contained data: page for browser tests, so test builds open no network
+    connections. `marker` (letters, digits, '-') appears verbatim in the URL, for
+    wait-for-URL checks, and as the page title and heading."""
+    html = (
+        f"<!doctype html><html><head><title>{marker}</title></head>"
+        f"<body style='background:#f4f1ea;font:16px sans-serif'><h1>{marker}</h1>"
+        "<p>cmux browser test page</p></body></html>"
+    )
+    return "data:text/html;charset=utf-8," + urllib.parse.quote(html)
 
 
 class cmuxError(Exception):
     """Exception raised for cmux errors."""
 
 
-_APP_SUPPORT_DIR = os.path.expanduser("~/Library/Application Support/cmux")
-_STABLE_SOCKET_PATH = os.path.join(_APP_SUPPORT_DIR, "cmux.sock")
-_LEGACY_STABLE_SOCKET_PATH = "/tmp/cmux.sock"
-_LAST_SOCKET_PATH_FILES = [
-    os.path.join(_APP_SUPPORT_DIR, "last-socket-path"),
-    "/tmp/cmux-last-socket-path",
-]
+# Tests only ever drive a tagged Debug instance ("cmux DEV <tag>.app", built with
+# ./scripts/reload.sh --tag <tag>), whose socket is /tmp/cmux-debug-<tag>.sock.
+# The client never falls back to the stable socket, last-socket-path markers or a
+# scan of running sockets: those resolve to the developer's own cmux (or another
+# run's instance), which a test must never drive.
+_TAGGED_DEBUG_SOCKET_RE = re.compile(r"/tmp/cmux-debug-[a-z0-9]+(?:-[a-z0-9]+)*\.sock")
 
 
-def _read_last_socket_path() -> Optional[str]:
-    for marker_path in _LAST_SOCKET_PATH_FILES:
-        try:
-            with open(marker_path, "r", encoding="utf-8") as f:
-                path = f.read().strip()
-            if path:
-                return path
-        except OSError:
-            continue
+def _is_tagged_debug_socket(path: Optional[str]) -> bool:
+    return bool(path) and _TAGGED_DEBUG_SOCKET_RE.fullmatch(path) is not None
+
+
+def _default_socket_path() -> Optional[str]:
+    """The tagged Debug socket named by CMUX_SOCKET_PATH, else the one CMUX_TAG implies.
+
+    Any other CMUX_SOCKET_PATH (a cmux terminal exports the user's own socket) is
+    ignored, and with neither variable there is no default at all.
+    """
+    override = (os.environ.get("CMUX_SOCKET_PATH") or "").strip()
+    if _is_tagged_debug_socket(override):
+        return override
+    slug = re.sub(r"[^a-z0-9]+", "-", (os.environ.get("CMUX_TAG") or "").strip().lower()).strip("-")
+    if slug:
+        return f"/tmp/cmux-debug-{slug}.sock"
     return None
-
-
-def _default_socket_path() -> str:
-    override = os.environ.get("CMUX_SOCKET_PATH")
-    if override:
-        if os.path.exists(override):
-            return override
-        if override not in {_STABLE_SOCKET_PATH, _LEGACY_STABLE_SOCKET_PATH}:
-            return override
-
-    last_socket = _read_last_socket_path()
-    if last_socket and os.path.exists(last_socket):
-        return last_socket
-
-    candidates = ["/tmp/cmux-debug.sock", _STABLE_SOCKET_PATH, _LEGACY_STABLE_SOCKET_PATH]
-    for path in candidates:
-        if os.path.exists(path):
-            return path
-
-    discovered = glob.glob("/tmp/cmux-debug-*.sock")
-    discovered.extend(glob.glob(os.path.join(_APP_SUPPORT_DIR, "cmux*.sock")))
-    discovered = [path for path in discovered if os.path.exists(path)]
-    if discovered:
-        discovered.sort(key=os.path.getmtime, reverse=True)
-        return discovered[0]
-
-    return candidates[0]
 
 
 def _looks_like_uuid(s: str) -> bool:
@@ -144,7 +140,14 @@ class cmux:
     DEFAULT_SOCKET_PATH = _default_socket_path()
 
     def __init__(self, socket_path: str = None):
-        self.socket_path = socket_path or self.DEFAULT_SOCKET_PATH
+        resolved = socket_path or _default_socket_path()
+        if not _is_tagged_debug_socket(resolved):
+            raise cmuxError(
+                f"refusing to drive socket {resolved!r}: tests only drive a tagged Debug "
+                "instance; set CMUX_SOCKET_PATH=/tmp/cmux-debug-<tag>.sock "
+                "(./scripts/reload.sh --tag <tag>)"
+            )
+        self.socket_path = resolved
         self._socket: Optional[socket.socket] = None
         self._recv_buffer: str = ""
         self._next_id: int = 1
@@ -580,8 +583,17 @@ class cmux:
             raise cmuxError(f"pane.create returned no surface_id: {res}")
         return str(sid)
 
-    def new_surface(self, pane: Union[str, int, None] = None, panel_type: str = "terminal", url: str = None) -> str:
+    def new_surface(
+        self,
+        pane: Union[str, int, None] = None,
+        panel_type: str = "terminal",
+        url: str = None,
+        focus: Optional[bool] = None,
+    ) -> str:
+        """surface.create; the app keeps the current focus unless `focus=True`."""
         params: Dict[str, Any] = {"type": panel_type}
+        if focus is not None:
+            params["focus"] = bool(focus)
         if pane is not None:
             pid = self._resolve_pane_id(pane)
             if not pid:
@@ -756,6 +768,14 @@ class cmux:
             ))
         return out
 
+    def pane_of_surface(self, surface: str) -> str:
+        """The id of the pane whose tabs include `surface` (pane.create keeps the current
+        focus, so the focused pane is not the one it created)."""
+        for _idx, pane_id, _count, _focused in self.list_panes():
+            if any(sid == surface for _i, sid, _title, _sel in self.list_pane_surfaces(pane_id)):
+                return pane_id
+        raise cmuxError(f"No pane holds surface {surface}: {self.list_panes()}")
+
     def swap_pane(self, pane: Union[str, int], target_pane: Union[str, int], focus: bool = True) -> None:
         source = self._resolve_pane_id(pane)
         target = self._resolve_pane_id(target_pane)
@@ -863,6 +883,11 @@ class cmux:
 
     def clear_notifications(self) -> None:
         self._call("notification.clear")
+
+    def notification_delivery_counts(self) -> dict:
+        """DEBUG: notifications sent to external delivery vs. suppressed (app+panel focused) since launch."""
+        res = self._call("debug.notification.delivery_counts") or {}
+        return {"delivered": int(res["delivered"]), "suppressed": int(res["suppressed"])}
 
     def set_app_focus(self, active: Union[bool, None]) -> None:
         if active is None:
@@ -974,6 +999,24 @@ class cmux:
     def set_command_palette_rename_select_all(self, enabled: bool) -> bool:
         res = self._call("debug.command_palette.rename_input.select_all", {"enabled": bool(enabled)}) or {}
         return bool(res.get("enabled"))
+
+    def set_switcher_search_all_surfaces(self, enabled: bool) -> bool:
+        """Set "Command Palette Searches All Surfaces" (off by default); returns the previous value."""
+        method = "debug.command_palette.switcher_search_all_surfaces"
+        previous = bool((self._call(method) or {}).get("enabled"))
+        res = self._call(method, {"enabled": bool(enabled)}) or {}
+        if bool(res.get("enabled")) != bool(enabled):
+            raise cmuxError(f"{method} did not apply enabled={enabled}: {res}")
+        return previous
+
+    @contextlib.contextmanager
+    def switcher_searching_all_surfaces(self):
+        """Lists surfaces in the Cmd+P switcher for the block, then restores the setting."""
+        previous = self.set_switcher_search_all_surfaces(True)
+        try:
+            yield self
+        finally:
+            self.set_switcher_search_all_surfaces(previous)
 
     def is_terminal_focused(self, panel: Union[str, int]) -> bool:
         sid = self._resolve_surface_id(panel)

@@ -9,6 +9,13 @@ import Testing
 #endif
 
 @Suite struct SessionPersistenceResumeBindingTests {
+    /// How a rewritten Codex resume launches codex: through the cmux Codex wrapper
+    /// shim when the pane has one, else `codex` from PATH (never the stale path).
+    private static let codexShimInvocation =
+        #""$([ -x "${CMUX_CODEX_WRAPPER_SHIM:-}" ] && printf '\''%s'\'' "$CMUX_CODEX_WRAPPER_SHIM" || printf codex)""#
+    /// cmux-driven Codex resumes suppress Codex's blocking startup update prompt.
+    private static let codexUpdateCheckSuppression = "-c check_for_update_on_startup=false"
+
     @Test func agentHookSurfaceResumeStartupInputPreservesCustomAbsoluteAgentExecutable() throws {
         let binding = SurfaceResumeBindingSnapshot(
             kind: "codex",
@@ -76,7 +83,10 @@ import Testing
 
         #expect(binding.kind == nil)
         #expect(binding.command.contains(executablePath), "\(binding.command)")
-        #expect(startupInput.contains("codex 'resume' 'session-legacy-cli'"), "\(startupInput)")
+        #expect(
+            startupInput.contains("\(Self.codexShimInvocation) resume session-legacy-cli \(Self.codexUpdateCheckSuppression)"),
+            "\(startupInput)"
+        )
         #expect(!startupInput.contains(executablePath), "\(startupInput)")
     }
 
@@ -123,7 +133,10 @@ import Testing
             )
 
             let startupInput = try #require(binding.startupInput)
-            #expect(startupInput.contains("codex 'resume' 'session-managed-cli'"), "\(startupInput)")
+            #expect(
+                startupInput.contains("\(Self.codexShimInvocation) resume session-managed-cli \(Self.codexUpdateCheckSuppression)"),
+                "\(startupInput)"
+            )
             #expect(!startupInput.contains(executablePath), "\(startupInput)")
         }
     }
@@ -147,7 +160,10 @@ import Testing
 
         let startupInput = try #require(binding.startupInput)
 
-        #expect(startupInput.contains("CMUX_TRACE=1 codex 'resume' 'session-env-cli'"), "\(startupInput)")
+        #expect(
+            startupInput.contains("'CMUX_TRACE=1 \(Self.codexShimInvocation) resume session-env-cli \(Self.codexUpdateCheckSuppression)"),
+            "\(startupInput)"
+        )
         #expect(!startupInput.contains(staleExecutablePath), "\(startupInput)")
     }
 
@@ -169,7 +185,10 @@ import Testing
         )
         let startupInput = try #require(binding.startupInput)
 
-        #expect(startupInput.contains("env 'CMUX_TRACE=1' codex 'resume' 'session-quoted-env-cli'"), "\(startupInput)")
+        #expect(
+            startupInput.contains("'env CMUX_TRACE=1 \(Self.codexShimInvocation) resume session-quoted-env-cli \(Self.codexUpdateCheckSuppression)"),
+            "\(startupInput)"
+        )
         #expect(!startupInput.contains(staleExecutablePath), "\(startupInput)")
     }
 

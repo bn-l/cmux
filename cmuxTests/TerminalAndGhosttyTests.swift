@@ -1000,6 +1000,7 @@ final class TerminalOffscreenStartupTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             panel.hostedView.removeFromSuperview()
             panel.surface.teardownSurface()
@@ -1023,6 +1024,19 @@ final class TerminalOffscreenStartupTests: XCTestCase {
         XCTAssertGreaterThan(panel.surface.debugRuntimeSurfaceCreateAttemptCountForTesting(), 0)
     }
 
+    /// Runtime creation waits on the Claude command shim install (a detached utility
+    /// task plus a main-actor hop), so it never finishes synchronously inside `init`.
+    private func waitUntil(timeout: TimeInterval = 5.0, condition: () -> Bool) -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            if condition() {
+                return true
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        return condition()
+    }
+
     func testInitialInputSurfaceAttemptsRuntimeCreationBeforeWindowAttachment() {
         let panel = TerminalPanel(
             workspaceId: UUID(),
@@ -1033,9 +1047,9 @@ final class TerminalOffscreenStartupTests: XCTestCase {
             panel.surface.debugHasHeadlessStartupWindowForTesting(),
             "Restored auto-resume input should bootstrap through a hidden window rather than waiting for a user-focused portal."
         )
-        XCTAssertGreaterThan(
-            panel.surface.debugRuntimeSurfaceCreateAttemptCountForTesting(),
-            0,
+        XCTAssertNil(panel.surface.uiWindow, "The runtime must start without any real window attach.")
+        XCTAssertTrue(
+            waitUntil { panel.surface.debugRuntimeSurfaceCreateAttemptCountForTesting() > 0 },
             "Restored auto-resume input must start the terminal runtime without waiting for a window attach."
         )
     }
@@ -1050,9 +1064,9 @@ final class TerminalOffscreenStartupTests: XCTestCase {
             panel.surface.debugHasHeadlessStartupWindowForTesting(),
             "Command-launched offscreen terminals should bootstrap through a hidden window rather than waiting for a user-focused portal."
         )
-        XCTAssertGreaterThan(
-            panel.surface.debugRuntimeSurfaceCreateAttemptCountForTesting(),
-            0,
+        XCTAssertNil(panel.surface.uiWindow, "The runtime must start without any real window attach.")
+        XCTAssertTrue(
+            waitUntil { panel.surface.debugRuntimeSurfaceCreateAttemptCountForTesting() > 0 },
             "Offscreen command-launched terminals must start the runtime without waiting for a window attach."
         )
     }
@@ -1093,7 +1107,7 @@ final class TerminalOffscreenStartupTests: XCTestCase {
             "forceRefresh should ignore hidden bootstrap windows and wait for a real UI host."
         )
 #else
-        throw XCTSkip("Debug-only regression test")
+        throw TestRequirementFailure("Debug-only regression test")
 #endif
     }
 
@@ -2122,69 +2136,119 @@ struct TerminalKeyboardCopyModeCursorSwiftTests {
 }
 
 
+/// Blends `foreground` over `base` the way src-over compositing does.
+///
+/// cmux composites terminal background colors over the window background, so a
+/// configured opacity ends up in the RGB blend and the resulting color is
+/// opaque. The arithmetic is written out here on purpose: calling the app's own
+/// resolver to build the expectation would make these assertions agree with the
+/// product by construction and they could never catch a compositing regression.
+private func expectedCompositeOverWindowBackground(
+    foreground: NSColor,
+    opacity: CGFloat,
+    base: NSColor = .windowBackgroundColor
+) throws -> (red: CGFloat, green: CGFloat, blue: CGFloat) {
+    let foregroundSRGB = try XCTUnwrap(foreground.usingColorSpace(.sRGB))
+    let baseSRGB = try XCTUnwrap(base.usingColorSpace(.sRGB))
+    let alpha = max(0.0, min(opacity, 1.0))
+    return (
+        red: foregroundSRGB.redComponent * alpha + baseSRGB.redComponent * (1 - alpha),
+        green: foregroundSRGB.greenComponent * alpha + baseSRGB.greenComponent * (1 - alpha),
+        blue: foregroundSRGB.blueComponent * alpha + baseSRGB.blueComponent * (1 - alpha)
+    )
+}
+
+private func assertOpaqueColor(
+    _ actual: NSColor,
+    equals expected: (red: CGFloat, green: CGFloat, blue: CGFloat),
+    file: StaticString = #filePath,
+    line: UInt = #line
+) throws {
+    let srgb = try XCTUnwrap(
+        actual.usingColorSpace(.sRGB),
+        "Expected sRGB-convertible color",
+        file: file,
+        line: line
+    )
+    XCTAssertEqual(srgb.redComponent, expected.red, accuracy: 0.005, file: file, line: line)
+    XCTAssertEqual(srgb.greenComponent, expected.green, accuracy: 0.005, file: file, line: line)
+    XCTAssertEqual(srgb.blueComponent, expected.blue, accuracy: 0.005, file: file, line: line)
+    XCTAssertEqual(srgb.alphaComponent, 1.0, accuracy: 0.005, file: file, line: line)
+}
+
 final class GhosttyBackgroundThemeTests: XCTestCase {
-    func testColorClampsOpacity() {
+    func testColorClampsOpacity() throws {
         let base = NSColor(srgbRed: 0.10, green: 0.20, blue: 0.30, alpha: 1.0)
 
+        // An opacity below zero clamps to 0, so none of `base` survives the
+        // blend and the result is the window background it composites onto.
+        // Without the clamp the negative weight would push the channels out of
+        // range instead.
         let lowerClamped = GhosttyBackgroundTheme.color(backgroundColor: base, opacity: -2.0)
-        XCTAssertEqual(lowerClamped.alphaComponent, 0.0, accuracy: 0.0001)
+        try assertOpaqueColor(
+            lowerClamped,
+            equals: try expectedCompositeOverWindowBackground(foreground: base, opacity: 0.0)
+        )
 
+        // An opacity above one clamps to 1, so `base` covers the window
+        // background completely.
         let upperClamped = GhosttyBackgroundTheme.color(backgroundColor: base, opacity: 5.0)
-        XCTAssertEqual(upperClamped.alphaComponent, 1.0, accuracy: 0.0001)
+        try assertOpaqueColor(
+            upperClamped,
+            equals: try expectedCompositeOverWindowBackground(foreground: base, opacity: 1.0)
+        )
     }
 
-    func testColorFromNotificationUsesBackgroundAndOpacity() {
-        let fallbackColor = NSColor.black
-        let fallbackOpacity = 1.0
+    func testColorFromNotificationUsesBackgroundAndOpacity() throws {
+        let notificationColor = NSColor(srgbRed: 0.18, green: 0.29, blue: 0.44, alpha: 1.0)
         let notification = Notification(
             name: .ghosttyDefaultBackgroundDidChange,
             object: nil,
             userInfo: [
-                GhosttyNotificationKey.backgroundColor: NSColor(srgbRed: 0.18, green: 0.29, blue: 0.44, alpha: 1.0),
+                GhosttyNotificationKey.backgroundColor: notificationColor,
                 GhosttyNotificationKey.backgroundOpacity: NSNumber(value: 0.57),
             ]
         )
 
+        // The fallbacks differ from the payload, so a color built from them
+        // instead would fail these assertions.
         let actual = GhosttyBackgroundTheme.color(
             from: notification,
-            fallbackColor: fallbackColor,
-            fallbackOpacity: fallbackOpacity
+            fallbackColor: .black,
+            fallbackOpacity: 1.0
         )
-        guard let srgb = actual.usingColorSpace(.sRGB) else {
-            XCTFail("Expected sRGB-convertible color")
-            return
-        }
 
-        XCTAssertEqual(srgb.redComponent, 0.18, accuracy: 0.005)
-        XCTAssertEqual(srgb.greenComponent, 0.29, accuracy: 0.005)
-        XCTAssertEqual(srgb.blueComponent, 0.44, accuracy: 0.005)
-        XCTAssertEqual(srgb.alphaComponent, 0.57, accuracy: 0.005)
+        try assertOpaqueColor(
+            actual,
+            equals: try expectedCompositeOverWindowBackground(
+                foreground: notificationColor,
+                opacity: 0.57
+            )
+        )
     }
 
-    func testColorFromNotificationFallsBackWhenPayloadMissing() {
+    func testColorFromNotificationFallsBackWhenPayloadMissing() throws {
         let fallbackColor = NSColor(srgbRed: 0.12, green: 0.34, blue: 0.56, alpha: 1.0)
-        let fallbackOpacity = 0.42
         let notification = Notification(name: .ghosttyDefaultBackgroundDidChange)
 
         let actual = GhosttyBackgroundTheme.color(
             from: notification,
             fallbackColor: fallbackColor,
-            fallbackOpacity: fallbackOpacity
+            fallbackOpacity: 0.42
         )
-        guard let srgb = actual.usingColorSpace(.sRGB) else {
-            XCTFail("Expected sRGB-convertible color")
-            return
-        }
 
-        XCTAssertEqual(srgb.redComponent, 0.12, accuracy: 0.005)
-        XCTAssertEqual(srgb.greenComponent, 0.34, accuracy: 0.005)
-        XCTAssertEqual(srgb.blueComponent, 0.56, accuracy: 0.005)
-        XCTAssertEqual(srgb.alphaComponent, 0.42, accuracy: 0.005)
+        try assertOpaqueColor(
+            actual,
+            equals: try expectedCompositeOverWindowBackground(
+                foreground: fallbackColor,
+                opacity: 0.42
+            )
+        )
     }
 }
 
 final class PanelAppearanceBackgroundTests: XCTestCase {
-    func testTransparentGhosttyOpacityUsesClearContentBackground() {
+    func testTransparentGhosttyOpacityUsesClearContentBackground() throws {
         var config = GhosttyConfig()
         config.backgroundColor = NSColor(srgbRed: 0.10, green: 0.20, blue: 0.30, alpha: 1.0)
         config.backgroundOpacity = 0.42
@@ -2194,7 +2258,17 @@ final class PanelAppearanceBackgroundTests: XCTestCase {
 
         XCTAssertTrue(appearance.usesClearContentBackground)
         XCTAssertFalse(appearance.drawsContentBackground)
-        XCTAssertEqual(appearance.backgroundColor.alphaComponent, 0.42, accuracy: 0.0001)
+        // The panel fill is the configured color composited over the window
+        // background, so the 0.42 opacity shows up in the blend and the fill
+        // itself is opaque. The transparency the test is named for comes from
+        // the clear content background below.
+        try assertOpaqueColor(
+            appearance.backgroundColor,
+            equals: try expectedCompositeOverWindowBackground(
+                foreground: config.backgroundColor,
+                opacity: 0.42
+            )
+        )
         XCTAssertEqual(appearance.contentBackgroundColor.alphaComponent, 0.0, accuracy: 0.0001)
     }
 
@@ -2427,6 +2501,7 @@ final class TerminalNotificationDirectInteractionTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.contentView = NSView(frame: window.contentRect(forFrameRect: window.frame))
         return window
     }
@@ -2625,6 +2700,11 @@ final class TerminalNotificationDirectInteractionTests: XCTestCase {
             return
         }
 
+        // Let the runtime surface come up and the workspace's startup focus pass run
+        // first, so only the interaction below can clear the notification (as in
+        // upstream's version of this test).
+        waitForRuntimeSurface(terminalPanel.surface)
+        drainMainQueue()
         GhosttySurfaceScrollView.resetFlashCounts()
         AppFocusState.overrideIsFocused = true
         XCTAssertTrue(window.makeFirstResponder(surfaceView))
@@ -2695,7 +2775,7 @@ final class TerminalNotificationDirectInteractionTests: XCTestCase {
             "Missing-surface keyDown should request background surface recreation instead of leaving terminal input dead"
         )
 #else
-        throw XCTSkip("Debug-only regression test")
+        throw TestRequirementFailure("Debug-only regression test")
 #endif
     }
 
@@ -2719,6 +2799,8 @@ final class TerminalNotificationDirectInteractionTests: XCTestCase {
         hostedView.frame = contentView.bounds
         hostedView.autoresizingMask = [.width, .height]
         contentView.addSubview(hostedView)
+        hostedView.setVisibleInUI(true)
+        hostedView.setActive(true)
 
         let otherResponder = FocusProbeView(frame: NSRect(x: 0, y: 0, width: 40, height: 40))
         contentView.addSubview(otherResponder)
@@ -2734,9 +2816,21 @@ final class TerminalNotificationDirectInteractionTests: XCTestCase {
             return
         }
 
+        // Runtime creation waits on the Claude command shim install (a detached utility
+        // task plus a main-actor hop). Ghostty focus is only recorded once the runtime
+        // surface exists, so wait for it before focusing the terminal.
+        XCTAssertTrue(
+            waitUntil(timeout: 5.0) { surface.surface != nil },
+            "Expected runtime surface before focusing the terminal"
+        )
         XCTAssertTrue(window.makeFirstResponder(surfaceView))
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-        XCTAssertTrue(surface.debugDesiredFocusState(), "Focused terminal should start with desired Ghostty focus")
+        // First-responder focus reaches the surface through the deferred main-actor
+        // scheduler; wait for it rather than sampling after a fixed spin (upstream).
+        XCTAssertTrue(
+            waitUntil(timeout: 2.0) { surface.debugDesiredFocusState() },
+            "Focused terminal should start with desired Ghostty focus"
+        )
 
         surface.releaseSurfaceForTesting()
         XCTAssertNil(surface.surface, "Expected runtime surface to be released for the regression setup")
@@ -2776,7 +2870,7 @@ final class TerminalNotificationDirectInteractionTests: XCTestCase {
             "Recovered runtime surface should not restore focus after the pane already lost first responder"
         )
 #else
-        throw XCTSkip("Debug-only regression test")
+        throw TestRequirementFailure("Debug-only regression test")
 #endif
     }
 
@@ -2831,7 +2925,7 @@ final class TerminalNotificationDirectInteractionTests: XCTestCase {
             "Missing-surface keyDown should not recreate a Ghostty runtime surface after close lifecycle teardown"
         )
 #else
-        throw XCTSkip("Debug-only regression test")
+        throw TestRequirementFailure("Debug-only regression test")
 #endif
     }
 
@@ -2918,7 +3012,7 @@ final class TerminalNotificationDirectInteractionTests: XCTestCase {
             "Printable key repeat must rely on Ghostty wakeups instead of forcing a synchronous surface refresh per key"
         )
 #else
-        throw XCTSkip("Debug-only regression test")
+        throw TestRequirementFailure("Debug-only regression test")
 #endif
     }
 
@@ -3008,7 +3102,7 @@ final class TerminalNotificationDirectInteractionTests: XCTestCase {
             "IME key repeat must rely on Ghostty wakeups instead of forcing a synchronous surface refresh per key"
         )
 #else
-        throw XCTSkip("Debug-only regression test")
+        throw TestRequirementFailure("Debug-only regression test")
 #endif
     }
 
@@ -3058,7 +3152,7 @@ final class TerminalNotificationDirectInteractionTests: XCTestCase {
             "Restoring panel visibility should force a redraw even when focus recovery is inactive"
         )
 #else
-        throw XCTSkip("Debug-only regression test")
+        throw TestRequirementFailure("Debug-only regression test")
 #endif
     }
 
@@ -3111,7 +3205,7 @@ final class TerminalNotificationDirectInteractionTests: XCTestCase {
             "Clicking back into the terminal should redraw immediately so the cursor reflects focused input"
         )
 #else
-        throw XCTSkip("Debug-only regression test")
+        throw TestRequirementFailure("Debug-only regression test")
 #endif
     }
 }
@@ -3231,12 +3325,14 @@ final class WindowTerminalHostViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        firstWindow.isReleasedWhenClosed = false
         let secondWindow = NSWindow(
             contentRect: NSRect(x: 32, y: 32, width: 420, height: 260),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
+        secondWindow.isReleasedWhenClosed = false
         defer {
             secondWindow.orderOut(nil)
             firstWindow.orderOut(nil)
@@ -3270,6 +3366,7 @@ final class WindowTerminalHostViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView,
               let container = contentView.superview else {
@@ -3333,6 +3430,7 @@ final class WindowTerminalHostViewTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -3383,13 +3481,17 @@ final class WindowTerminalHostViewTests: XCTestCase {
     }
 
     func testHostViewStopsSidebarPassThroughJustInsideTerminalContent() {
-        let terminalSideOverlapWidth: CGFloat = 2
+        // The split-divider hit band reaches `dividerHitExpansion` past the divider edge
+        // (667cc431d9). With the `.thin` (1 pt) divider below, the last pass-through point
+        // on the terminal side is one point inside that band.
+        let terminalSideOverlapWidth: CGFloat = 0.5 + PortalSplitDividerRegion.dividerHitExpansion - 1
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 300, height: 180),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -3450,25 +3552,29 @@ final class WindowTerminalHostViewTests: XCTestCase {
 final class GhosttySurfaceOverlayTests: XCTestCase {
     private var surfacesToRelease: [TerminalSurface] = []
 
-    private final class ScrollProbeSurfaceView: GhosttyNSView {
-        private(set) var scrollWheelCallCount = 0
+    /// Counts wheel events the hosted scroll view hands to Ghostty for `surfaceView`.
+    /// Since smooth scrolling (62accf9b341) the scroll view resolves the wheel route
+    /// itself and calls `sendWheelScrollToGhostty` directly instead of re-entering
+    /// `surfaceView.scrollWheel(with:)`, so the forward is observed through the
+    /// `.ghosttyDidReceiveWheelScroll` notification that method posts.
+    private final class GhosttyWheelForwardCounter {
+        private(set) var count = 0
+        private var observer: NSObjectProtocol?
 
-        override func scrollWheel(with event: NSEvent) {
-            scrollWheelCallCount += 1
+        init(surfaceView: GhosttyNSView) {
+            observer = NotificationCenter.default.addObserver(
+                forName: .ghosttyDidReceiveWheelScroll,
+                object: surfaceView,
+                queue: nil
+            ) { [weak self] _ in
+                self?.count += 1
+            }
         }
-    }
 
-    private final class ScrollbarPostingSurfaceView: GhosttyNSView {
-        var nextScrollbar: GhosttyScrollbar?
-
-        override func scrollWheel(with event: NSEvent) {
-            super.scrollWheel(with: event)
-            guard let nextScrollbar else { return }
-            NotificationCenter.default.post(
-                name: .ghosttyDidUpdateScrollbar,
-                object: self,
-                userInfo: [GhosttyNotificationKey.scrollbar: nextScrollbar]
-            )
+        deinit {
+            if let observer {
+                NotificationCenter.default.removeObserver(observer)
+            }
         }
     }
 
@@ -3557,6 +3663,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         guard let contentView = window.contentView else {
@@ -3564,7 +3671,8 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
             return
         }
 
-        let surfaceView = ScrollProbeSurfaceView(frame: NSRect(x: 0, y: 0, width: 160, height: 120))
+        let surfaceView = GhosttyNSView(frame: NSRect(x: 0, y: 0, width: 160, height: 120))
+        let wheelForwards = GhosttyWheelForwardCounter(surfaceView: surfaceView)
         let hostedView = GhosttySurfaceScrollView(surfaceView: surfaceView)
         hostedView.frame = contentView.bounds
         hostedView.autoresizingMask = [.width, .height]
@@ -3601,7 +3709,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
         scrollView.scrollWheel(with: scrollEvent)
 
         XCTAssertEqual(
-            surfaceView.scrollWheelCallCount,
+            wheelForwards.count,
             1,
             "Trackpad wheel events should be forwarded directly to Ghostty surface scrolling"
         )
@@ -3618,6 +3726,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         guard let contentView = window.contentView else {
@@ -3625,8 +3734,9 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
             return
         }
 
-        let surfaceView = ScrollbarPostingSurfaceView(frame: NSRect(x: 0, y: 0, width: 160, height: 120))
+        let surfaceView = GhosttyNSView(frame: NSRect(x: 0, y: 0, width: 160, height: 120))
         surfaceView.cellSize = CGSize(width: 10, height: 10)
+        let wheelForwards = GhosttyWheelForwardCounter(surfaceView: surfaceView)
         let hostedView = GhosttySurfaceScrollView(surfaceView: surfaceView)
         hostedView.frame = contentView.bounds
         hostedView.autoresizingMask = [.width, .height]
@@ -3651,8 +3761,6 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
         RunLoop.current.run(until: Date().addingTimeInterval(0.01))
         XCTAssertEqual(scrollView.contentView.bounds.origin.y, 0, accuracy: 0.01)
 
-        surfaceView.nextScrollbar = makeScrollbar(total: 100, offset: 40, len: 10)
-
         guard let cgEvent = CGEvent(
             scrollWheelEvent2Source: nil,
             units: .pixel,
@@ -3666,6 +3774,13 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
         }
 
         scrollView.scrollWheel(with: scrollEvent)
+        XCTAssertEqual(wheelForwards.count, 1, "The wheel event should reach Ghostty surface scrolling")
+        // Ghostty answers the wheel with a scrollbar packet for the new viewport.
+        NotificationCenter.default.post(
+            name: .ghosttyDidUpdateScrollbar,
+            object: surfaceView,
+            userInfo: [GhosttyNotificationKey.scrollbar: makeScrollbar(total: 100, offset: 40, len: 10)]
+        )
         RunLoop.current.run(until: Date().addingTimeInterval(0.01))
         XCTAssertEqual(scrollView.contentView.bounds.origin.y, 500, accuracy: 0.01)
 
@@ -3699,7 +3814,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
         XCTAssertTrue(state.isHidden)
     }
 
-    func testPreferredScrollerStyleChangeRestoresOverlayScrollbarWidth() {
+    func testPreferredScrollerStyleChangeKeepsFixedScrollbarGutter() {
         let surface = makeTrackedTerminalSurface()
         let hostedView = surface.hostedView
 
@@ -3709,6 +3824,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         guard let contentView = window.contentView else {
@@ -3770,22 +3886,20 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
         NotificationCenter.default.post(name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
 
-        let restoredContentWidth = scrollView.contentSize.width
-        XCTAssertEqual(scrollView.scrollerStyle, .overlay)
-        XCTAssertGreaterThanOrEqual(
-            restoredContentWidth,
-            legacyContentWidth,
-            "Preferred scroller style changes should not shrink terminal content when overlay scrollbars return"
-        )
+        // The terminal reserves a fixed legacy gutter for its own scroller (the fork's
+        // scroll-fix design): a system scroller-style change must keep that geometry,
+        // not switch to overlay scrollers or resize the terminal grid.
+        let afterChangeContentWidth = scrollView.contentSize.width
+        XCTAssertEqual(scrollView.scrollerStyle, .legacy)
         XCTAssertEqual(
-            restoredContentWidth,
-            initialContentWidth,
+            afterChangeContentWidth,
+            legacyContentWidth,
             accuracy: 0.5,
-            "Preferred scroller style changes should restore Ghostty's overlay scrollbar behavior so terminal content is not occluded by a persistent gutter"
+            "Preferred scroller style changes must not reclaim or widen the terminal's fixed scrollbar gutter"
         )
         assertPendingSurfaceWidth(
-            restoredContentWidth,
-            "Preferred scroller style changes should restore the wider terminal grid when overlay scrollbars return"
+            afterChangeContentWidth,
+            "Preferred scroller style changes must leave the terminal grid matching the gutter-narrowed content"
         )
     }
 
@@ -3796,6 +3910,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         guard let contentView = window.contentView else {
@@ -3842,6 +3957,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         guard let contentView = window.contentView else {
@@ -3902,6 +4018,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             appDelegate.unregisterMainWindowContextForTesting(windowId: windowId)
             appDelegate.tabManager = originalTabManager
@@ -3982,6 +4099,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             GhosttyNSView.debugGhosttySurfaceKeyEventObserver = nil
             window.orderOut(nil)
@@ -4111,6 +4229,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         guard let contentView = window.contentView else {
@@ -4137,7 +4256,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
         surface.forceRefresh()
         XCTAssertNil(surface.surface, "Force refresh should no-op when runtime surface is nil")
 #else
-        throw XCTSkip("Debug-only regression test")
+        throw TestRequirementFailure("Debug-only regression test")
 #endif
     }
 
@@ -4177,6 +4296,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         let portal = WindowTerminalPortal(window: window)
 
@@ -4213,6 +4333,7 @@ final class GhosttySurfaceOverlayTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         let portal = WindowTerminalPortal(window: window)
 
@@ -4276,6 +4397,16 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
         XCTWaiter().wait(for: [expectation], timeout: 1.0)
     }
 
+    /// Spins the main run loop (this synchronous test runs on it) until `condition`.
+    private func waitUntilCondition(timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            if condition() { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        return condition()
+    }
+
     func testPortalHostInstallsAboveContentViewForVisibility() {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 320, height: 240),
@@ -4283,6 +4414,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let portal = WindowTerminalPortal(window: window)
         _ = portal.viewAtWindowPoint(NSPoint(x: 1, y: 1))
 
@@ -4312,6 +4444,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
 
@@ -4361,6 +4494,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
 
         _ = TerminalWindowPortalRegistry.viewAtWindowPoint(NSPoint(x: 1, y: 1), in: window)
         XCTAssertEqual(TerminalWindowPortalRegistry.debugPortalCount(), baseline + 1)
@@ -4376,6 +4510,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let portal = WindowTerminalPortal(window: window)
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -4400,8 +4535,35 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
         contentView.addSubview(anchor2)
         portal.bind(hostedView: hosted2, to: anchor2, visibleInUI: true)
 
+        // Contract: an entry that is still visibleInUI is NOT pruned when its
+        // anchor detaches — SwiftUI/AppKit briefly detach/rehome anchor hosts
+        // during tab drag/reorder churn, and pruning there caused permanent
+        // terminal render loss (the entry is kept so a follow-up bind/sync can
+        // reattach it). The queued sync pass must still hide the anchorless
+        // hosted view so it cannot draw or hit-test at a stale location.
+        XCTAssertEqual(
+            portal.debugEntryCount(), 2,
+            "A visible entry with a vanished anchor should be kept for drag-churn recovery"
+        )
+        drainMainQueue()
+        drainMainQueue()
+        XCTAssertTrue(
+            hosted1.isHidden,
+            "An anchorless hosted view should be hidden by the queued sync pass"
+        )
+
+        // Once the entry is no longer visible in the UI, prune must drop it and
+        // detach the hosted view from the portal host.
+        portal.updateEntryVisibility(forHostedId: ObjectIdentifier(hosted1), visibleInUI: false)
+        portal.bind(hostedView: hosted2, to: anchor2, visibleInUI: true)
+
         XCTAssertEqual(portal.debugEntryCount(), 1, "Only the live anchored hosted view should remain tracked")
-        XCTAssertEqual(portal.debugHostedSubviewCount(), 1, "Stale anchorless hosted views should be detached from hostView")
+        // Count terminal views only: the host also carries the split-divider overlay.
+        XCTAssertEqual(
+            portal.debugStats().terminalSubviewCount, 1,
+            "Stale anchorless hosted views should be detached from hostView"
+        )
+        XCTAssertNil(hosted1.superview, "The pruned hosted view must leave the portal host view")
     }
 
     func testDeferredSyncHidesVisibleHostedViewAfterAnchorDisappears() {
@@ -4411,6 +4573,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         realizeWindowLayout(window)
 
@@ -4476,6 +4639,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let portal = WindowTerminalPortal(window: window)
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -4508,6 +4672,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let portal = WindowTerminalPortal(window: window)
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -4537,6 +4702,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let portal = WindowTerminalPortal(window: window)
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -4578,6 +4744,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let portal = WindowTerminalPortal(window: window)
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -4618,6 +4785,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         let portal = WindowTerminalPortal(window: window)
@@ -4662,6 +4830,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: window)
             window.orderOut(nil)
@@ -4736,6 +4905,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: window)
             window.orderOut(nil)
@@ -4774,21 +4944,28 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             "Initial hit-testing should resolve the portal-hosted terminal at its original window position"
         )
 
-        TerminalWindowPortalRegistry.scheduleExternalGeometrySynchronize(for: window)
+        // Contract (upstream's rewrite): the non-immediate schedule is the "wait" under
+        // test. Its coalesced pass takes an extra main-queue hop, so a layout mutation
+        // queued on the same turn (below) lands before the pass reads geometry. The
+        // default (forceImmediate: true) flushes now for drag responsiveness and is
+        // covered by testScheduledExternalGeometrySyncKeepsDragDrivenResizeResponsive.
+        TerminalWindowPortalRegistry.scheduleExternalGeometrySynchronize(for: window, forceImmediate: false)
         DispatchQueue.main.async {
             shiftedContainer.frame.origin.x += 72
             contentView.layoutSubtreeIfNeeded()
             window.displayIfNeeded()
         }
 
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-
-        let shiftedAnchorFrameInWindow = anchor.convert(anchor.bounds, to: nil)
-        XCTAssertGreaterThan(
-            shiftedAnchorFrameInWindow.minX,
-            originalAnchorFrameInWindow.minX + 1,
+        // The shared app host can queue unrelated main-queue work ahead of the shift
+        // block, so wait for the shift to land instead of spinning a fixed interval.
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 5.0) {
+                anchor.convert(anchor.bounds, to: nil).minX > originalAnchorFrameInWindow.minX + 1
+            },
             "The queued layout shift should move the anchor to the right"
         )
+
+        let shiftedAnchorFrameInWindow = anchor.convert(anchor.bounds, to: nil)
         XCTAssertGreaterThan(
             shiftedAnchorFrameInWindow.maxX,
             originalAnchorFrameInWindow.maxX + 1,
@@ -4802,8 +4979,10 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             x: (originalAnchorFrameInWindow.maxX + shiftedAnchorFrameInWindow.maxX) / 2,
             y: shiftedAnchorFrameInWindow.midY
         )
-        XCTAssertNil(
-            TerminalWindowPortalRegistry.terminalViewAtWindowPoint(retiredStaleWindowPoint, in: window),
+        XCTAssertTrue(
+            waitUntilCondition(timeout: 5.0) {
+                TerminalWindowPortalRegistry.terminalViewAtWindowPoint(retiredStaleWindowPoint, in: window) == nil
+            },
             "The queued external sync should wait until the later layout shift settles, clearing the stale portal location"
         )
         XCTAssertNotNil(
@@ -4819,6 +4998,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: window)
             window.orderOut(nil)
@@ -4903,6 +5083,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: window)
             window.orderOut(nil)
@@ -4986,6 +5167,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        firstWindow.isReleasedWhenClosed = false
         defer {
             NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: firstWindow)
             firstWindow.orderOut(nil)
@@ -4997,6 +5179,7 @@ final class TerminalWindowPortalLifecycleTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        secondWindow.isReleasedWhenClosed = false
         defer {
             NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: secondWindow)
             secondWindow.orderOut(nil)

@@ -51,8 +51,8 @@ def payloads_from_log(text: str) -> list[dict[str, object]]:
 def main() -> int:
     bun = shutil.which("bun")
     if bun is None:
-        print("SKIP: bun not found")
-        return 0
+        print("FAIL: bun not found")
+        return 1
 
     try:
         cli_path = resolve_cmux_cli()

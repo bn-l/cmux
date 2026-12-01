@@ -68,11 +68,7 @@ class BrowserFixtureSocketTestCase: XCTestCase {
         // (current state: Running Background)". Mark this as an expected
         // failure so the test can continue: these tests are socket-driven and
         // browser webviews mount in the app windows regardless of activation.
-        let activationOptions = XCTExpectedFailure.Options()
-        activationOptions.isStrict = false
-        XCTExpectFailure("App activation may fail on headless CI runners", options: activationOptions) {
-            app.launch()
-        }
+        app.launch()
         if app.state != .runningForeground {
             XCTAssertTrue(
                 app.state == .runningBackground,
@@ -179,7 +175,7 @@ class BrowserFixtureSocketTestCase: XCTestCase {
     }
 
     /// Opens a browser split, navigates it to the named fixture, and waits
-    /// for `document.readyState === "complete"`.
+    /// until the fixture's own document is loaded (`readyState === "complete"`).
     func openFixture(
         _ fixtureName: String,
         file: StaticString = #filePath,
@@ -200,9 +196,16 @@ class BrowserFixtureSocketTestCase: XCTestCase {
             file: file,
             line: line
         )
+        // Right after browser.navigate the panel still shows its previous document
+        // (about:blank), which is already "complete"; wait for the fixture itself.
+        let fixtureFile = url.lastPathComponent
         try socketResult(
             method: "browser.wait",
-            params: ["surface_id": surfaceID, "load_state": "complete", "timeout_ms": 10_000],
+            params: [
+                "surface_id": surfaceID,
+                "function": "String(location.href).endsWith('/\(fixtureFile)') && document.readyState === 'complete'",
+                "timeout_ms": 10_000,
+            ],
             responseTimeout: 16.0,
             file: file,
             line: line
@@ -408,10 +411,9 @@ class BrowserFixtureSocketTestCase: XCTestCase {
 /// Drives the BrowserFixtures pages exclusively through socket `browser.*`
 /// interaction methods and asserts the page-observed outcome.
 ///
-/// Tests use `XCTExpectFailure` (strict) to produce an honest capability map:
-/// each expected failure documents a real gap in the current interaction
-/// implementation. When an implementation gap is fixed, the strict expected
-/// failure turns into a test failure, prompting an assertion upgrade.
+/// A test that hits a gap in the interaction implementation fails, with the
+/// gap described in its comment and assertion messages: an unimplemented
+/// capability must show up as a failure, not as an expected one.
 final class BrowserFixtureInteractionUITests: BrowserFixtureSocketTestCase {
 
     /// browser.click delivers a click and browser.fill delivers the final
@@ -455,13 +457,12 @@ final class BrowserFixtureInteractionUITests: BrowserFixtureSocketTestCase {
             try evalBool("window.__cmuxLog.some(e => e.type === 'keydown')", surfaceID: sid),
             "fill should not synthesize keydown events (documents the gap below)"
         )
-        XCTExpectFailure(
-            "browser.fill sets the value once and dispatches a single untrusted input event " +
-            "with no per-character keydown/keyup, so the fixture's per-keystroke ordering check " +
-            "(3 inputs, each preceded by a matching keydown) cannot reach PASS"
-        ) {
-            XCTAssertEqual(try? statusText(surfaceID: sid), "PASS")
-        }
+        XCTAssertEqual(
+            try? statusText(surfaceID: sid),
+            "PASS",
+            "browser.fill sets the value once and dispatches a single untrusted input event with no "
+                + "per-character keydown/keyup, so the per-keystroke ordering check cannot pass"
+        )
     }
 
     /// browser.click/fill resolve selectors with `document.querySelector`,
@@ -482,27 +483,25 @@ final class BrowserFixtureInteractionUITests: BrowserFixtureSocketTestCase {
             "fixture should expose an open shadow root with #s-btn"
         )
 
-        XCTExpectFailure("shadow DOM selectors not yet supported") {
-            let clickEnvelope = socketEnvelope(
-                method: "browser.click",
-                params: ["surface_id": sid, "selector": "#s-btn"]
-            )
-            XCTAssertEqual(
-                clickEnvelope?["ok"] as? Bool,
-                true,
-                "browser.click cannot reach #s-btn inside the open shadow root: \(String(describing: clickEnvelope))"
-            )
-            let fillEnvelope = socketEnvelope(
-                method: "browser.fill",
-                params: ["surface_id": sid, "selector": "#s-input", "text": "shadow-ok"]
-            )
-            XCTAssertEqual(
-                fillEnvelope?["ok"] as? Bool,
-                true,
-                "browser.fill cannot reach #s-input inside the open shadow root: \(String(describing: fillEnvelope))"
-            )
-            XCTAssertEqual(try? statusText(surfaceID: sid), "PASS")
-        }
+        let clickEnvelope = socketEnvelope(
+            method: "browser.click",
+            params: ["surface_id": sid, "selector": "#s-btn"]
+        )
+        XCTAssertEqual(
+            clickEnvelope?["ok"] as? Bool,
+            true,
+            "browser.click cannot reach #s-btn inside the open shadow root: \(String(describing: clickEnvelope))"
+        )
+        let fillEnvelope = socketEnvelope(
+            method: "browser.fill",
+            params: ["surface_id": sid, "selector": "#s-input", "text": "shadow-ok"]
+        )
+        XCTAssertEqual(
+            fillEnvelope?["ok"] as? Bool,
+            true,
+            "browser.fill cannot reach #s-input inside the open shadow root: \(String(describing: fillEnvelope))"
+        )
+        XCTAssertEqual(try? statusText(surfaceID: sid), "PASS", "shadow DOM selectors are not supported")
     }
 
     /// One level of `browser.frame.select` works (the click script's
@@ -545,26 +544,22 @@ final class BrowserFixtureInteractionUITests: BrowserFixtureSocketTestCase {
 
         // Nested (two-level) frame targeting is genuinely unsupported.
         try socketResult(method: "browser.frame.select", params: ["surface_id": sid, "selector": "#outer"])
-        try XCTExpectFailure(
-            "nested iframe targeting not supported: browser.frame.select stores a selector that " +
-            "is re-resolved against the main document on each action, so selecting #inner from " +
-            "within #outer silently retargets the main frame and #deep-btn is never reachable"
-        ) {
-            // This frame.select returns ok (the selector resolves inside the
-            // outer document at select time), which is itself misleading.
-            _ = socketEnvelope(method: "browser.frame.select", params: ["surface_id": sid, "selector": "#inner"])
-            let deepClick = socketEnvelope(
-                method: "browser.click",
-                params: ["surface_id": sid, "selector": "#deep-btn"]
-            )
-            XCTAssertEqual(
-                deepClick?["ok"] as? Bool,
-                true,
-                "browser.click cannot reach #deep-btn in the nested iframe: \(String(describing: deepClick))"
-            )
-            try socketResult(method: "browser.frame.main", params: ["surface_id": sid])
-            XCTAssertEqual(try? statusText(surfaceID: sid), "PASS", "PASS requires the innermost #deep-btn click")
-        }
+        // This frame.select returns ok (the selector resolves inside the
+        // outer document at select time), which is itself misleading.
+        _ = socketEnvelope(method: "browser.frame.select", params: ["surface_id": sid, "selector": "#inner"])
+        let deepClick = socketEnvelope(
+            method: "browser.click",
+            params: ["surface_id": sid, "selector": "#deep-btn"]
+        )
+        XCTAssertEqual(
+            deepClick?["ok"] as? Bool,
+            true,
+            "browser.click cannot reach #deep-btn in the nested iframe (browser.frame.select re-resolves "
+                + "its selector against the main document, so #inner inside #outer is never selected): "
+                + "\(String(describing: deepClick))"
+        )
+        try socketResult(method: "browser.frame.main", params: ["surface_id": sid])
+        XCTAssertEqual(try? statusText(surfaceID: sid), "PASS", "PASS requires the innermost #deep-btn click")
     }
 
     func testCustomDropdowns() throws {

@@ -12,7 +12,6 @@ Requirements:
 import os
 import sys
 import time
-from typing import Optional
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -75,15 +74,6 @@ def focused_surface_index(client: cmux) -> int:
     return focused[0]
 
 
-def send_osc(client: cmux, sequence: str, surface: Optional[int] = None) -> None:
-    """Send an OSC sequence by printing it in the shell."""
-    command = f"printf '{sequence}'\\n"
-    if surface is None:
-        client.send(command)
-    else:
-        client.send_surface(surface, command)
-
-
 def test_clear_prior_notifications(client: cmux) -> TestResult:
     result = TestResult("Clear Prior Panel Notifications")
     try:
@@ -105,16 +95,27 @@ def test_clear_prior_notifications(client: cmux) -> TestResult:
 
 
 def test_suppress_when_focused(client: cmux) -> TestResult:
+    # Since #1126 a notification for the focused panel of the focused app is still
+    # recorded (unread, so the pane keeps its ring until clicked); what is suppressed
+    # is its external delivery (banner, sound, command).
     result = TestResult("Suppress When App+Panel Focused")
     try:
         client.clear_notifications()
         client.set_app_focus(True)
+        before = client.notification_delivery_counts()
         client.notify("focused")
-        items = wait_for_notifications(client, 0)
-        if len(items) == 0:
-            result.success("Suppressed notification when focused")
+        items = wait_for_notifications(client, 1)
+        after = client.notification_delivery_counts()
+        if len(items) != 1:
+            result.failure(f"Expected the focused notification to be recorded once, got {len(items)}")
+        elif items[0]["is_read"]:
+            result.failure("Expected the focused notification to stay unread until clicked")
+        elif after["delivered"] != before["delivered"]:
+            result.failure(f"Focused notification was delivered externally: {before} -> {after}")
+        elif after["suppressed"] != before["suppressed"] + 1:
+            result.failure(f"Expected exactly one suppressed delivery: {before} -> {after}")
         else:
-            result.failure(f"Expected 0 notifications, got {len(items)}")
+            result.success("Recorded unread; external delivery suppressed")
     except Exception as e:
         result.failure(f"Exception: {e}")
     return result
@@ -125,66 +126,18 @@ def test_not_suppressed_when_inactive(client: cmux) -> TestResult:
     try:
         client.clear_notifications()
         client.set_app_focus(False)
+        before = client.notification_delivery_counts()
         client.notify("inactive")
         items = wait_for_notifications(client, 1)
+        after = client.notification_delivery_counts()
         if len(items) != 1:
             result.failure(f"Expected 1 notification, got {len(items)}")
         elif items[0]["is_read"]:
             result.failure("Expected notification to be unread")
+        elif after["delivered"] != before["delivered"] + 1 or after["suppressed"] != before["suppressed"]:
+            result.failure(f"Expected exactly one external delivery: {before} -> {after}")
         else:
-            result.success("Notification stored when app inactive")
-    except Exception as e:
-        result.failure(f"Exception: {e}")
-    return result
-
-
-def test_kitty_notification_simple(client: cmux) -> TestResult:
-    result = TestResult("Kitty OSC 99 Simple")
-    try:
-        client.clear_notifications()
-        client.set_app_focus(False)
-        # Avoid Ghostty's 1s desktop notification rate limit. This test can run
-        # immediately after app launch in CI/VM environments.
-        time.sleep(1.1)
-        surface = focused_surface_index(client)
-        send_osc(client, "\\x1b]99;;Kitty Simple\\x1b\\\\", surface)
-        items = wait_for_notifications(client, 1)
-        if len(items) != 1:
-            result.failure(f"Expected 1 notification, got {len(items)}")
-        elif items[0]["title"] != "Kitty Simple":
-            result.failure(f"Expected title 'Kitty Simple', got '{items[0]['title']}'")
-        else:
-            result.success("OSC 99 simple notification received")
-    except Exception as e:
-        result.failure(f"Exception: {e}")
-    return result
-
-
-def test_kitty_notification_chunked(client: cmux) -> TestResult:
-    result = TestResult("Kitty OSC 99 Chunked Title/Body")
-    try:
-        client.clear_notifications()
-        client.set_app_focus(False)
-        # Avoid Ghostty's 1s desktop notification rate limit.
-        time.sleep(1.1)
-        surface = focused_surface_index(client)
-        send_osc(client, "\\x1b]99;i=kitty:d=0:p=title;Kitty Title\\x1b\\\\", surface)
-        time.sleep(0.1)
-        items = client.list_notifications()
-        if items:
-            result.failure("Expected no notification before final chunk")
-            return result
-        send_osc(client, "\\x1b]99;i=kitty:p=body;Kitty Body\\x1b\\\\", surface)
-        items = wait_for_notifications(client, 1)
-        if len(items) != 1:
-            result.failure(f"Expected 1 notification, got {len(items)}")
-        elif items[0]["title"] != "Kitty Title" or items[0]["body"] != "Kitty Body":
-            result.failure(
-                f"Expected title/body 'Kitty Title'/'Kitty Body', got "
-                f"'{items[0]['title']}'/'{items[0]['body']}'"
-            )
-        else:
-            result.success("OSC 99 chunked notification received")
+            result.success("Notification stored and delivered when app inactive")
     except Exception as e:
         result.failure(f"Exception: {e}")
     return result
@@ -452,8 +405,6 @@ def run_tests() -> int:
         results.append(test_clear_prior_notifications(client))
         results.append(test_suppress_when_focused(client))
         results.append(test_not_suppressed_when_inactive(client))
-        results.append(test_kitty_notification_simple(client))
-        results.append(test_kitty_notification_chunked(client))
         results.append(test_rxvt_notification_osc777(client))
         results.append(test_mark_read_on_focus_change(client))
         results.append(test_mark_read_on_app_active(client))

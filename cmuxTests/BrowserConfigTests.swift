@@ -199,12 +199,14 @@ final class BrowserOmnibarNativeFieldRegistryTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        firstWindow.isReleasedWhenClosed = false
         let secondWindow = NSWindow(
             contentRect: NSRect(x: 20, y: 20, width: 320, height: 200),
             styleMask: [.titled],
             backing: .buffered,
             defer: false
         )
+        secondWindow.isReleasedWhenClosed = false
         let firstContainer = NSView(frame: firstWindow.contentRect(forFrameRect: firstWindow.frame))
         let secondContainer = NSView(frame: secondWindow.contentRect(forFrameRect: secondWindow.frame))
         firstWindow.contentView = firstContainer
@@ -238,6 +240,7 @@ final class BrowserOmnibarNativeFieldRegistryTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = container
 
@@ -450,6 +453,7 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = container
 
@@ -505,6 +509,7 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = container
 
@@ -559,6 +564,7 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = container
 
@@ -644,6 +650,7 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = container
 
@@ -677,6 +684,7 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = container
 
@@ -710,6 +718,7 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = container
 
@@ -746,6 +755,7 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = container
 
@@ -783,6 +793,7 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = container
 
@@ -837,6 +848,7 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let contentView = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = contentView
 
@@ -909,6 +921,7 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let contentView = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = contentView
 
@@ -984,6 +997,7 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = container
 
@@ -1014,6 +1028,7 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = container
 
@@ -1075,6 +1090,7 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = container
 
@@ -1131,6 +1147,7 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = container
 
@@ -1176,31 +1193,63 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
     }
 
     @MainActor
-    func testWindowArrowForwardingRestoresFocusedOmnibarBeforeBrowserFirstResponder() {
+    func testWindowArrowForwardingRestoresFocusedOmnibarBeforeBrowserFirstResponder() throws {
         _ = NSApplication.shared
         AppDelegate.installWindowResponderSwizzlesForTesting()
 
-        let panelId = UUID()
         let window = FieldEditorProbeWindow(
             contentRect: NSRect(x: 0, y: 0, width: 640, height: 420),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = container
+
+        // Arrow restore resolves the logically focused omnibar through the main
+        // window context that owns the panel (`focusedBrowserAddressBarPanelIdForShortcutEvent`),
+        // so the panel must live in a registered window's selected workspace.
+        let appDelegate = try XCTUnwrap(AppDelegate.shared)
+        let previousManager = appDelegate.tabManager
+        let previousActiveManager = TerminalController.shared.activeTabManagerForCallerNotification()
+        let manager = TabManager(autoWelcomeIfNeeded: false)
+        let workspace = try XCTUnwrap(manager.selectedWorkspace)
+        let paneId = try XCTUnwrap(workspace.bonsplitController.focusedPaneId)
+        let panel = try XCTUnwrap(workspace.newBrowserSurface(
+            inPane: paneId,
+            focus: true,
+            creationPolicy: .restoration
+        ))
+        let panelId = panel.id
+        let windowId = UUID()
+        appDelegate.registerMainWindow(
+            window,
+            windowId: windowId,
+            tabManager: manager,
+            sidebarState: SidebarState(),
+            sidebarSelectionState: SidebarSelectionState()
+        )
+        defer {
+            appDelegate.unregisterMainWindowContextForTesting(windowId: windowId)
+            appDelegate.forgetRecoverableMainWindowRoute(windowId: windowId)
+            appDelegate.tabManager = previousManager
+            TerminalController.shared.setActiveTabManager(previousActiveManager)
+        }
 
         let field = OmnibarNativeTextField(frame: NSRect(x: 12, y: 380, width: 360, height: 24))
         field.panelId = panelId
         field.stringValue = "abcdef"
         container.addSubview(field)
 
-        let webView = CmuxWebView(frame: NSRect(x: 0, y: 0, width: 640, height: 360), configuration: WKWebViewConfiguration())
+        let webView = try XCTUnwrap(panel.webView as? CmuxWebView)
+        webView.frame = NSRect(x: 0, y: 0, width: 640, height: 360)
         webView.allowsFirstResponderAcquisition = true
         container.addSubview(webView)
 
         window.makeKeyAndOrderFront(nil)
         defer {
+            appDelegate.clearBrowserAddressBarFocus(panelId: panelId, reason: "test.cleanup")
             NotificationCenter.default.post(name: .browserDidBlurAddressBar, object: panelId)
             AppDelegate.clearWindowFirstResponderGuardTesting()
             field.removeFromSuperview()
@@ -1215,7 +1264,10 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
             return
         }
 
-        NotificationCenter.default.post(name: .browserDidFocusAddressBar, object: panelId)
+        // Focus the omnibar the way the app does, so the panel's preferred focus
+        // intent is the address bar; a bare didFocus notification leaves the intent
+        // on the page and the WebView first-responder handoff then clears tracking.
+        appDelegate.focusBrowserAddressBar(in: panel)
         window.testFieldEditor.resetKeyDownKeyCodes()
 
         XCTAssertTrue(window.makeFirstResponder(webView))
@@ -1240,31 +1292,63 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
     }
 
     @MainActor
-    func testWindowArrowForwardingConsumesMarkedTextOmnibarRestore() {
+    func testWindowArrowForwardingConsumesMarkedTextOmnibarRestore() throws {
         _ = NSApplication.shared
         AppDelegate.installWindowResponderSwizzlesForTesting()
 
-        let panelId = UUID()
         let window = FieldEditorProbeWindow(
             contentRect: NSRect(x: 0, y: 0, width: 640, height: 420),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = container
+
+        // Arrow restore resolves the logically focused omnibar through the main
+        // window context that owns the panel (`focusedBrowserAddressBarPanelIdForShortcutEvent`),
+        // so the panel must live in a registered window's selected workspace.
+        let appDelegate = try XCTUnwrap(AppDelegate.shared)
+        let previousManager = appDelegate.tabManager
+        let previousActiveManager = TerminalController.shared.activeTabManagerForCallerNotification()
+        let manager = TabManager(autoWelcomeIfNeeded: false)
+        let workspace = try XCTUnwrap(manager.selectedWorkspace)
+        let paneId = try XCTUnwrap(workspace.bonsplitController.focusedPaneId)
+        let panel = try XCTUnwrap(workspace.newBrowserSurface(
+            inPane: paneId,
+            focus: true,
+            creationPolicy: .restoration
+        ))
+        let panelId = panel.id
+        let windowId = UUID()
+        appDelegate.registerMainWindow(
+            window,
+            windowId: windowId,
+            tabManager: manager,
+            sidebarState: SidebarState(),
+            sidebarSelectionState: SidebarSelectionState()
+        )
+        defer {
+            appDelegate.unregisterMainWindowContextForTesting(windowId: windowId)
+            appDelegate.forgetRecoverableMainWindowRoute(windowId: windowId)
+            appDelegate.tabManager = previousManager
+            TerminalController.shared.setActiveTabManager(previousActiveManager)
+        }
 
         let field = OmnibarNativeTextField(frame: NSRect(x: 12, y: 380, width: 360, height: 24))
         field.panelId = panelId
         field.stringValue = "abcdef"
         container.addSubview(field)
 
-        let webView = CmuxWebView(frame: NSRect(x: 0, y: 0, width: 640, height: 360), configuration: WKWebViewConfiguration())
+        let webView = try XCTUnwrap(panel.webView as? CmuxWebView)
+        webView.frame = NSRect(x: 0, y: 0, width: 640, height: 360)
         webView.allowsFirstResponderAcquisition = true
         container.addSubview(webView)
 
         window.makeKeyAndOrderFront(nil)
         defer {
+            appDelegate.clearBrowserAddressBarFocus(panelId: panelId, reason: "test.cleanup")
             NotificationCenter.default.post(name: .browserDidBlurAddressBar, object: panelId)
             AppDelegate.clearWindowFirstResponderGuardTesting()
             field.removeFromSuperview()
@@ -1279,7 +1363,10 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
             return
         }
 
-        NotificationCenter.default.post(name: .browserDidFocusAddressBar, object: panelId)
+        // Focus the omnibar the way the app does, so the panel's preferred focus
+        // intent is the address bar; a bare didFocus notification leaves the intent
+        // on the page and the WebView first-responder handoff then clears tracking.
+        appDelegate.focusBrowserAddressBar(in: panel)
         window.testFieldEditor.resetKeyDownKeyCodes()
         window.testFieldEditor.reportsMarkedText = true
 
@@ -1314,6 +1401,7 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = container
 
@@ -1349,12 +1437,14 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        firstWindow.isReleasedWhenClosed = false
         let secondWindow = NSWindow(
             contentRect: NSRect(x: 40, y: 40, width: 640, height: 420),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
+        secondWindow.isReleasedWhenClosed = false
 
         let firstContainer = NSView(frame: firstWindow.contentRect(forFrameRect: firstWindow.frame))
         let secondContainer = NSView(frame: secondWindow.contentRect(forFrameRect: secondWindow.frame))
@@ -1413,6 +1503,7 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
 
         let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = container
@@ -1456,6 +1547,13 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
     @MainActor
     func testCmdFDoesNotPreflightIntoPageWhenWebInspectorResponderIsFocused() {
         _ = NSApplication.shared
+        // The app host's AppDelegate claims the configured Find shortcut in
+        // handleBrowserSurfaceKeyEquivalentBeforeMainMenu before the main menu
+        // sees it; this test is about CmuxWebView's own inspector routing into
+        // the menu, so run it without the app-level handler.
+        let previousAppDelegate = AppDelegate.shared
+        AppDelegate.shared = nil
+        defer { AppDelegate.shared = previousAppDelegate }
         installCmuxUnitTestWKWebViewPerformKeyEquivalentOverride()
 
         let spy = ActionSpy()
@@ -1467,6 +1565,7 @@ final class CmuxWebViewKeyEquivalentTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = container
 
@@ -1854,6 +1953,39 @@ final class BrowserDeveloperToolsShortcutDefaultsTests: XCTestCase {
 
 @MainActor
 final class BrowserDeveloperToolsConfigurationTests: XCTestCase {
+    /// The terminal background the browser paints under a page is opaque: the
+    /// terminal color is composited over the window background at the Ghostty
+    /// opacity so blank/loading regions never show window gray through the page.
+    /// Blend it here rather than asking the product for the answer, so a panel
+    /// that ignores the notification (or drops the opacity) still fails.
+    private func expectedUnderPageBackgroundColor(
+        terminalColor: NSColor,
+        opacity: CGFloat
+    ) throws -> NSColor {
+        let terminal = try XCTUnwrap(terminalColor.usingColorSpace(.sRGB))
+        let base = try XCTUnwrap(NSColor.windowBackgroundColor.usingColorSpace(.sRGB))
+        return NSColor(
+            srgbRed: terminal.redComponent * opacity + base.redComponent * (1 - opacity),
+            green: terminal.greenComponent * opacity + base.greenComponent * (1 - opacity),
+            blue: terminal.blueComponent * opacity + base.blueComponent * (1 - opacity),
+            alpha: 1.0
+        )
+    }
+
+    /// Compares two colors channel-wise. WebKit stores `underPageBackgroundColor`
+    /// with 8-bit channels, so the tolerance has to clear one quantization step.
+    private func assertColorsMatch(
+        _ actual: NSColor,
+        _ expected: NSColor,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        XCTAssertEqual(actual.redComponent, expected.redComponent, accuracy: 0.005, file: file, line: line)
+        XCTAssertEqual(actual.greenComponent, expected.greenComponent, accuracy: 0.005, file: file, line: line)
+        XCTAssertEqual(actual.blueComponent, expected.blueComponent, accuracy: 0.005, file: file, line: line)
+        XCTAssertEqual(actual.alphaComponent, expected.alphaComponent, accuracy: 0.005, file: file, line: line)
+    }
+
     func testBrowserPanelEnablesInspectableWebViewAndDeveloperExtras() {
         let panel = BrowserPanel(workspaceId: UUID())
         let developerExtras = panel.webView.configuration.preferences.value(forKey: "developerExtrasEnabled") as? Bool
@@ -1864,7 +1996,7 @@ final class BrowserDeveloperToolsConfigurationTests: XCTestCase {
         }
     }
 
-    func testBrowserPanelRefreshesUnderPageBackgroundColorWhenGhosttyBackgroundChanges() {
+    func testBrowserPanelRefreshesUnderPageBackgroundColorWhenGhosttyBackgroundChanges() throws {
         let panel = BrowserPanel(workspaceId: UUID())
         let updatedColor = NSColor(srgbRed: 0.18, green: 0.29, blue: 0.44, alpha: 1.0)
         let updatedOpacity = 0.57
@@ -1878,16 +2010,12 @@ final class BrowserDeveloperToolsConfigurationTests: XCTestCase {
             ]
         )
 
-        guard let actual = panel.webView.underPageBackgroundColor?.usingColorSpace(.sRGB),
-              let expected = updatedColor.withAlphaComponent(updatedOpacity).usingColorSpace(.sRGB) else {
-            XCTFail("Expected sRGB-convertible under-page background colors")
-            return
-        }
-
-        XCTAssertEqual(actual.redComponent, expected.redComponent, accuracy: 0.005)
-        XCTAssertEqual(actual.greenComponent, expected.greenComponent, accuracy: 0.005)
-        XCTAssertEqual(actual.blueComponent, expected.blueComponent, accuracy: 0.005)
-        XCTAssertEqual(actual.alphaComponent, expected.alphaComponent, accuracy: 0.005)
+        let actual = try XCTUnwrap(panel.webView.underPageBackgroundColor?.usingColorSpace(.sRGB))
+        let expected = try expectedUnderPageBackgroundColor(
+            terminalColor: updatedColor,
+            opacity: updatedOpacity
+        )
+        assertColorsMatch(actual, expected)
     }
 
     func testBrowserPanelStartsAsNewTabWithoutLoadingAboutBlank() {
@@ -1935,7 +2063,9 @@ final class BrowserDeveloperToolsConfigurationTests: XCTestCase {
         XCTAssertNil(panel.webView.appearance)
     }
 
-    func testBrowserPanelRefreshesUnderPageBackgroundColorWithGhosttyOpacity() {
+    /// Same refresh, but with the opacity boxed as `NSNumber` the way the
+    /// Ghostty notification carries it.
+    func testBrowserPanelRefreshesUnderPageBackgroundColorWithGhosttyOpacity() throws {
         let panel = BrowserPanel(workspaceId: UUID())
         let updatedColor = NSColor(srgbRed: 0.18, green: 0.29, blue: 0.44, alpha: 1.0)
 
@@ -1948,16 +2078,12 @@ final class BrowserDeveloperToolsConfigurationTests: XCTestCase {
             ]
         )
 
-        guard let actual = panel.webView.underPageBackgroundColor?.usingColorSpace(.sRGB),
-              let expected = updatedColor.withAlphaComponent(0.57).usingColorSpace(.sRGB) else {
-            XCTFail("Expected sRGB-convertible under-page background colors")
-            return
-        }
-
-        XCTAssertEqual(actual.redComponent, expected.redComponent, accuracy: 0.005)
-        XCTAssertEqual(actual.greenComponent, expected.greenComponent, accuracy: 0.005)
-        XCTAssertEqual(actual.blueComponent, expected.blueComponent, accuracy: 0.005)
-        XCTAssertEqual(actual.alphaComponent, expected.alphaComponent, accuracy: 0.005)
+        let actual = try XCTUnwrap(panel.webView.underPageBackgroundColor?.usingColorSpace(.sRGB))
+        let expected = try expectedUnderPageBackgroundColor(
+            terminalColor: updatedColor,
+            opacity: 0.57
+        )
+        assertColorsMatch(actual, expected)
     }
 }
 
@@ -1994,6 +2120,7 @@ final class BrowserInsecureHTTPAlertPresentationTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
 
         panel.configureInsecureHTTPAlertHooksForTesting(
             alertFactory: { alertSpy },
@@ -2680,13 +2807,27 @@ final class BrowserSessionHistoryRestoreTests: XCTestCase {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
-            if panel.preferredURLStringForOmnibar() == url.absoluteString && !panel.isLoading {
+            // Check the web view's own URL, not the omnibar string. The panel
+            // publishes the destination URL as soon as a navigation is requested
+            // and only raises `isLoading` once WebKit reports the provisional
+            // navigation, so the omnibar already reads as the target while
+            // `isLoading` is still false — a window in which this would return
+            // before the page had loaded at all. Require both WebKit's committed
+            // history item and the panel's debounced loading mirror to settle.
+            if panel.webView.url?.absoluteString == url.absoluteString,
+               !panel.webView.isLoading,
+               panel.webView.backForwardList.currentItem?.url.absoluteString == url.absoluteString,
+               !panel.isLoading {
                 return
             }
         }
 
         XCTFail(
-            "Timed out waiting for browser panel to load \(url.absoluteString). Current=\(panel.preferredURLStringForOmnibar() ?? "nil") loading=\(panel.isLoading)",
+            "Timed out waiting for browser panel to load \(url.absoluteString). "
+                + "Live=\(panel.webView.url?.absoluteString ?? "nil") "
+                + "Committed=\(panel.webView.backForwardList.currentItem?.url.absoluteString ?? "nil") "
+                + "Omnibar=\(panel.preferredURLStringForOmnibar() ?? "nil") "
+                + "webViewLoading=\(panel.webView.isLoading) panelLoading=\(panel.isLoading)",
             file: file,
             line: line
         )
@@ -2803,13 +2944,22 @@ final class BrowserSessionHistoryRestoreTests: XCTestCase {
         let server = try ProvisionalNavigationRaceServer()
         defer { server.stop() }
 
+        // WebKit appends to the back-forward list only when a navigation
+        // commits, so one committed page leaves `canGoBack` false and a back
+        // raced against the held page B request would have nowhere to go.
+        // Commit two pages first, then race the back from page A.
+        let pagePrevious = server.url(path: "/previous")
         let pageA = server.url(path: "/a")
         let pageB = server.url(path: "/b")
-        let panel = BrowserPanel(workspaceId: UUID(), initialURL: pageA)
+        let panel = BrowserPanel(workspaceId: UUID(), initialURL: pagePrevious)
         defer { panel.close() }
 
+        waitForBrowserPanel(panel, url: pagePrevious)
+        panel.navigate(to: pageA)
         waitForBrowserPanel(panel, url: pageA)
-        XCTAssertEqual(panel.pageTitle, "Race A")
+        // The published title arrives one main-actor hop after the load
+        // finishes, so wait for it rather than reading it immediately.
+        waitUntil("page A title to publish") { panel.pageTitle == "Race A" }
 
         panel.navigate(to: pageB)
         waitUntil("server to receive provisional page B request") {
@@ -2818,25 +2968,35 @@ final class BrowserSessionHistoryRestoreTests: XCTestCase {
         waitUntil("browser back availability during provisional page B navigation") {
             panel.canGoBack && panel.webView.isLoading
         }
-        XCTAssertFalse(panel.canGoForward)
+        XCTAssertFalse(panel.canGoForward, "held page B must not enter history")
 
         panel.goBack()
-        waitUntil("back action to expose page B as forward history before it can commit") {
-            panel.currentURL?.path == pageA.path && !panel.webView.isLoading
+        // Back cancels the held page B navigation and returns to the page behind
+        // page A. Page A, the page the user left, becomes the forward entry, and
+        // the published URL has to match the page WebKit actually committed.
+        waitUntil("back to cancel page B and settle on the previous page") {
+            panel.currentURL?.path == pagePrevious.path
+                && panel.webView.backForwardList.currentItem?.url.path == pagePrevious.path
+                && !panel.webView.isLoading
                 && panel.canGoForward
         }
 
         let releasedBResponseCount = server.releaseHeldBResponses()
         XCTAssertGreaterThan(releasedBResponseCount, 0)
-        waitUntil("browser to remain on page A after held page B response is released") {
+        waitUntil("released page B response to stay out of the pane") {
             !panel.webView.isLoading &&
                 panel.pageTitle == "Race A" &&
-                panel.currentURL?.path == pageA.path
+                panel.currentURL?.path == pagePrevious.path
         }
 
         let publishedURL = try XCTUnwrap(panel.currentURL)
-        XCTAssertEqual(publishedURL.path, pageA.path)
+        XCTAssertEqual(publishedURL.path, pagePrevious.path)
+        XCTAssertEqual(panel.webView.url?.path, pagePrevious.path)
         XCTAssertEqual(panel.pageTitle, "Race A")
+        XCTAssertEqual(
+            panel.webView.backForwardList.forwardList.map(\.url.path),
+            [pageA.path]
+        )
     }
 
     func testWebViewReplacementAfterProcessTerminationUpdatesInstanceIdentity() {
@@ -2980,17 +3140,28 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
             case hides
         }
 
+        /// WebKit's real inspector `show` is asynchronous: `isVisible` stays false
+        /// for a run-loop turn after `show`. `.asynchronous` models that; a close
+        /// before the deferred reveal lands cancels it, like WebKit's.
+        enum ShowBehavior {
+            case synchronous
+            case asynchronous
+        }
+
         private(set) var attachCount = 0
         private(set) var showCount = 0
         private(set) var hideCount = 0
         private(set) var closeCount = 0
         private let hideBehavior: HideBehavior
+        private let showBehavior: ShowBehavior
+        private var showGeneration = 0
         private var visible = false
         private var attached = false
         private weak var frontendWebView: WKWebView?
 
-        init(hideBehavior: HideBehavior = .unsupported) {
+        init(hideBehavior: HideBehavior = .unsupported, showBehavior: ShowBehavior = .synchronous) {
             self.hideBehavior = hideBehavior
+            self.showBehavior = showBehavior
             super.init()
         }
 
@@ -3017,7 +3188,17 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
 
         @objc func show() {
             showCount += 1
-            visible = true
+            switch showBehavior {
+            case .synchronous:
+                visible = true
+            case .asynchronous:
+                showGeneration += 1
+                let generation = showGeneration
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.showGeneration == generation else { return }
+                    self.visible = true
+                }
+            }
         }
 
         @objc func hide() {
@@ -3028,6 +3209,7 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
 
         @objc func close() {
             closeCount += 1
+            showGeneration += 1
             visible = false
             attached = false
         }
@@ -3046,11 +3228,33 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
         installCmuxUnitTestInspectorOverride()
     }
 
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        AppDelegate.installWindowResponderSwizzlesForTesting()
+#if DEBUG
+        // Capture the last window sent `makeKeyAndOrderFront` as the routing
+        // "focused" window. A headless `xcodebuild test` host never gives a
+        // programmatic window real key/main focus, so `NSApp.keyWindow` is
+        // unreliable here; the capture override lets close-shortcut and
+        // `sendAction` routing resolve deterministically to the window the test
+        // brought forward instead of depending on window-server focus.
+        AppDelegate.shared?.debugBeginShortcutRoutingFocusedWindowCaptureForTesting()
+#endif
+    }
+
+    override func tearDown() {
+#if DEBUG
+        AppDelegate.shared?.debugEndShortcutRoutingFocusedWindowCaptureForTesting()
+#endif
+        super.tearDown()
+    }
+
     func makePanelWithInspector(
-        hideBehavior: FakeInspector.HideBehavior = .unsupported
+        hideBehavior: FakeInspector.HideBehavior = .unsupported,
+        showBehavior: FakeInspector.ShowBehavior = .synchronous
     ) -> (BrowserPanel, FakeInspector) {
         let panel = BrowserPanel(workspaceId: UUID())
-        let inspector = FakeInspector(hideBehavior: hideBehavior)
+        let inspector = FakeInspector(hideBehavior: hideBehavior, showBehavior: showBehavior)
         panel.webView.cmuxSetUnitTestInspector(inspector)
         return (panel, inspector)
     }
@@ -3085,7 +3289,41 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
 
     func window(withId windowId: UUID) -> NSWindow? {
         let identifier = "cmux.main.\(windowId.uuidString)"
-        return NSApp.windows.first(where: { $0.identifier?.rawValue == identifier })
+        // The SwiftUI-hosted main window is registered in `NSApp.windows` on a
+        // later run-loop turn, not synchronously inside `createMainWindow()`. The
+        // first tests of the suite run before the app has finished launching, so
+        // poll briefly instead of racing a cold start (later tests find it on the
+        // first pass because the app is already warm).
+        let deadline = Date().addingTimeInterval(3.0)
+        repeat {
+            if let window = NSApp.windows.first(where: { $0.identifier?.rawValue == identifier }) {
+                return window
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        } while Date() < deadline
+        return nil
+    }
+
+    /// Assert the window the test brought forward is what close/shortcut routing
+    /// will treat as focused. A headless `xcodebuild test` host never grants a
+    /// programmatic window real key focus, so `NSWindow.isKeyWindow` is unreliable;
+    /// with the focused-window capture active (see `setUpWithError`), routing reads
+    /// the captured window instead of `NSApp.keyWindow`.
+    func assertRoutingFocusedWindow(
+        _ window: NSWindow,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+#if DEBUG
+        XCTAssertTrue(
+            AppDelegate.shared?.shortcutRoutingKeyWindow === window,
+            "Expected shortcut routing to resolve the brought-forward window as focused",
+            file: file,
+            line: line
+        )
+#else
+        XCTAssertTrue(window.isKeyWindow, file: file, line: line)
+#endif
     }
 
     private func findHostContainerView(in root: NSView) -> WebViewRepresentable.HostContainerView? {
@@ -3149,6 +3387,12 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
     }
 
     func closeWindow(_ window: NSWindow) {
+        // Programmatically created NSWindows default to `isReleasedWhenClosed = true`.
+        // Under ARC the local strong reference still releases the window, so `close()`
+        // over-releases it; the freed window then shows up as a zombie when XCTest's
+        // per-test memory checker drains its autorelease pool, crashing the host with
+        // EXC_BAD_ACCESS in objc_release. Opt out of the self-release before closing.
+        window.isReleasedWhenClosed = false
         window.contentView = nil
         window.orderOut(nil)
         window.close()
@@ -3340,6 +3584,7 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        inspectorWindow.isReleasedWhenClosed = false
         inspectorWindow.title = "Web Inspector — example.com"
         let frontendWebView = WKInspectorProbeWebView(
             frame: inspectorWindow.contentView?.bounds ?? .zero,
@@ -3353,7 +3598,7 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
         inspectorWindow.makeKey()
         XCTAssertTrue(browserPanel.showDeveloperTools())
         XCTAssertEqual(inspector.closeCount, 0)
-        XCTAssertTrue(inspectorWindow.isKeyWindow)
+        assertRoutingFocusedWindow(inspectorWindow)
 
         let prefixEvent = try XCTUnwrap(NSEvent.keyEvent(
             with: .keyDown,
@@ -3498,6 +3743,7 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        inspectorWindow.isReleasedWhenClosed = false
         inspectorWindow.title = "Web Inspector — example.com"
         let frontendWebView = WKInspectorProbeWebView(
             frame: inspectorWindow.contentView?.bounds ?? .zero,
@@ -3523,11 +3769,23 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
     }
 
     func testRestoreReopensInspectorAfterAttachWhenPreferredVisible() {
-        let (panel, inspector) = makePanelWithInspector()
+        // Since 63787c26b1c a settled detached inspector that reads invisible is
+        // treated as a user close (testSyncRespectsManualCloseAndPreventsUnexpectedRestore).
+        // What the restore still reopens without preserved intent is a close that
+        // lands while WebKit's asynchronous `show` is settling: `show` reports
+        // invisible at first, which arms the detached-open grace window
+        // (`developerToolsDetachedOpenGracePeriod`, 0.35s), and a churn close
+        // inside it is undone by the after-attach restore.
+        let (panel, inspector) = makePanelWithInspector(showBehavior: .asynchronous)
         defer { closeBrowserPanel(panel) }
 
         XCTAssertTrue(panel.showDeveloperTools())
-        XCTAssertTrue(panel.isDeveloperToolsVisible())
+        XCTAssertEqual(inspector.showCount, 1)
+        // The restore bails while the open transition is in flight; the settle
+        // (0.15s) lands inside the grace window.
+        waitForDeveloperToolsTransitions(panel: panel) {
+            panel.isDeveloperToolsVisible()
+        }
         XCTAssertEqual(inspector.showCount, 1)
 
         // Simulate WebKit closing inspector during detach/reattach churn.
@@ -3536,7 +3794,12 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
         XCTAssertEqual(inspector.closeCount, 1)
 
         panel.restoreDeveloperToolsAfterAttachIfNeeded()
+        XCTAssertEqual(inspector.showCount, 2, "The restore must re-show an inspector WebKit closed while it was opening")
+        waitForDeveloperToolsTransitions(panel: panel) {
+            panel.isDeveloperToolsVisible()
+        }
         XCTAssertTrue(panel.isDeveloperToolsVisible())
+        XCTAssertTrue(panel.preferredDeveloperToolsVisible)
         XCTAssertEqual(inspector.showCount, 2)
     }
 
@@ -3548,6 +3811,7 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let host = NSView(frame: window.contentView?.bounds ?? .zero)
         window.contentView?.addSubview(host)
         panel.webView.frame = NSRect(x: 0, y: 0, width: 180, height: host.bounds.height)
@@ -3645,6 +3909,7 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { closeWindow(window) }
 
         let host = NSView(frame: window.contentView?.bounds ?? .zero)
@@ -3721,6 +3986,12 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
         XCTAssertTrue(panel.showDeveloperTools())
         XCTAssertEqual(inspector.showCount, 1)
 
+        // Let the open transition settle before simulating churn; restore is a
+        // no-op while the show transition is still in flight.
+        waitForDeveloperToolsTransitions(panel: panel) {
+            panel.isDeveloperToolsVisible() && inspector.showCount == 1
+        }
+
         // Simulate a transient close caused by view detach, not user intent.
         inspector.close()
         panel.syncDeveloperToolsPreferenceFromInspector(preserveVisibleIntent: true)
@@ -3793,6 +4064,15 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
         XCTAssertTrue(panel.isDeveloperToolsVisible())
         XCTAssertEqual(inspector.showCount, 1)
 
+        // Let the open transition settle. `showDeveloperTools()` schedules a
+        // settle work item, so a transition stays "in flight" until the run loop
+        // drains it. `restoreDeveloperToolsAfterAttachIfNeeded()` bails out while a
+        // transition is in flight, so without this the forced-refresh reopen below
+        // never runs and the inspector is never re-shown.
+        waitForDeveloperToolsTransitions(panel: panel) {
+            panel.isDeveloperToolsVisible() && inspector.showCount == 1
+        }
+
         inspector.close()
         XCTAssertFalse(panel.isDeveloperToolsVisible())
         XCTAssertTrue(panel.preferredDeveloperToolsVisible)
@@ -3812,6 +4092,12 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
 
         XCTAssertTrue(panel.showDeveloperTools())
         XCTAssertFalse(panel.hasPendingDeveloperToolsRefreshAfterAttach())
+
+        // Let the open transition settle; restore only consumes the pending
+        // refresh once no transition is in flight.
+        waitForDeveloperToolsTransitions(panel: panel) {
+            panel.isDeveloperToolsVisible()
+        }
 
         panel.requestDeveloperToolsRefreshAfterNextAttach(reason: "unit-test")
         XCTAssertTrue(panel.hasPendingDeveloperToolsRefreshAfterAttach())
@@ -3868,6 +4154,12 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
         XCTAssertTrue(panel.showDeveloperTools())
         XCTAssertTrue(panel.isDeveloperToolsVisible())
 
+        // Let the open transition settle so the toggle runs synchronously instead
+        // of being coalesced/queued behind the in-flight show transition.
+        waitForDeveloperToolsTransitions(panel: panel) {
+            panel.isDeveloperToolsVisible() && inspector.showCount == 1
+        }
+
         XCTAssertTrue(panel.toggleDeveloperTools())
 
         XCTAssertEqual(inspector.hideCount, 1)
@@ -3887,6 +4179,7 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { closeWindow(window) }
         let anchor = NSView(frame: NSRect(x: 30, y: 30, width: 180, height: 140))
         window.contentView?.addSubview(anchor)
@@ -3930,6 +4223,7 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { closeWindow(window) }
         let anchor = NSView(frame: NSRect(x: 20, y: 20, width: 200, height: 150))
         window.contentView?.addSubview(anchor)
@@ -3971,6 +4265,7 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             closeWindow(window)
         }
@@ -4018,6 +4313,7 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { closeWindow(window) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -4065,6 +4361,7 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { closeWindow(window) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -4201,7 +4498,7 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
         )
     }
 
-    func testVisibleReplacementLocalHostNormalizesBottomDockedInspectorFrames() {
+    func testVisibleReplacementLocalHostTakesOverPageWithoutReparentingDockedInspector() {
         let (panel, _) = makePanelWithInspector()
         defer { closeBrowserPanel(panel) }
         XCTAssertTrue(panel.showDeveloperTools())
@@ -4227,6 +4524,7 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { closeWindow(window) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -4289,18 +4587,19 @@ final class BrowserDeveloperToolsVisibilityPersistenceTests: XCTestCase {
             panel.webView.superview === replacementSlot,
             "A visible replacement local host should take over the hosted page"
         )
-        XCTAssertTrue(
-            inspectorView.superview === replacementSlot,
-            "A visible replacement local host should move the DevTools companion views with the page"
+        // Since #4182 (814c93cefc5, "avoid moving inspector frontend wrappers")
+        // the local-host reparent never moves Web Inspector views: moving WebKit's
+        // inspector wrappers blanked or crashed the inspector on dock-back, so
+        // WebKit re-docks it itself. The page therefore must not keep the old
+        // slot's bottom-dock inset in the replacement slot.
+        XCTAssertFalse(
+            inspectorView.isDescendant(of: replacementSlot),
+            "The local-host reparent must leave Web Inspector views to WebKit"
         )
-        XCTAssertEqual(inspectorView.frame.minX, 0, accuracy: 0.5)
-        XCTAssertEqual(inspectorView.frame.minY, 0, accuracy: 0.5)
-        XCTAssertEqual(inspectorView.frame.width, replacementSlot.bounds.width, accuracy: 0.5)
-        XCTAssertEqual(inspectorView.frame.height, 72, accuracy: 0.5)
         XCTAssertEqual(panel.webView.frame.minX, 0, accuracy: 0.5)
-        XCTAssertEqual(panel.webView.frame.minY, 72, accuracy: 0.5)
+        XCTAssertEqual(panel.webView.frame.minY, 0, accuracy: 0.5)
         XCTAssertEqual(panel.webView.frame.width, replacementSlot.bounds.width, accuracy: 0.5)
-        XCTAssertEqual(panel.webView.frame.height, replacementSlot.bounds.height - 72, accuracy: 0.5)
+        XCTAssertEqual(panel.webView.frame.height, replacementSlot.bounds.height, accuracy: 0.5)
     }
 }
 
@@ -4504,6 +4803,7 @@ final class BrowserIMEKeyDownRoutingTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = container
 
@@ -4553,6 +4853,7 @@ final class BrowserIMEKeyDownRoutingTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let container = NSView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = container
 
@@ -4619,6 +4920,7 @@ final class BrowserInputEventPerformanceTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let contentView = BrowserKeyboardHitTestCountingView(frame: window.contentRect(forFrameRect: window.frame))
         window.contentView = contentView
 
@@ -5245,6 +5547,43 @@ final class BrowserLinkOpenSettingsTests: XCTestCase {
         XCTAssertTrue(BrowserLinkOpenSettings.initialInterceptTerminalOpenCommandInCmuxBrowserValue(defaults: defaults))
     }
 
+    // MARK: - Markdown panel links
+
+    /// Markdown links open in the cmux browser when no browser link setting
+    /// sends them out.
+    func testMarkdownLinkWithNoSettingsOpensInCmuxBrowser() throws {
+        let url = try XCTUnwrap(URL(string: "https://example.com/docs"))
+        XCTAssertTrue(BrowserLinkOpenSettings.markdownLinkOpensInCmuxBrowser(url, defaults: defaults))
+    }
+
+    /// An external-open rule sends a Markdown link to the system browser (#18844).
+    func testMarkdownLinkMatchingAnExternalRuleGoesToTheSystemBrowser() throws {
+        defaults.set("billing.example.com", forKey: BrowserLinkOpenSettings.browserExternalOpenPatternsKey)
+        let matching = try XCTUnwrap(URL(string: "https://billing.example.com/invoices"))
+        let other = try XCTUnwrap(URL(string: "https://docs.example.com/"))
+        XCTAssertFalse(BrowserLinkOpenSettings.markdownLinkOpensInCmuxBrowser(matching, defaults: defaults))
+        XCTAssertTrue(BrowserLinkOpenSettings.markdownLinkOpensInCmuxBrowser(other, defaults: defaults))
+    }
+
+    /// A host outside the embedded-browser host list sends a Markdown link to the
+    /// system browser, as it does for a terminal link (#18844).
+    func testMarkdownLinkFollowsEmbeddedBrowserHostList() throws {
+        defaults.set("*.example.com\nlocalhost", forKey: BrowserLinkOpenSettings.browserHostWhitelistKey)
+        let listed = try XCTUnwrap(URL(string: "https://docs.example.com/guide"))
+        let local = try XCTUnwrap(URL(string: "http://localhost:3000/"))
+        let unlisted = try XCTUnwrap(URL(string: "https://github.com/manaflow-ai/cmux"))
+        XCTAssertTrue(BrowserLinkOpenSettings.markdownLinkOpensInCmuxBrowser(listed, defaults: defaults))
+        XCTAssertTrue(BrowserLinkOpenSettings.markdownLinkOpensInCmuxBrowser(local, defaults: defaults))
+        XCTAssertFalse(BrowserLinkOpenSettings.markdownLinkOpensInCmuxBrowser(unlisted, defaults: defaults))
+    }
+
+    /// With the in-app browser disabled every Markdown link goes to the system browser.
+    func testMarkdownLinkWithBrowserDisabledGoesToTheSystemBrowser() throws {
+        BrowserAvailabilitySettings.setDisabled(true, defaults: defaults)
+        let url = try XCTUnwrap(URL(string: "https://example.com/docs"))
+        XCTAssertFalse(BrowserLinkOpenSettings.markdownLinkOpensInCmuxBrowser(url, defaults: defaults))
+    }
+
     func testExternalOpenPatternsDefaultToEmpty() {
         XCTAssertTrue(BrowserLinkOpenSettings.externalOpenPatterns(defaults: defaults).isEmpty)
     }
@@ -5344,6 +5683,128 @@ final class BrowserLinkOpenSettingsTests: XCTestCase {
 
     @Test func rejectsHostOnlyFileURL() {
         #expect(resolveBrowserNavigableURL("file://example.html") == nil)
+    }
+}
+
+/// A page dialog is answered once: by the person through its alert or by a script
+/// through browser.dialog.accept/dismiss, whichever comes first.
+@MainActor
+@Suite struct BrowserJavaScriptDialogRequestTests {
+    @Test func scriptAnswerCompletesOnceAndWinsOverALaterAlertAnswer() {
+        var answers: [(Bool, String?)] = []
+        let request = BrowserJavaScriptDialogRequest(kind: .prompt, message: "name?", defaultText: "x") { accepted, text in
+            answers.append((accepted, text))
+        }
+
+        request.answerFromAutomation(accepted: true, text: "agent")
+        request.answer(accepted: false, text: nil)
+        request.answerFromAutomation(accepted: false, text: nil)
+
+        #expect(request.isAnswered)
+        #expect(answers.count == 1)
+        #expect(answers.first?.0 == true)
+        #expect(answers.first?.1 == "agent")
+    }
+
+    @Test func alertAnswerBlocksALaterScriptAnswer() {
+        var answers: [Bool] = []
+        let request = BrowserJavaScriptDialogRequest(kind: .confirm, message: "ok?", defaultText: nil) { accepted, _ in
+            answers.append(accepted)
+        }
+
+        request.answer(accepted: false, text: nil)
+        request.answerFromAutomation(accepted: true, text: nil)
+
+        #expect(answers == [false])
+    }
+
+    @Test func scriptAnswerClosesTheAlertSheet() async throws {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.orderOut(nil) }
+        window.orderFront(nil)
+        let alert = NSAlert()
+        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: "Cancel")
+        var sheetResponse: NSApplication.ModalResponse?
+        var answers: [Bool] = []
+        let request = BrowserJavaScriptDialogRequest(kind: .confirm, message: "ok?", defaultText: nil) { accepted, _ in
+            answers.append(accepted)
+        }
+        request.alert = alert
+        alert.beginSheetModal(for: window) { response in
+            sheetResponse = response
+            request.answer(accepted: response == .alertFirstButtonReturn, text: nil)
+        }
+        for _ in 0..<100 where alert.window.sheetParent !== window {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+        try #require(alert.window.sheetParent === window, "the alert should be showing as a sheet")
+
+        request.answerFromAutomation(accepted: false, text: nil)
+        for _ in 0..<100 where sheetResponse == nil {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+
+        #expect(answers == [false])
+        #expect(sheetResponse == .alertSecondButtonReturn)
+        #expect(alert.window.sheetParent == nil)
+    }
+}
+
+/// `browser.navigate` and `browser.open_split` load the exact URL a script passes.
+/// The navigate path used the omnibar resolver, which sent data: and about: URLs to
+/// a Google search, so every data:-URL browser test waited on a search results page.
+@Suite struct BrowserAutomationURLResolutionTests {
+    @Test func keepsDataURLExactly() throws {
+        let input = "data:text/html;charset=utf-8,%3Cbutton%20id%3D'probe'%3EP%3C%2Fbutton%3E"
+
+        let resolved = try #require(resolveBrowserAutomationURL(input))
+
+        #expect(resolved.url.absoluteString == input)
+        #expect(!resolved.isSearch)
+    }
+
+    @Test func keepsAboutBlankAndAppSchemes() throws {
+        let blank = try #require(resolveBrowserAutomationURL(" about:blank \n"))
+        let mail = try #require(resolveBrowserAutomationURL("mailto:test@example.com"))
+
+        #expect(blank.url.absoluteString == "about:blank")
+        #expect(!blank.isSearch)
+        #expect(mail.url.absoluteString == "mailto:test@example.com")
+        #expect(!mail.isSearch)
+    }
+
+    @Test func resolvesHostLikeTextLikeTheOmnibar() throws {
+        let host = try #require(resolveBrowserAutomationURL("example.com:8443/admin"))
+        let local = try #require(resolveBrowserAutomationURL("localhost:3000"))
+
+        #expect(host.url == resolveBrowserNavigableURL("example.com:8443/admin"))
+        #expect(host.url.scheme == "https")
+        #expect(!host.isSearch)
+        #expect(local.url.absoluteString == "http://localhost:3000")
+        #expect(!local.isSearch)
+    }
+
+    @Test func searchesOnlyForSchemeLessText() throws {
+        let resolved = try #require(resolveBrowserAutomationURL("cmux probe words"))
+
+        #expect(resolved.isSearch)
+        let query = try #require(URLComponents(url: resolved.url, resolvingAgainstBaseURL: false)?.queryItems)
+        #expect(query.contains { $0.value == "cmux probe words" }, "search URL \(resolved.url) does not carry the text")
+    }
+
+    @Test func rejectsBlankInput() {
+        #expect(resolveBrowserAutomationURL("  \n\t ") == nil)
     }
 }
 

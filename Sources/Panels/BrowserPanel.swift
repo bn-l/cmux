@@ -15,12 +15,6 @@ import SQLite3
 import CryptoKit
 import Darwin
 import CmuxTerminal
-#if canImport(CommonCrypto)
-import CommonCrypto
-#endif
-#if canImport(Security)
-import Security
-#endif
 
 enum BrowserAddressBarFocusSelectionIntent: Equatable {
     case preserveFieldEditorSelection
@@ -559,6 +553,19 @@ enum BrowserLinkOpenSettings {
             }
         }
         return false
+    }
+
+    /// Whether a web link clicked in a Markdown panel opens in the cmux browser.
+    /// Like a terminal link, it goes to the system browser when the in-app
+    /// browser is disabled, an external-open rule matches it, or its host is
+    /// outside the embedded-browser host list.
+    static func markdownLinkOpensInCmuxBrowser(_ url: URL, defaults: UserDefaults = .standard) -> Bool {
+        guard BrowserAvailabilitySettings.isEnabled(defaults: defaults),
+              !shouldOpenExternally(url, defaults: defaults),
+              let host = BrowserInsecureHTTPSettings.normalizeHost(url.host ?? "") else {
+            return false
+        }
+        return hostMatchesWhitelist(host, defaults: defaults)
     }
 
     private static func normalizeWhitelistPattern(_ rawPattern: String) -> String? {
@@ -1856,760 +1863,6 @@ nonisolated enum BrowserWebViewLifecycleState: String {
     case closing
 }
 
-final class CmuxDiffViewerURLSchemeHandler: NSObject, WKURLSchemeHandler {
-    static let scheme = "cmux-diff-viewer"
-    static let shared = CmuxDiffViewerURLSchemeHandler()
-    static let maxRegisteredFiles = 1024
-
-    struct RegisteredFile {
-        let requestPath: String
-        let fileURL: URL
-        let mimeType: String
-    }
-
-    private struct Session {
-        let token: String
-        let filesByPath: [String: RegisteredFile]
-        let createdAt: Date
-    }
-
-    private final class SchemeTaskState: @unchecked Sendable {
-        let condition = NSCondition()
-        var isStopped = false
-        var callbacksInFlight = 0
-    }
-
-    private let lock = NSLock()
-    private var sessions: [String: Session] = [:]
-    private var activeSchemeTasks: [ObjectIdentifier: SchemeTaskState] = [:]
-    private let streamQueue = DispatchQueue(label: "com.manaflow.cmux.diff-viewer-stream", qos: .userInitiated)
-    // Branch picker routes shell out to the bundled CLI (git). Run them on a
-    // dedicated concurrent queue, NOT the serial file-serving streamQueue, so a
-    // slow/hung git invocation cannot stall restored diff-viewer file serving.
-    private let pickerQueue = DispatchQueue(
-        label: "com.manaflow.cmux.diff-viewer-picker",
-        qos: .userInitiated,
-        attributes: .concurrent
-    )
-    // Hard cap on a single bundled-CLI picker invocation before it is terminated.
-    private let pickerCommandTimeout: TimeInterval = 15
-    private let maxSessionAge: TimeInterval = 24 * 60 * 60
-    private let trustedRootURL = URL(fileURLWithPath: "/tmp", isDirectory: true)
-        .appendingPathComponent("cmux-diff-viewer-\(Darwin.getuid())", isDirectory: true)
-        .standardizedFileURL
-        .resolvingSymlinksInPath()
-
-    func register(token: String, files: [RegisteredFile], now: Date = Date()) throws {
-        guard Self.isValidToken(token) else {
-            throw NSError(domain: "CmuxDiffViewerURLSchemeHandler", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "Invalid diff viewer token"
-            ])
-        }
-        guard !files.isEmpty else {
-            throw NSError(domain: "CmuxDiffViewerURLSchemeHandler", code: 2, userInfo: [
-                NSLocalizedDescriptionKey: "Diff viewer allowlist is empty"
-            ])
-        }
-
-        var byPath: [String: RegisteredFile] = [:]
-        for file in files {
-            guard Self.isValidRequestPath(file.requestPath),
-                  Self.isAllowedMimeType(file.mimeType),
-                  Self.pathExtensionMatchesMimeType(path: file.requestPath, mimeType: file.mimeType) else {
-                throw NSError(domain: "CmuxDiffViewerURLSchemeHandler", code: 3, userInfo: [
-                    NSLocalizedDescriptionKey: "Invalid diff viewer allowlist entry"
-                ])
-            }
-
-            let standardizedURL = file.fileURL.standardizedFileURL.resolvingSymlinksInPath()
-            var isDirectory: ObjCBool = false
-            guard isTrustedDiffViewerFileURL(standardizedURL),
-                  FileManager.default.fileExists(atPath: standardizedURL.path, isDirectory: &isDirectory),
-                  !isDirectory.boolValue,
-                  FileManager.default.isReadableFile(atPath: standardizedURL.path) else {
-                throw NSError(domain: "CmuxDiffViewerURLSchemeHandler", code: 4, userInfo: [
-                    NSLocalizedDescriptionKey: "Diff viewer file is not readable"
-                ])
-            }
-            guard byPath[file.requestPath] == nil else {
-                throw NSError(domain: "CmuxDiffViewerURLSchemeHandler", code: 5, userInfo: [
-                    NSLocalizedDescriptionKey: "Duplicate diff viewer allowlist entry"
-                ])
-            }
-
-            byPath[file.requestPath] = RegisteredFile(
-                requestPath: file.requestPath,
-                fileURL: standardizedURL,
-                mimeType: file.mimeType
-            )
-        }
-
-        lock.lock()
-        pruneExpiredSessionsLocked(now: now)
-        sessions[token] = Session(token: token, filesByPath: byPath, createdAt: now)
-        lock.unlock()
-    }
-
-    /// Whether the token currently has a registered (or manifest-restorable)
-    /// session. Used to trust-gate native bridge calls from diff viewer pages.
-    func hasActiveSession(token: String, now: Date = Date()) -> Bool {
-        guard Self.isValidToken(token) else { return false }
-        lock.lock()
-        pruneExpiredSessionsLocked(now: now)
-        let isRegistered = sessions[token] != nil
-        lock.unlock()
-        if isRegistered {
-            return true
-        }
-        return registerFromManifest(token: token, now: now)
-    }
-
-    func registeredFile(for url: URL, now: Date = Date()) -> RegisteredFile? {
-        guard url.scheme == Self.scheme,
-              let token = url.host,
-              url.query == nil,
-              url.fragment == nil,
-              Self.isValidToken(token) else {
-            return nil
-        }
-        guard let requestPath = Self.requestPath(for: url) else {
-            return nil
-        }
-
-        lock.lock()
-        pruneExpiredSessionsLocked(now: now)
-        let hasSession = sessions[token] != nil
-        let file = sessions[token]?.filesByPath[requestPath]
-        lock.unlock()
-        if let file {
-            return file
-        }
-
-        // Miss on an active session: the on-disk manifest may have grown
-        // out-of-band since the session was cached. The branch picker's
-        // regenerate route runs the bundled CLI in a CHILD process, which writes
-        // the new page and appends it to `.manifest-<token>.json` without
-        // updating this handler's in-memory allowlist; the redirect then targets
-        // a path this cache has never seen. Reload the manifest from disk once
-        // and retry so freshly regenerated pages resolve instead of 404ing.
-        // (registerFromManifest takes the lock itself, so call it unlocked.)
-        guard hasSession, registerFromManifest(token: token, now: now) else {
-            return nil
-        }
-        lock.lock()
-        let refreshed = sessions[token]?.filesByPath[requestPath]
-        lock.unlock()
-        return refreshed
-    }
-
-    func webView(_ webView: WKWebView, start urlSchemeTask: WKURLSchemeTask) {
-        guard let requestURL = urlSchemeTask.request.url else {
-            urlSchemeTask.didFailWithError(NSError(domain: NSURLErrorDomain, code: NSURLErrorFileDoesNotExist))
-            return
-        }
-
-        // Mirror the HTTP server's branch picker routes so the picker works when
-        // a diff viewer surface is restored under the custom scheme (the local
-        // HTTP server is gone after an app restart). The token (request host)
-        // must have an active session before we run any git command.
-        if requestURL.scheme == Self.scheme,
-           let token = requestURL.host,
-           Self.isValidToken(token),
-           hasActiveSession(token: token) {
-            let path = (URLComponents(url: requestURL, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? requestURL.path)
-            if path == "/__cmux_diff_viewer_refs" {
-                handleDiffViewerRefsRoute(requestURL: requestURL, token: token, urlSchemeTask: urlSchemeTask)
-                return
-            }
-            if path == "/__cmux_diff_viewer_branch" {
-                handleDiffViewerBranchRoute(requestURL: requestURL, token: token, urlSchemeTask: urlSchemeTask)
-                return
-            }
-        }
-
-        guard let file = registeredFile(for: requestURL) else {
-            urlSchemeTask.didFailWithError(NSError(domain: NSURLErrorDomain, code: NSURLErrorFileDoesNotExist))
-            return
-        }
-
-        startStreamingFile(file, requestURL: requestURL, urlSchemeTask: urlSchemeTask)
-    }
-
-    private func diffViewerQueryItems(from url: URL) -> [String: String] {
-        var result: [String: String] = [:]
-        for item in URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [] {
-            if result[item.name] == nil {
-                result[item.name] = item.value ?? ""
-            }
-        }
-        return result
-    }
-
-    /// Path to the bundled `cmux` CLI used to run the headless picker commands.
-    private func bundledCLIURL() -> URL? {
-        if let env = ProcessInfo.processInfo.environment["CMUX_BUNDLED_CLI_PATH"],
-           !env.isEmpty,
-           FileManager.default.isExecutableFile(atPath: env) {
-            return URL(fileURLWithPath: env)
-        }
-        let candidate = Bundle.main.bundleURL
-            .appendingPathComponent("Contents/Resources/bin/cmux", isDirectory: false)
-        if FileManager.default.isExecutableFile(atPath: candidate.path) {
-            return candidate
-        }
-        return nil
-    }
-
-    /// Runs the bundled CLI with a hard timeout. The child is terminated (then
-    /// killed) if it exceeds `pickerCommandTimeout`, so a hung git invocation
-    /// cannot block the caller indefinitely. stdout is drained on a background
-    /// thread so a full pipe buffer cannot deadlock the wait. Returns nil on
-    /// launch failure or timeout.
-    private func runBundledDiffViewerCommand(_ arguments: [String]) -> (status: Int32, stdout: Data)? {
-        guard let cli = bundledCLIURL() else { return nil }
-        let process = Process()
-        process.executableURL = cli
-        process.arguments = arguments
-        let stdoutPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
-
-        // Drain stdout concurrently with the wait so the child can never block on
-        // a full pipe while we wait, and we still capture all output.
-        let drainQueue = DispatchQueue(label: "com.manaflow.cmux.diff-viewer-picker-drain")
-        var collected = Data()
-        let drainDone = DispatchSemaphore(value: 0)
-        let readHandle = stdoutPipe.fileHandleForReading
-        drainQueue.async {
-            collected = readHandle.readDataToEndOfFile()
-            drainDone.signal()
-        }
-
-        // Install the termination handler BEFORE run(): a cached refs request can
-        // exit almost immediately, and if the process terminated before the
-        // handler were attached the semaphore would never signal, leaving the
-        // timeout path waiting forever (hung request + leaked GCD worker).
-        let exited = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in exited.signal() }
-
-        do {
-            try process.run()
-        } catch {
-            readHandle.closeFile()
-            return nil
-        }
-
-        if exited.wait(timeout: .now() + pickerCommandTimeout) == .timedOut {
-            // Bounded wait elapsed: terminate, then hard-kill if it ignores SIGTERM.
-            process.terminate()
-            if exited.wait(timeout: .now() + 2) == .timedOut {
-                kill(process.processIdentifier, SIGKILL)
-                exited.wait()
-            }
-            _ = drainDone.wait(timeout: .now() + 1)
-            return nil
-        }
-
-        // Process exited within the bound; ensure stdout is fully drained.
-        drainDone.wait()
-        return (process.terminationStatus, collected)
-    }
-
-    private func handleDiffViewerRefsRoute(
-        requestURL: URL,
-        token: String,
-        urlSchemeTask: WKURLSchemeTask
-    ) {
-        // Register the task BEFORE dispatching the async CLI work so that if the
-        // user navigates away/closes while git runs, `stop` marks this task
-        // stopped and every later callback (failure or success) no-ops instead of
-        // touching a torn-down WKURLSchemeTask.
-        let taskID = ObjectIdentifier(urlSchemeTask as AnyObject)
-        let state = SchemeTaskState()
-        lock.lock()
-        activeSchemeTasks[taskID] = state
-        lock.unlock()
-
-        pickerQueue.async { [weak self] in
-            guard let self else { return }
-            let query = self.diffViewerQueryItems(from: requestURL)
-            guard let repo = query["repo"], !repo.isEmpty else {
-                self.failSchemeTask(taskID, urlSchemeTask, code: NSURLErrorBadURL)
-                return
-            }
-            // Thread the request token so the CLI binds refs enumeration to a
-            // session that actually owns this repo.
-            var args = ["__diff-viewer-refs", "--repo", repo, "--token", token]
-            if let base = query["base"], !base.isEmpty {
-                args += ["--base", base]
-            }
-            guard let result = self.runBundledDiffViewerCommand(args), result.status == 0 else {
-                self.failSchemeTask(taskID, urlSchemeTask, code: NSURLErrorCannotConnectToHost)
-                return
-            }
-            self.respondScheme(
-                urlSchemeTask: urlSchemeTask,
-                requestURL: requestURL,
-                statusCode: 200,
-                headers: [
-                    "Content-Type": "application/json; charset=utf-8",
-                    "Cache-Control": "no-store",
-                    "X-Content-Type-Options": "nosniff",
-                    "Cross-Origin-Resource-Policy": "same-origin"
-                ],
-                body: result.stdout
-            )
-        }
-    }
-
-    private func handleDiffViewerBranchRoute(
-        requestURL: URL,
-        token: String,
-        urlSchemeTask: WKURLSchemeTask
-    ) {
-        // Register the task BEFORE dispatching the async CLI work (see the refs
-        // route above) so a navigation-away/close during the bounded git call
-        // makes every later callback no-op instead of crashing on a torn-down
-        // task.
-        let taskID = ObjectIdentifier(urlSchemeTask as AnyObject)
-        let state = SchemeTaskState()
-        lock.lock()
-        activeSchemeTasks[taskID] = state
-        lock.unlock()
-
-        pickerQueue.async { [weak self] in
-            guard let self else { return }
-            let query = self.diffViewerQueryItems(from: requestURL)
-            guard let group = query["group"], !group.isEmpty,
-                  let repo = query["repo"], !repo.isEmpty,
-                  let base = query["base"], !base.isEmpty else {
-                self.failSchemeTask(taskID, urlSchemeTask, code: NSURLErrorBadURL)
-                return
-            }
-            // Thread the request token so the CLI binds regeneration to the
-            // session that owns this group.
-            let args = ["__diff-viewer-branch", "--group", group, "--repo", repo, "--base", base, "--token", token]
-            guard let result = self.runBundledDiffViewerCommand(args), result.status == 0,
-                  let viewerURLString = String(data: result.stdout, encoding: .utf8)?
-                      .trimmingCharacters(in: .whitespacesAndNewlines),
-                  !viewerURLString.isEmpty else {
-                self.failSchemeTask(taskID, urlSchemeTask, code: NSURLErrorCannotConnectToHost)
-                return
-            }
-            // Defense in depth: the produced viewer URL must be a custom-scheme
-            // URL whose host equals this request's token, so regeneration can
-            // never redirect the surface to another session's token.
-            guard let viewerURL = URL(string: viewerURLString),
-                  viewerURL.scheme == Self.scheme,
-                  viewerURL.host == token else {
-                self.failSchemeTask(taskID, urlSchemeTask, code: NSURLErrorBadServerResponse)
-                return
-            }
-            // WKURLSchemeTask cannot drive a top-level 302 the browser follows, so
-            // return a tiny redirect document that navigates to the new page. The
-            // frontend issues this as a navigation (window.location), so the new
-            // diff viewer page loads in place.
-            let metaEscaped = Self.htmlAttributeEscaped(viewerURLString)
-            let jsEscaped = viewerURLString
-                .replacingOccurrences(of: "\\", with: "\\\\")
-                .replacingOccurrences(of: "\"", with: "\\\"")
-            let html = """
-            <!doctype html><html><head><meta charset="utf-8">\
-            <meta http-equiv="refresh" content="0;url=\(metaEscaped)"></head>\
-            <body><script>window.location.replace("\(jsEscaped)");</script></body></html>
-            """
-            self.respondScheme(
-                urlSchemeTask: urlSchemeTask,
-                requestURL: requestURL,
-                statusCode: 200,
-                headers: [
-                    "Content-Type": "text/html; charset=utf-8",
-                    "Cache-Control": "no-store",
-                    "X-Content-Type-Options": "nosniff",
-                    "Cross-Origin-Resource-Policy": "same-origin"
-                ],
-                body: Data(html.utf8)
-            )
-        }
-    }
-
-    /// Responds to a scheme task that is ALREADY registered in
-    /// `activeSchemeTasks` (the caller registers it before dispatching the async
-    /// picker work). Every WebKit callback is routed through the guarded
-    /// `performSchemeTaskCallback`, so a task stopped/cancelled while the bundled
-    /// CLI ran is never touched.
-    private func respondScheme(
-        urlSchemeTask: WKURLSchemeTask,
-        requestURL: URL,
-        statusCode: Int,
-        headers: [String: String],
-        body: Data
-    ) {
-        let taskID = ObjectIdentifier(urlSchemeTask as AnyObject)
-
-        var responseHeaders = headers
-        responseHeaders["Content-Length"] = "\(body.count)"
-        let response = HTTPURLResponse(
-            url: requestURL,
-            statusCode: statusCode,
-            httpVersion: "HTTP/1.1",
-            headerFields: responseHeaders
-        ) ?? URLResponse(url: requestURL, mimeType: headers["Content-Type"], expectedContentLength: body.count, textEncodingName: "utf-8")
-
-        guard performSchemeTaskCallback(taskID, { urlSchemeTask.didReceive(response) }) else { return }
-        guard performSchemeTaskCallback(taskID, { urlSchemeTask.didReceive(body) }) else { return }
-        guard performSchemeTaskCallback(taskID, { urlSchemeTask.didFinish() }) else { return }
-        finishSchemeTask(taskID)
-    }
-
-    /// Fails an ALREADY-registered scheme task through the guarded callback path,
-    /// then clears it from `activeSchemeTasks`. A no-op if the task was already
-    /// stopped/cancelled, so a `didFailWithError` is never delivered to a task
-    /// WebKit already tore down.
-    private func failSchemeTask(
-        _ taskID: ObjectIdentifier,
-        _ urlSchemeTask: WKURLSchemeTask,
-        code: Int
-    ) {
-        _ = performSchemeTaskCallback(taskID, {
-            urlSchemeTask.didFailWithError(NSError(domain: NSURLErrorDomain, code: code))
-        })
-        finishSchemeTask(taskID)
-    }
-
-    func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) {
-        let taskID = ObjectIdentifier(urlSchemeTask as AnyObject)
-        stopSchemeTask(taskID)
-    }
-
-    static func registeredFile(from object: [String: Any]) -> RegisteredFile? {
-        guard let requestPath = object["request_path"] as? String,
-              let filePath = object["file_path"] as? String,
-              let mimeType = object["mime_type"] as? String else {
-            return nil
-        }
-        return RegisteredFile(
-            requestPath: requestPath,
-            fileURL: URL(fileURLWithPath: filePath, isDirectory: false),
-            mimeType: mimeType
-        )
-    }
-
-    /// Re-registers a diff viewer token from its on-disk manifest so the surface
-    /// can be served again after an app restart (the in-memory registry is lost,
-    /// but the manifest + files persist in the trusted diff viewer directory).
-    /// Returns `true` when the token is registered and ready to serve.
-    func registerFromManifest(token: String, now: Date = Date()) -> Bool {
-        guard let files = localManifestFiles(token: token) else { return false }
-        do {
-            try register(token: token, files: files, now: now)
-            return true
-        } catch {
-            return false
-        }
-    }
-
-    /// Loads the registered files for a token's on-disk manifest, or `nil` when
-    /// the manifest is missing, empty, or references remote patch entries
-    /// (`remote_url` / empty `file_path`) that the local-file scheme handler
-    /// cannot serve. Streamed remote PR diffs fall into the latter case.
-    private func localManifestFiles(token: String) -> [RegisteredFile]? {
-        guard Self.isValidToken(token) else { return nil }
-        let manifestURL = trustedRootURL.appendingPathComponent(".manifest-\(token).json", isDirectory: false)
-        guard let data = try? Data(contentsOf: manifestURL),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let fileObjects = object["files"] as? [[String: Any]],
-              !fileObjects.isEmpty else {
-            return nil
-        }
-        var files: [RegisteredFile] = []
-        for fileObject in fileObjects {
-            let filePath = fileObject["file_path"] as? String ?? ""
-            if fileObject["remote_url"] is String || filePath.isEmpty {
-                return nil
-            }
-            guard let file = Self.registeredFile(from: fileObject) else { return nil }
-            files.append(file)
-        }
-        return files
-    }
-
-    /// Whether a diff viewer surface can be restored through the custom scheme.
-    /// Requires a local-only manifest and an entry page that is neither a
-    /// pending placeholder nor a redirect stub. Pending pages poll a
-    /// deferred-load wait endpoint, and redirect pages bounce to the original
-    /// `http://127.0.0.1:<port>` URL; both only work against the local HTTP
-    /// server, which is gone after restart, so they would fail under the
-    /// custom scheme.
-    func diffViewerRestorable(token: String, requestPath: String) -> Bool {
-        guard let files = localManifestFiles(token: token),
-              let entry = files.first(where: { $0.requestPath == requestPath }),
-              let handle = try? FileHandle(forReadingFrom: entry.fileURL) else {
-            return false
-        }
-        defer { try? handle.close() }
-        let head = (try? handle.read(upToCount: 1024)) ?? Data()
-        if let text = String(data: head, encoding: .utf8),
-           text.contains("data-cmux-diff-pending=\"true\"") || text.contains("data-cmux-diff-redirect") {
-            return false
-        }
-        return true
-    }
-
-    /// Extracts the diff viewer `(token, requestPath)` from a live diff viewer
-    /// URL, accepting both the custom scheme (`cmux-diff-viewer://<token>/<path>`)
-    /// and the local HTTP server form (`http://127.0.0.1:<port>/<token>/<path>#cmux-diff-viewer`).
-    static func diffViewerComponents(from url: URL?) -> (token: String, requestPath: String)? {
-        guard let url else { return nil }
-        if url.scheme == scheme, let token = url.host, isValidToken(token) {
-            guard let requestPath = requestPath(for: url) else { return nil }
-            return (token, requestPath)
-        }
-        if (url.scheme == "http" || url.scheme == "https"),
-           url.host == "127.0.0.1",
-           url.fragment == Self.scheme {
-            let rawPath = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? url.path
-            let parts = rawPath.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
-            guard parts.count >= 2, isValidToken(parts[0]) else { return nil }
-            let requestPath = "/" + parts.dropFirst().joined(separator: "/")
-            guard isValidRequestPath(requestPath) else { return nil }
-            return (parts[0], requestPath)
-        }
-        return nil
-    }
-
-    /// Builds the app-owned custom-scheme URL used to restore a diff viewer
-    /// surface, decoupled from the local HTTP server. No fragment, so
-    /// `registeredFile(for:)` serves it.
-    static func diffViewerURL(token: String, requestPath: String) -> URL? {
-        guard isValidToken(token), isValidRequestPath(requestPath) else { return nil }
-        var components = URLComponents()
-        components.scheme = scheme
-        components.host = token
-        components.percentEncodedPath = requestPath
-        return components.url
-    }
-
-    /// Escapes a string for safe interpolation into a double-quoted HTML
-    /// attribute value (the meta-refresh `content` here). Covers the five XML
-    /// significant characters so a stray quote cannot break out of the attribute.
-    static func htmlAttributeEscaped(_ value: String) -> String {
-        var result = ""
-        result.reserveCapacity(value.count)
-        for character in value {
-            switch character {
-            case "&": result += "&amp;"
-            case "<": result += "&lt;"
-            case ">": result += "&gt;"
-            case "\"": result += "&quot;"
-            case "'": result += "&#39;"
-            default: result.append(character)
-            }
-        }
-        return result
-    }
-
-    static func isValidToken(_ token: String) -> Bool {
-        guard (16...80).contains(token.count) else { return false }
-        return token.unicodeScalars.allSatisfy { scalar in
-            CharacterSet.alphanumerics.contains(scalar) || scalar == "-"
-        }
-    }
-
-    static func isValidRequestPath(_ path: String) -> Bool {
-        guard path.hasPrefix("/"),
-              !path.contains("\\"),
-              !path.contains("//") else {
-            return false
-        }
-        let components = path.split(separator: "/", omittingEmptySubsequences: false).dropFirst()
-        guard !components.isEmpty else { return false }
-        return components.allSatisfy { component in
-            !component.isEmpty && component != "." && component != ".."
-        }
-    }
-
-    static func requestPath(for url: URL) -> String? {
-        let rawPath = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? url.path
-        let requestPath = rawPath.isEmpty ? "/" : rawPath
-        guard isValidRequestPath(requestPath) else { return nil }
-        return requestPath
-    }
-
-    private static func isAllowedMimeType(_ mimeType: String) -> Bool {
-        mimeType == "text/html" || mimeType == "text/javascript" || mimeType == "text/x-diff"
-    }
-
-    private static func pathExtensionMatchesMimeType(path: String, mimeType: String) -> Bool {
-        if mimeType == "text/html" {
-            return path.hasSuffix(".html")
-        }
-        if mimeType == "text/javascript" {
-            return path.hasSuffix(".mjs") || path.hasSuffix(".js")
-        }
-        if mimeType == "text/x-diff" {
-            return path.hasSuffix(".patch")
-        }
-        return false
-    }
-
-    private func startStreamingFile(
-        _ file: RegisteredFile,
-        requestURL: URL,
-        urlSchemeTask: WKURLSchemeTask
-    ) {
-        let taskID = ObjectIdentifier(urlSchemeTask as AnyObject)
-        let state = SchemeTaskState()
-        lock.lock()
-        activeSchemeTasks[taskID] = state
-        lock.unlock()
-
-        streamQueue.async { [weak self] in
-            guard let self else { return }
-            do {
-                let response = HTTPURLResponse(
-                    url: requestURL,
-                    statusCode: 200,
-                    httpVersion: "HTTP/1.1",
-                    headerFields: self.responseHeaders(for: file)
-                ) ?? URLResponse(
-                    url: requestURL,
-                    mimeType: file.mimeType,
-                    expectedContentLength: Self.fileSize(for: file.fileURL),
-                    textEncodingName: "utf-8"
-                )
-
-                guard self.performSchemeTaskCallback(taskID, {
-                    urlSchemeTask.didReceive(response)
-                }) else { return }
-
-                let handle = try FileHandle(forReadingFrom: file.fileURL)
-                defer {
-                    try? handle.close()
-                }
-
-                while self.isSchemeTaskActive(taskID) {
-                    let data = try handle.read(upToCount: 64 * 1024) ?? Data()
-                    if data.isEmpty {
-                        break
-                    }
-                    guard self.performSchemeTaskCallback(taskID, {
-                        urlSchemeTask.didReceive(data)
-                    }) else { return }
-                }
-
-                guard self.performSchemeTaskCallback(taskID, {
-                    urlSchemeTask.didFinish()
-                }) else { return }
-                self.finishSchemeTask(taskID)
-            } catch {
-                guard self.performSchemeTaskCallback(taskID, {
-                    urlSchemeTask.didFailWithError(error)
-                }) else { return }
-                self.finishSchemeTask(taskID)
-            }
-        }
-    }
-
-    private func isSchemeTaskActive(_ taskID: ObjectIdentifier) -> Bool {
-        lock.lock()
-        let state = activeSchemeTasks[taskID]
-        lock.unlock()
-        guard let state else { return false }
-
-        state.condition.lock()
-        let active = !state.isStopped
-        state.condition.unlock()
-        return active
-    }
-
-    private func performSchemeTaskCallback(_ taskID: ObjectIdentifier, _ callback: () -> Void) -> Bool {
-        lock.lock()
-        let state = activeSchemeTasks[taskID]
-        lock.unlock()
-        guard let state else { return false }
-
-        state.condition.lock()
-        guard !state.isStopped else {
-            state.condition.unlock()
-            return false
-        }
-        state.callbacksInFlight += 1
-        state.condition.unlock()
-
-        callback()
-
-        state.condition.lock()
-        state.callbacksInFlight -= 1
-        if state.callbacksInFlight == 0 {
-            state.condition.broadcast()
-        }
-        let active = !state.isStopped
-        state.condition.unlock()
-        return active
-    }
-
-    private func finishSchemeTask(_ taskID: ObjectIdentifier) {
-        stopSchemeTask(taskID)
-    }
-
-    private func stopSchemeTask(_ taskID: ObjectIdentifier) {
-        lock.lock()
-        let state = activeSchemeTasks.removeValue(forKey: taskID)
-        lock.unlock()
-        guard let state else { return }
-
-        state.condition.lock()
-        state.isStopped = true
-        while state.callbacksInFlight > 0 {
-            state.condition.wait()
-        }
-        state.condition.unlock()
-    }
-
-    private static func fileSize(for url: URL) -> Int {
-        guard let values = try? url.resourceValues(forKeys: [.fileSizeKey]),
-              let fileSize = values.fileSize else {
-            return -1
-        }
-        return fileSize
-    }
-
-    private func isTrustedDiffViewerFileURL(_ url: URL) -> Bool {
-        let rootPath = trustedRootURL.path
-        return url.isFileURL && url.path.hasPrefix(rootPath + "/")
-    }
-
-    private func pruneExpiredSessionsLocked(now: Date) {
-        sessions = sessions.filter { _, session in
-            now.timeIntervalSince(session.createdAt) <= maxSessionAge
-        }
-    }
-
-    private func responseHeaders(for file: RegisteredFile) -> [String: String] {
-        var headers = [
-            "Content-Type": "\(file.mimeType); charset=utf-8",
-            "Cache-Control": "no-store",
-            "X-Content-Type-Options": "nosniff",
-            "Cross-Origin-Resource-Policy": "same-origin"
-        ]
-        if file.mimeType == "text/html" {
-            headers["Content-Security-Policy"] = [
-                "default-src 'none'",
-                "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
-                "style-src 'unsafe-inline'",
-                "img-src 'self' data:",
-                "connect-src 'self'",
-                "font-src 'none'",
-                "object-src 'none'",
-                "base-uri 'none'",
-                "form-action 'none'"
-            ].joined(separator: "; ")
-        }
-        return headers
-    }
-}
 
 /// Observable state for browser find-in-page. Mirrors `TerminalSurface.SearchState`.
 @MainActor
@@ -2693,45 +1946,6 @@ final class BrowserPanel: Panel, ObservableObject {
     })()
     """
 
-    static let dialogTelemetryHookBootstrapScriptSource = """
-    (() => {
-      if (window.__cmuxDialogHooksInstalled) return true;
-      window.__cmuxDialogHooksInstalled = true;
-
-      window.__cmuxDialogQueue = window.__cmuxDialogQueue || [];
-      window.__cmuxDialogDefaults = window.__cmuxDialogDefaults || { confirm: false, prompt: null };
-      const __pushDialog = (type, message, defaultText) => {
-        window.__cmuxDialogQueue.push({
-          type,
-          message: String(message || ''),
-          default_text: defaultText == null ? null : String(defaultText),
-          timestamp_ms: Date.now()
-        });
-        if (window.__cmuxDialogQueue.length > 128) {
-          window.__cmuxDialogQueue.splice(0, window.__cmuxDialogQueue.length - 128);
-        }
-      };
-
-      window.alert = function(message) {
-        __pushDialog('alert', message, null);
-      };
-      window.confirm = function(message) {
-        __pushDialog('confirm', message, null);
-        return !!window.__cmuxDialogDefaults.confirm;
-      };
-      window.prompt = function(message, defaultValue) {
-        __pushDialog('prompt', message, defaultValue == null ? null : defaultValue);
-        const v = window.__cmuxDialogDefaults.prompt;
-        if (v === null || v === undefined) {
-          return defaultValue == null ? '' : String(defaultValue);
-        }
-        return String(v);
-      };
-
-      return true;
-    })()
-    """
-
     let id: UUID
     let stableSurfaceIdentity = PanelStableSurfaceIdentity()
     let panelType: PanelType = .browser
@@ -2743,8 +1957,8 @@ final class BrowserPanel: Panel, ObservableObject {
     @Published private(set) var historyStore: BrowserHistoryStore
 
     /// The underlying web view
-    private(set) var webView: WKWebView
-    private var websiteDataStore: WKWebsiteDataStore
+    var webView: WKWebView
+    var websiteDataStore: WKWebsiteDataStore
     var webViewDidRequestClose: (() -> Void)?
 
     /// Monotonic identity for the current WKWebView instance.
@@ -2820,8 +2034,14 @@ final class BrowserPanel: Panel, ObservableObject {
     private struct PendingInteractiveBrowserPrompt {
         let present: (NSWindow, @escaping () -> Void) -> Void
         let cancel: () -> Void
+        /// The alert this prompt will show, so an answer given before it is shown
+        /// can drop it from the queue.
+        var alert: NSAlert? = nil
     }
     private var pendingInteractiveBrowserPrompts: [PendingInteractiveBrowserPrompt] = []
+    /// The page's alert()/confirm()/prompt() dialogs still waiting for an answer,
+    /// oldest first; browser.dialog.accept/dismiss answers them.
+    private var pendingJavaScriptDialogs: [BrowserJavaScriptDialogRequest] = []
     private var isPresentingPendingInteractiveBrowserPrompt = false
     private var isWebViewVisibleInUI: Bool = false
     var isClosingWebViewLifecycle: Bool = false
@@ -3574,7 +2794,7 @@ final class BrowserPanel: Panel, ObservableObject {
         // Review-comment persistence + TextBox attach for diff viewer pages.
         // The handler itself rejects every frame that is not a registered diff
         // viewer session, so installing it on all browser webviews is safe.
-        DiffCommentsBridge.installIfNeeded(on: configuration.userContentController)
+        DiffSidecarBridge.installViewerBridges(on: configuration.userContentController)
 
         // Enable developer extras (DevTools)
         configuration.preferences.setValue(true, forKey: "developerExtrasEnabled")
@@ -3729,27 +2949,26 @@ final class BrowserPanel: Panel, ObservableObject {
         navigationDelegate.didClearPDFDocument = { [weak self] in
             MainActor.assumeIsolated { self?.clearRenderedPDFDocument() }
         }
-
-        navigationDelegate.didStartProvisionalNavigation = { [weak self] webView in
+        navigationDelegate.didStartProvisionalNavigation = { [weak self] webView, navigation in
             MainActor.assumeIsolated {
                 guard let self, self.isCurrentWebView(webView, instanceID: boundWebViewInstanceID) else { return }
+                (webView as? CmuxWebView)?.diffViewerNavigationDidStart(navigation)
                 self.isMainFrameProvisionalNavigationActive = true
                 self.refreshBackgroundAppearance()
                 self.applyMuteState(to: webView, reason: "navigationStart")
             }
         }
-        navigationDelegate.didCommit = { [weak self] webView in
+        navigationDelegate.didCommit = { [weak self] webView, navigation in
             MainActor.assumeIsolated {
                 guard let self, self.isCurrentWebView(webView, instanceID: boundWebViewInstanceID) else { return }
+                (webView as? CmuxWebView)?.diffViewerNavigationDidCommit(navigation)
                 self.isMainFrameProvisionalNavigationActive = false
-                // An about:blank commit is WebKit's placeholder document, not
-                // content; leaving the flag false keeps the restore-stall
-                // detector armed so a restore that dead-ends there retries.
+                // An about:blank placeholder leaves the restore-stall detector armed.
                 if !Self.isAboutBlankURL(webView.url) {
                     self.hasCommittedDocumentSinceWebViewReplacement = true
                 }
-                // Reset playback tracking only once the new top-level document has
-                // actually replaced the old one. Resetting earlier (on provisional
+                // Reset playback tracking only once the new top-level document has replaced
+                // the old one. Resetting earlier (on provisional
                 // start) would drop a still-playing page's frames if the
                 // navigation then fails or is canceled, letting a playing pane be
                 // discarded. didCommit does not fire for same-document (pushState)
@@ -3808,6 +3027,7 @@ final class BrowserPanel: Panel, ObservableObject {
         navigationDelegate.didCancelProvisionalNavigation = { [weak self] webView, cancelledNavigation in
             MainActor.assumeIsolated {
                 guard let self, self.isCurrentWebView(webView, instanceID: boundWebViewInstanceID) else { return }
+                (webView as? CmuxWebView)?.diffViewerNavigationDidCancel(cancelledNavigation)
                 let isRestoreBookkeepingNavigation = self.isDiscardRestoreBookkeepingNavigation(cancelledNavigation)
                 self.isMainFrameProvisionalNavigationActive = false
                 if isRestoreBookkeepingNavigation {
@@ -3892,7 +3112,14 @@ final class BrowserPanel: Panel, ObservableObject {
             BrowserToolbarAccessorySpacingDebugSettings.key: BrowserToolbarAccessorySpacingDebugSettings.defaultSpacing,
             BrowserProfilePopoverDebugSettings.horizontalPaddingKey: BrowserProfilePopoverDebugSettings.defaultHorizontalPadding,
             BrowserProfilePopoverDebugSettings.verticalPaddingKey: BrowserProfilePopoverDebugSettings.defaultVerticalPadding,
-            BrowserThemeSettings.modeKey: BrowserThemeSettings.defaultMode.rawValue,
+            // The theme mode deliberately has no registered fallback. Registration
+            // writes into the process-wide registration domain, which every
+            // `UserDefaults` reads through, so the mode key would always resolve to
+            // a value and `BrowserThemeSettings.mode(defaults:)` could no longer tell
+            // "never chosen" from "chosen as system" — which is what lets it migrate
+            // the legacy `browserForcedDarkModeEnabled` toggle. The accessor already
+            // falls back to `defaultMode`, and the SwiftUI binding carries its own
+            // default, so nothing needs the registered value.
         ])
 
         let resolvedThemeMode = BrowserThemeSettings.mode(defaults: defaults)
@@ -4156,6 +3383,9 @@ final class BrowserPanel: Panel, ObservableObject {
             }
             self.presentBrowserAlert(alert, in: webView, completion: completion, cancel: cancel)
         }
+        browserUIDelegate.registerJavaScriptDialog = { [weak self] request in
+            self?.registerJavaScriptDialog(request)
+        }
         browserUIDelegate.openPopup = { [weak self] configuration, windowFeatures in
             self?.createFloatingPopup(configuration: configuration, windowFeatures: windowFeatures)
         }
@@ -4172,7 +3402,6 @@ final class BrowserPanel: Panel, ObservableObject {
         installDetachedDeveloperToolsWindowCloseObserver()
         installHiddenWebViewDiscardPolicyObserver()
         applyBrowserThemeModeIfNeeded()
-        ReactGrabScriptLoader.prefetch()
         insecureHTTPAlertWindowProvider = { [weak self] in
             if let self, let window = browserInteractiveModalHostWindow(for: self.webView) {
                 return window
@@ -4184,6 +3413,10 @@ final class BrowserPanel: Panel, ObservableObject {
             hiddenWebViewDiscardManager.updateRestoredSessionRenderIntent(nil)
             currentURL = initialRequest.url
             shouldRenderWebView = renderInitialNavigation
+            // A panel born with a URL is never `.newTab`: seed the state here
+            // because the deferred path returns without a visibility or
+            // navigation transition to refresh it later.
+            refreshWebViewLifecycleState()
             guard renderInitialNavigation else { return }
             if let url = initialRequest.url,
                insecureHTTPBypassHostOnce == nil,
@@ -4203,6 +3436,10 @@ final class BrowserPanel: Panel, ObservableObject {
             hiddenWebViewDiscardManager.updateRestoredSessionRenderIntent(nil)
             currentURL = url
             shouldRenderWebView = renderInitialNavigation
+            // A panel born with a URL is never `.newTab`: seed the state here
+            // because the deferred path returns without a visibility or
+            // navigation transition to refresh it later.
+            refreshWebViewLifecycleState()
             guard renderInitialNavigation else { return }
             if adoptedPrewarmedWebView {
                 // Already navigated while hidden; record for recovery paths.
@@ -4299,7 +3536,8 @@ final class BrowserPanel: Panel, ObservableObject {
                         didFinish()
                     }
                 },
-                cancel: cancel
+                cancel: cancel,
+                alert: alert
             )
         )
 
@@ -4309,6 +3547,40 @@ final class BrowserPanel: Panel, ObservableObject {
             "pending=\(pendingInteractiveBrowserPrompts.count)"
         )
 #endif
+    }
+
+    private func registerJavaScriptDialog(_ request: BrowserJavaScriptDialogRequest) {
+        pendingJavaScriptDialogs.removeAll { $0.isAnswered }
+        pendingJavaScriptDialogs.append(request)
+#if DEBUG
+        cmuxDebugLog(
+            "browser.jsDialog.register panel=\(id.uuidString.prefix(5)) " +
+            "kind=\(request.kind.rawValue) pending=\(pendingJavaScriptDialogs.count)"
+        )
+#endif
+    }
+
+    /// Answers the oldest page dialog still waiting (browser.dialog.accept/dismiss)
+    /// and closes its alert, or drops it from the prompt queue if it was not shown
+    /// yet. Returns nil when no page dialog is waiting.
+    func answerOldestJavaScriptDialog(
+        accept: Bool,
+        text: String?
+    ) -> (kind: String, message: String, remaining: Int)? {
+        pendingJavaScriptDialogs.removeAll { $0.isAnswered }
+        guard !pendingJavaScriptDialogs.isEmpty else { return nil }
+        let request = pendingJavaScriptDialogs.removeFirst()
+        if let alert = request.alert {
+            pendingInteractiveBrowserPrompts.removeAll { $0.alert === alert }
+        }
+        request.answerFromAutomation(accepted: accept, text: text)
+#if DEBUG
+        cmuxDebugLog(
+            "browser.jsDialog.answer panel=\(id.uuidString.prefix(5)) kind=\(request.kind.rawValue) " +
+            "accept=\(accept ? 1 : 0) remaining=\(pendingJavaScriptDialogs.count)"
+        )
+#endif
+        return (request.kind.rawValue, request.message, pendingJavaScriptDialogs.count)
     }
 
     private func drainPendingInteractiveBrowserPromptsIfPossible(reason: String) {
@@ -4729,13 +4001,16 @@ final class BrowserPanel: Panel, ObservableObject {
     }
 
     func restoreSessionSnapshot(_ snapshot: SessionBrowserPanelSnapshot) {
-        // Diff viewer surfaces re-register their token from the on-disk manifest
-        // and navigate via the app-owned custom scheme, so they restore even
-        // though the local HTTP server that originally served them is gone.
+        // Diff viewer surfaces navigate via the app-owned custom scheme, so they
+        // restore even though the original local HTTP server is gone. Manifest
+        // preparation is detached from the main actor; the scheme request also
+        // awaits the same deduplicated loader if it reaches the handler first.
         if let token = snapshot.diffViewerToken,
            let requestPath = snapshot.diffViewerRequestPath,
-           CmuxDiffViewerURLSchemeHandler.shared.registerFromManifest(token: token),
            let diffURL = CmuxDiffViewerURLSchemeHandler.diffViewerURL(token: token, requestPath: requestPath) {
+            Task { @MainActor in
+                _ = await CmuxDiffViewerURLSchemeHandler.shared.registerFromManifest(token: token)
+            }
             hiddenWebViewDiscardManager.updateRestoredSessionRenderIntent(snapshot.shouldRenderWebView)
             setMuted(snapshot.isMuted)
             setOmnibarVisible(snapshot.omnibarVisible ?? false)
@@ -4793,9 +4068,9 @@ final class BrowserPanel: Panel, ObservableObject {
 
     func shouldPersistSessionSnapshot() -> Bool {
         // Diff viewer surfaces are otherwise treated as temporary. Persist them
-        // only when they can actually be restored via the custom scheme (a
-        // local-only, non-pending manifest); otherwise persisting would leave a
-        // blank panel on restart with no URL to fall back to.
+        // only when the off-main session preparation cache classified this exact
+        // path as local and non-pending. This cache-only query keeps session
+        // snapshotting free of filesystem reads and JSON parsing.
         if let components = diffViewerSessionComponents() {
             return CmuxDiffViewerURLSchemeHandler.shared.diffViewerRestorable(
                 token: components.token,
@@ -4841,7 +4116,7 @@ final class BrowserPanel: Panel, ObservableObject {
     /// replaced, so a discarded/closed pane never shows a stale
     /// speaker/mic/camera glyph; the next `setupObservers` re-seeds the flags
     /// from the fresh web view.
-    private func detachWebViewObservers() {
+    func detachWebViewObservers() {
         webViewObservers.removeAll()
         resetMediaPlaybackTracking()
         setMediaActivity(isUsingMicrophone: false, isUsingCamera: false, reason: "media_capture_changed")
@@ -5850,6 +5125,21 @@ final class BrowserPanel: Panel, ObservableObject {
         resolveBrowserNavigableURL(input)
     }
 
+    /// Navigates to URL text a script sent through the socket (`browser.navigate`,
+    /// v1 `navigate`), resolved by `resolveBrowserAutomationURL`. A cmux-diff-viewer
+    /// URL loads only when its session is registered. Returns false when nothing
+    /// was loaded.
+    @discardableResult
+    func navigateAutomation(_ input: String) -> Bool {
+        guard let target = resolveBrowserAutomationURL(input) else { return false }
+        if target.url.scheme == CmuxDiffViewerURLSchemeHandler.scheme,
+           !CmuxDiffViewerURLSchemeHandler.shared.allowsNavigation(to: target.url) {
+            return false
+        }
+        navigate(to: target.url, recordTypedNavigation: !target.isSearch)
+        return true
+    }
+
     private func shouldBlockInsecureHTTPNavigation(to url: URL) -> Bool {
         if consumeOneTimeInsecureHTTPBypassIfNeeded(for: url) {
             return false
@@ -6197,6 +5487,30 @@ func resolveBrowserNavigableURL(_ input: String) -> URL? {
     }
 
     return nil
+}
+
+/// Resolves the URL text a script passes to `browser.open_split` or `browser.navigate`.
+///
+/// Scripts pass exact URLs. The omnibar resolver (`resolveBrowserNavigableURL`) loads
+/// only web and file URLs and turns any other scheme into a web search, so
+/// `browser.navigate data:text/html,...` used to search Google for the data URL.
+/// Here any input with a real scheme stays that URL: about:blank, data: documents,
+/// the cmux-diff-viewer:// scheme, and app deep links (mailto:, xcode://) that the
+/// navigation delegate hands to their app. Only scheme-less text that isn't
+/// host-like becomes a search. Returns nil when no search URL can be built either.
+func resolveBrowserAutomationURL(_ input: String) -> (url: URL, isSearch: Bool)? {
+    let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    if let navigable = resolveBrowserNavigableURL(trimmed) {
+        return (navigable, false)
+    }
+    if let parsed = URL(string: trimmed), parsed.scheme != nil {
+        return (parsed, false)
+    }
+    guard let search = BrowserSearchSettingsStore().currentConfiguration.searchURL(query: trimmed) else {
+        return nil
+    }
+    return (search, true)
 }
 
 private func browserDottedHostWithPortCandidate(_ input: String, schemeCandidate: String) -> Bool {
@@ -7136,7 +6450,49 @@ extension BrowserPanel {
 
     // MARK: - Find in Page
 
+    /// Whether the current page is a ready diff viewer app. The diff viewer
+    /// virtualizes rows, so the generic in-page find script cannot see most
+    /// of the diff; find-family shortcuts are forwarded to the app instead.
+    var isDiffViewerFindOwner: Bool {
+        (webView as? CmuxWebView)?.isDiffViewerFindOwner == true
+    }
+
+    private func performDiffViewerFindActionOrFallback(
+        _ action: CmuxWebView.DiffViewerFindAction,
+        fallback: @escaping @MainActor () -> Void
+    ) {
+        guard let cmuxWebView = webView as? CmuxWebView else {
+            fallback()
+            return
+        }
+        cmuxWebView.performDiffViewerFindAction(action, fallback: fallback)
+    }
+
     func startFind() {
+        performDiffViewerFindActionOrFallback(.open) { [weak self] in
+            self?.presentNativeFindBar()
+        }
+    }
+
+    func findNext() {
+        performDiffViewerFindActionOrFallback(.next) { [weak self] in
+            self?.performNativeFindNext()
+        }
+    }
+
+    func findPrevious() {
+        performDiffViewerFindActionOrFallback(.previous) { [weak self] in
+            self?.performNativeFindPrevious()
+        }
+    }
+
+    func hideFind() {
+        performDiffViewerFindActionOrFallback(.close) { [weak self] in
+            self?.hideNativeFind()
+        }
+    }
+
+    private func presentNativeFindBar() {
         clearBrowserFocusMode(reason: "startFind")
         preferredFocusIntent = .findField
         let created = searchState == nil
@@ -7179,21 +6535,21 @@ extension BrowserPanel {
         NotificationCenter.default.post(name: .browserSearchFocus, object: id, userInfo: [FindFocusNotificationKey.selectAll: selectAll])
     }
 
-    func findNext() {
+    private func performNativeFindNext() {
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.applyFindMatchCount(await self.findService.next())
         }
     }
 
-    func findPrevious() {
+    private func performNativeFindPrevious() {
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.applyFindMatchCount(await self.findService.previous())
         }
     }
 
-    func hideFind() {
+    private func hideNativeFind() {
         let shouldRestoreWebViewFocus = searchState != nil && preferredFocusIntent == .findField
         invalidateSearchFocusRequests(reason: "hideFind")
         searchState = nil
@@ -7973,7 +7329,9 @@ private extension BrowserPanel {
 }
 
 extension BrowserPanel {
-    func hideBrowserPortalView(source: String) {
+    /// - Parameter restorableOnReselect: The tab was deselected; selecting it again
+    ///   shows the browser through `restoreBrowserPortalViewAfterTabReselect`.
+    func hideBrowserPortalView(source: String, restorableOnReselect: Bool = false) {
         noteWebViewVisibility(
             false,
             reason: "portal.\(source)",
@@ -7981,8 +7339,16 @@ extension BrowserPanel {
         )
         BrowserWindowPortalRegistry.hide(
             webView: webView,
-            source: source
+            source: source,
+            restorableOnReselect: restorableOnReselect
         )
+    }
+
+    /// Shows this browser again if its tab was deselected and is now selected before
+    /// SwiftUI rendered either change.
+    func restoreBrowserPortalViewAfterTabReselect(source: String) {
+        guard BrowserWindowPortalRegistry.restoreHiddenByTabDeselect(webView: webView, source: source) else { return }
+        noteWebViewVisibility(true, reason: "portal.\(source)")
     }
 }
 
@@ -8340,10 +7706,66 @@ class BrowserDownloadDelegate: NSObject, WKDownloadDelegate {
     }
 }
 
+// MARK: - Page dialogs
+
+/// A page's alert()/confirm()/prompt() waiting for an answer. The person answers
+/// through its alert; a script answers through browser.dialog.accept/dismiss
+/// (`answerFromAutomation`), which also closes the alert. The first answer wins.
+final class BrowserJavaScriptDialogRequest {
+    enum Kind: String {
+        case alert
+        case confirm
+        case prompt
+    }
+
+    let kind: Kind
+    let message: String
+    let defaultText: String?
+    /// The alert showing (or queued to show) this dialog.
+    weak var alert: NSAlert?
+    private(set) var isAnswered = false
+    private let complete: (_ accepted: Bool, _ text: String?) -> Void
+
+    init(
+        kind: Kind,
+        message: String,
+        defaultText: String?,
+        complete: @escaping (_ accepted: Bool, _ text: String?) -> Void
+    ) {
+        self.kind = kind
+        self.message = message
+        self.defaultText = defaultText
+        self.complete = complete
+    }
+
+    /// Hands the answer to WebKit once; later answers are ignored.
+    func answer(accepted: Bool, text: String?) {
+        guard !isAnswered else { return }
+        isAnswered = true
+        complete(accepted, text)
+    }
+
+    /// Answers for a script, then closes the alert if it is showing. Closing it
+    /// runs the alert's own completion, which finds the dialog already answered.
+    func answerFromAutomation(accepted: Bool, text: String?) {
+        guard !isAnswered else { return }
+        answer(accepted: accepted, text: text)
+        guard let alert else { return }
+        let response: NSApplication.ModalResponse = accepted ? .alertFirstButtonReturn : .alertSecondButtonReturn
+        if let sheetParent = alert.window.sheetParent {
+            sheetParent.endSheet(alert.window, returnCode: response)
+        } else if NSApp.modalWindow === alert.window {
+            NSApp.stopModal(withCode: response)
+        }
+    }
+}
+
 // MARK: - UI Delegate
 
 private class BrowserUIDelegate: BrowserPDFPreviewActionUIDelegate {
     var openInNewTab: ((URL) -> Void)?
+    /// Records each page dialog so a script can answer it (browser.dialog.*).
+    var registerJavaScriptDialog: ((BrowserJavaScriptDialogRequest) -> Void)?
     var requestNavigation: ((URLRequest, BrowserInsecureHTTPNavigationIntent) -> Void)?; var recordPDFPrintIntent: ((URLRequest, WKFrameInfo?) -> Void)?
     var presentAlert: BrowserAlertPresenter = browserPresentAlert
     var openPopup: ((WKWebViewConfiguration, WKWindowFeatures) -> WKWebView?)?
@@ -8527,11 +7949,16 @@ private class BrowserUIDelegate: BrowserPDFPreviewActionUIDelegate {
         alert.messageText = javaScriptDialogTitle(for: webView)
         alert.informativeText = message
         alert.addButton(withTitle: String(localized: "common.ok", defaultValue: "OK"))
+        let request = BrowserJavaScriptDialogRequest(kind: .alert, message: message, defaultText: nil) { _, _ in
+            completionHandler()
+        }
+        request.alert = alert
+        registerJavaScriptDialog?(request)
         presentDialog(
             alert,
             for: webView,
-            completion: { _ in completionHandler() },
-            cancel: completionHandler
+            completion: { _ in request.answer(accepted: true, text: nil) },
+            cancel: { request.answer(accepted: false, text: nil) }
         )
     }
 
@@ -8547,14 +7974,19 @@ private class BrowserUIDelegate: BrowserPDFPreviewActionUIDelegate {
         alert.informativeText = message
         alert.addButton(withTitle: String(localized: "common.ok", defaultValue: "OK"))
         alert.addButton(withTitle: String(localized: "common.cancel", defaultValue: "Cancel"))
+        let request = BrowserJavaScriptDialogRequest(kind: .confirm, message: message, defaultText: nil) { accepted, _ in
+            completionHandler(accepted)
+        }
+        request.alert = alert
+        registerJavaScriptDialog?(request)
         presentDialog(
             alert,
             for: webView,
             completion: { response in
-                completionHandler(response == .alertFirstButtonReturn)
+                request.answer(accepted: response == .alertFirstButtonReturn, text: nil)
             },
             cancel: {
-                completionHandler(false)
+                request.answer(accepted: false, text: nil)
             }
         )
     }
@@ -8578,18 +8010,20 @@ private class BrowserUIDelegate: BrowserPDFPreviewActionUIDelegate {
         field.stringValue = defaultText ?? ""
         alert.accessoryView = field
 
+        // A script's accept without text answers with the default, as OK would.
+        let request = BrowserJavaScriptDialogRequest(kind: .prompt, message: prompt, defaultText: defaultText) { accepted, text in
+            completionHandler(accepted ? (text ?? defaultText ?? "") : nil)
+        }
+        request.alert = alert
+        registerJavaScriptDialog?(request)
         presentDialog(
             alert,
             for: webView,
             completion: { response in
-                if response == .alertFirstButtonReturn {
-                    completionHandler(field.stringValue)
-                } else {
-                    completionHandler(nil)
-                }
+                request.answer(accepted: response == .alertFirstButtonReturn, text: field.stringValue)
             },
             cancel: {
-                completionHandler(nil)
+                request.answer(accepted: false, text: nil)
             }
         )
     }
@@ -8784,310 +8218,6 @@ enum BrowserImportPlanResolver {
     }
 }
 
-#if canImport(CommonCrypto) && canImport(Security)
-private struct ChromiumCookieKeychainItem: Hashable {
-    let service: String
-    let account: String
-}
-
-private final class ChromiumCookieDecryptor {
-    private enum KeychainLookupResult {
-        case success(Data)
-        case failure(OSStatus)
-    }
-
-    enum FailureReason {
-        case keychain(OSStatus)
-        case itemNotFound
-        case unreadableSecret
-        case decrypt
-        case unsupportedFormat
-    }
-
-    private let browser: InstalledBrowserCandidate
-    private var cachedKeychainItem: ChromiumCookieKeychainItem?
-    private var cachedPasswordData: Data?
-    private var attemptedLookup = false
-    private(set) var lastFailureReason: FailureReason?
-
-    init(browser: InstalledBrowserCandidate) {
-        self.browser = browser
-    }
-
-    var resolvedKeychainItemName: String? {
-        cachedKeychainItem?.service
-    }
-
-    func decryptCookieValue(encryptedValue: Data, host: String) -> String? {
-        guard let versionPrefix = chromiumVersionPrefix(in: encryptedValue) else {
-            lastFailureReason = .unsupportedFormat
-            return nil
-        }
-
-        guard let passwordData = passwordData() else {
-            return nil
-        }
-
-        let ciphertext = encryptedValue.dropFirst(versionPrefix.count)
-        guard let key = deriveKey(from: passwordData),
-              let plaintext = decrypt(ciphertext: Data(ciphertext), key: key),
-              let cookieValue = decodePlaintext(plaintext, host: host) else {
-            lastFailureReason = .decrypt
-            return nil
-        }
-
-        lastFailureReason = nil
-        return cookieValue
-    }
-
-    func warningMessage(browserName: String, skippedCount: Int) -> String? {
-        guard skippedCount > 0, let failure = lastFailureReason else { return nil }
-        switch failure {
-        case .keychain, .itemNotFound, .unreadableSecret:
-            let itemName = resolvedKeychainItemName ?? suggestedKeychainItems().first?.service ?? "\(browserName) Storage Key"
-            return String(
-                format: String(
-                    localized: "browser.import.warning.keychainDecryptFailed",
-                    defaultValue: "Skipped %ld encrypted %@ cookies because %@ could not be unlocked from Keychain."
-                ),
-                skippedCount,
-                browserName,
-                itemName
-            )
-        case .decrypt, .unsupportedFormat:
-            return String(
-                format: String(
-                    localized: "browser.import.warning.encryptedCookiesSkipped",
-                    defaultValue: "Skipped %ld encrypted cookies that require Keychain decryption."
-                ),
-                skippedCount
-            )
-        }
-    }
-
-    private func passwordData() -> Data? {
-        if let cachedPasswordData {
-            return cachedPasswordData
-        }
-        guard !attemptedLookup else {
-            return nil
-        }
-        attemptedLookup = true
-
-        for item in suggestedKeychainItems() {
-            switch readPasswordData(item: item) {
-            case .success(let passwordData):
-                guard !passwordData.isEmpty else {
-                    cachedKeychainItem = item
-                    lastFailureReason = .unreadableSecret
-                    return nil
-                }
-                cachedKeychainItem = item
-                cachedPasswordData = passwordData
-                lastFailureReason = nil
-                return passwordData
-            case .failure(let status):
-                if status == errSecItemNotFound {
-                    continue
-                }
-                cachedKeychainItem = item
-                lastFailureReason = .keychain(status)
-                return nil
-            }
-        }
-
-        lastFailureReason = .itemNotFound
-        return nil
-    }
-
-    private func suggestedKeychainItems() -> [ChromiumCookieKeychainItem] {
-        var result: [ChromiumCookieKeychainItem] = []
-        var seen = Set<ChromiumCookieKeychainItem>()
-
-        func append(service: String, account: String) {
-            let trimmedService = service.trimmingCharacters(in: .whitespacesAndNewlines)
-            let trimmedAccount = account.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedService.isEmpty, !trimmedAccount.isEmpty else { return }
-            let item = ChromiumCookieKeychainItem(service: trimmedService, account: trimmedAccount)
-            if seen.insert(item).inserted {
-                result.append(item)
-            }
-        }
-
-        for baseName in keychainBaseNames() {
-            append(service: "\(baseName) Storage Key", account: baseName)
-            append(service: "\(baseName) Safe Storage", account: baseName)
-        }
-
-        for baseName in keychainBaseNames() {
-            let query: [CFString: Any] = [
-                kSecClass: kSecClassGenericPassword,
-                kSecAttrAccount: baseName,
-                kSecReturnAttributes: true,
-                kSecMatchLimit: kSecMatchLimitAll,
-            ]
-            var rawResult: CFTypeRef?
-            let status = SecItemCopyMatching(query as CFDictionary, &rawResult)
-            guard status == errSecSuccess else { continue }
-            let attributesList = rawResult as? [[String: Any]] ?? []
-            for attributes in attributesList {
-                guard let service = attributes[kSecAttrService as String] as? String else { continue }
-                guard service.contains("Storage Key") || service.contains("Safe Storage") else { continue }
-                append(service: service, account: baseName)
-            }
-        }
-
-        return result
-    }
-
-    private func keychainBaseNames() -> [String] {
-        var result: [String] = []
-        var seen = Set<String>()
-
-        func append(_ rawName: String?) {
-            guard let rawName else { return }
-            let trimmedName = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedName.isEmpty else { return }
-            if seen.insert(trimmedName).inserted {
-                result.append(trimmedName)
-            }
-        }
-
-        append(browser.displayName)
-        append(browser.appURL?.deletingPathExtension().lastPathComponent)
-        append(browser.descriptor.appNames.first?.replacingOccurrences(of: ".app", with: ""))
-
-        if let appURL = browser.appURL,
-           let bundle = Bundle(url: appURL) {
-            append(bundle.object(forInfoDictionaryKey: "CFBundleName") as? String)
-            append(bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
-        }
-
-        for name in Array(result) {
-            if name.hasPrefix("Google ") {
-                append(String(name.dropFirst("Google ".count)))
-            }
-            if name.hasSuffix(" Browser") {
-                append(String(name.dropLast(" Browser".count)))
-            }
-        }
-
-        switch browser.descriptor.id {
-        case "google-chrome":
-            append("Chrome")
-        case "chromium":
-            append("Chromium")
-        case "brave":
-            append("Brave")
-        case "helium":
-            append("Helium")
-        default:
-            break
-        }
-
-        return result
-    }
-
-    private func readPasswordData(item: ChromiumCookieKeychainItem) -> KeychainLookupResult {
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: item.service,
-            kSecAttrAccount: item.account,
-            kSecReturnData: true,
-            kSecMatchLimit: kSecMatchLimitOne,
-        ]
-
-        var rawResult: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &rawResult)
-        guard status == errSecSuccess else {
-            return .failure(status)
-        }
-        guard let passwordData = rawResult as? Data else {
-            return .failure(errSecDecode)
-        }
-        return .success(passwordData)
-    }
-
-    private func chromiumVersionPrefix(in encryptedValue: Data) -> Data? {
-        for prefix in [Data("v10".utf8), Data("v11".utf8)] where encryptedValue.starts(with: prefix) {
-            return prefix
-        }
-        return nil
-    }
-
-    private func deriveKey(from passwordData: Data) -> Data? {
-        let salt = Data("saltysalt".utf8)
-        var derivedKey = Data(count: kCCKeySizeAES128)
-
-        let status = derivedKey.withUnsafeMutableBytes { derivedBytes in
-            passwordData.withUnsafeBytes { passwordBytes in
-                salt.withUnsafeBytes { saltBytes in
-                    CCKeyDerivationPBKDF(
-                        CCPBKDFAlgorithm(kCCPBKDF2),
-                        passwordBytes.baseAddress?.assumingMemoryBound(to: Int8.self),
-                        passwordData.count,
-                        saltBytes.baseAddress?.assumingMemoryBound(to: UInt8.self),
-                        salt.count,
-                        CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA1),
-                        1003,
-                        derivedBytes.baseAddress?.assumingMemoryBound(to: UInt8.self),
-                        kCCKeySizeAES128
-                    )
-                }
-            }
-        }
-
-        guard status == kCCSuccess else { return nil }
-        return derivedKey
-    }
-
-    private func decrypt(ciphertext: Data, key: Data) -> Data? {
-        let iv = Data(repeating: 0x20, count: kCCBlockSizeAES128)
-        var plaintext = Data(count: ciphertext.count + kCCBlockSizeAES128)
-        var plaintextLength = 0
-        let plaintextCapacity = plaintext.count
-
-        let status = plaintext.withUnsafeMutableBytes { plaintextBytes in
-            ciphertext.withUnsafeBytes { ciphertextBytes in
-                key.withUnsafeBytes { keyBytes in
-                    iv.withUnsafeBytes { ivBytes in
-                        CCCrypt(
-                            CCOperation(kCCDecrypt),
-                            CCAlgorithm(kCCAlgorithmAES),
-                            CCOptions(kCCOptionPKCS7Padding),
-                            keyBytes.baseAddress,
-                            key.count,
-                            ivBytes.baseAddress,
-                            ciphertextBytes.baseAddress,
-                            ciphertext.count,
-                            plaintextBytes.baseAddress,
-                            plaintextCapacity,
-                            &plaintextLength
-                        )
-                    }
-                }
-            }
-        }
-
-        guard status == kCCSuccess else { return nil }
-        plaintext.removeSubrange(plaintextLength...)
-        return plaintext
-    }
-
-    private func decodePlaintext(_ plaintext: Data, host: String) -> String? {
-        if let value = String(data: plaintext, encoding: .utf8) {
-            return value
-        }
-
-        let hostDigest = Data(SHA256.hash(data: Data(host.utf8)))
-        if plaintext.starts(with: hostDigest) {
-            return String(data: plaintext.dropFirst(hostDigest.count), encoding: .utf8)
-        }
-
-        return nil
-    }
-}
-#else
 private final class ChromiumCookieDecryptor {
     init(browser: InstalledBrowserCandidate) {}
 
@@ -9104,7 +8234,6 @@ private final class ChromiumCookieDecryptor {
         )
     }
 }
-#endif
 
 enum BrowserDataImporter {
     private struct CookieImportResult {

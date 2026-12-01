@@ -18,6 +18,7 @@ final class AppDelegateIssue2907RoutingTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.identifier = NSUserInterfaceItemIdentifier("cmux.main.\(id.uuidString)")
         return window
     }
@@ -937,6 +938,9 @@ final class AppDelegateIssue2907RoutingTests: XCTestCase {
             sidebarState: SidebarState(),
             sidebarSelectionState: SidebarSelectionState()
         )
+        // The recovery covers a window whose context was lost while it is still on
+        // screen; an ordered-out window counts as closed and is not listed.
+        window.makeKeyAndOrderFront(nil)
         TerminalController.shared.setActiveTabManager(manager)
 
         let workspace = try XCTUnwrap(manager.selectedWorkspace)

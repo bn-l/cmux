@@ -281,13 +281,6 @@ class TerminalController {
         let selector: String
     }
 
-    private struct V2BrowserPendingDialog {
-        let type: String
-        let message: String
-        let defaultText: String?
-        let responder: (_ accept: Bool, _ text: String?) -> Void
-    }
-
     private final class V2BrowserUndefinedSentinel: Sendable {}
 
     private nonisolated static let v2BrowserEvalEnvelopeTypeKey = "__cmux_t"
@@ -300,7 +293,6 @@ class TerminalController {
     private var v2BrowserFrameSelectorBySurface: [UUID: String] = [:]
     private var v2BrowserInitScriptsBySurface: [UUID: [String]] = [:]
     private var v2BrowserInitStylesBySurface: [UUID: [String]] = [:]
-    private var v2BrowserDialogQueueBySurface: [UUID: [V2BrowserPendingDialog]] = [:]
     private var v2BrowserDownloadEventsBySurface: [UUID: [[String: Any]]] = [:]
     private var v2ConsumedBrowserDownloadKeysBySurface: [UUID: [String]] = [:]
     private var v2BrowserUnsupportedNetworkRequestsBySurface: [UUID: [[String: Any]]] = [:]
@@ -323,7 +315,6 @@ class TerminalController {
             v2BrowserFrameSelectorBySurface.removeValue(forKey: surfaceId)
             v2BrowserInitScriptsBySurface.removeValue(forKey: surfaceId)
             v2BrowserInitStylesBySurface.removeValue(forKey: surfaceId)
-            v2BrowserDialogQueueBySurface.removeValue(forKey: surfaceId)
             v2BrowserDownloadEventsBySurface.removeValue(forKey: surfaceId)
             v2ConsumedBrowserDownloadKeysBySurface.removeValue(forKey: surfaceId)
             v2BrowserUnsupportedNetworkRequestsBySurface.removeValue(forKey: surfaceId)
@@ -902,7 +893,7 @@ class TerminalController {
         guard lowered == "auth" || lowered.hasPrefix("auth ") else {
             return nil
         }
-        guard passwordStore.hasConfiguredPassword(allowLazyKeychainFallback: true) else {
+        guard passwordStore.hasConfiguredPassword() else {
             return "ERROR: Password mode is enabled but no socket password is configured in Settings."
         }
 
@@ -915,7 +906,7 @@ class TerminalController {
         guard !provided.isEmpty else {
             return "ERROR: Missing password. Usage: auth <password>"
         }
-        guard passwordStore.verify(password: provided, allowLazyKeychainFallback: true) else {
+        guard passwordStore.verify(password: provided) else {
             return "ERROR: Invalid password"
         }
         authenticated = true
@@ -939,7 +930,7 @@ class TerminalController {
             return v2Error(id: id, code: "invalid_params", message: "auth.login requires params.password")
         }
 
-        guard passwordStore.hasConfiguredPassword(allowLazyKeychainFallback: true) else {
+        guard passwordStore.hasConfiguredPassword() else {
             return v2Error(
                 id: id,
                 code: "auth_unconfigured",
@@ -947,7 +938,7 @@ class TerminalController {
             )
         }
 
-        guard passwordStore.verify(password: provided, allowLazyKeychainFallback: true) else {
+        guard passwordStore.verify(password: provided) else {
             return v2Error(id: id, code: "auth_failed", message: "Invalid password")
         }
         authenticated = true
@@ -2082,8 +2073,24 @@ class TerminalController {
                 return v2Result(id: id, workspaceParamError)
             }
 
+            // `browser.open_split` remains one main-actor UI action, but custom
+            // diff-viewer registration performs its bounded manifest/file/lease
+            // work here on the socket worker before the single main hop.
+            let diffViewerRegistration: DiffViewerSessionPreparation
+            if method == "browser.open_split" {
+                diffViewerRegistration = v2PrepareDiffViewerRegistration(params: params)
+            } else {
+                diffViewerRegistration = .notNeeded
+            }
+
             let outcome = v2MainSync {
-                self.v2MainActorResponse(request: request, id: id, method: method, params: params)
+                self.v2MainActorResponse(
+                    request: request,
+                    id: id,
+                    method: method,
+                    params: params,
+                    diffViewerRegistration: diffViewerRegistration
+                )
             }
             switch outcome {
             case .callResult(let result):
@@ -2104,7 +2111,13 @@ class TerminalController {
     /// before `controlCommandCoordinator.handle` here must also be added
     /// there, or the tranche-D worker-lane verbs silently fork from the
     /// main lane.
-    private func v2MainActorResponse(request: ControlRequest, id: Any?, method: String, params: [String: Any]) -> V2MainHopOutcome {
+    private func v2MainActorResponse(
+        request: ControlRequest,
+        id: Any?,
+        method: String,
+        params: [String: Any],
+        diffViewerRegistration: DiffViewerSessionPreparation = .notNeeded
+    ) -> V2MainHopOutcome {
         v2RefreshKnownRefs()
 
         // Domains migrated into CmuxControlSocket's ControlCommandCoordinator
@@ -2114,7 +2127,12 @@ class TerminalController {
         if let coordinatorResult = controlCommandCoordinator.handle(request) {
             return .callResult(coordinatorResult)
         }
-        return .encoded(v2LegacyMainActorResponse(id: id, method: method, params: params))
+        return .encoded(v2LegacyMainActorResponse(
+            id: id,
+            method: method,
+            params: params,
+            diffViewerRegistration: diffViewerRegistration
+        ))
     }
 
     /// The not-yet-migrated v2 main-actor command bodies.
@@ -2125,7 +2143,12 @@ class TerminalController {
     /// returning `V2CallResult` for the dispatcher's off-main encode tail in
     /// `processParsedV2Command`, its serialization cost leaves the main
     /// thread.
-    private func v2LegacyMainActorResponse(id: Any?, method: String, params: [String: Any]) -> String {
+    private func v2LegacyMainActorResponse(
+        id: Any?,
+        method: String,
+        params: [String: Any],
+        diffViewerRegistration: DiffViewerSessionPreparation
+    ) -> String {
             switch method {
         case "system.ping":
             return v2Ok(id: id, result: ["pong": true])
@@ -2176,7 +2199,13 @@ class TerminalController {
 
         // Browser
         case "browser.open_split":
-            return v2Result(id: id, self.v2BrowserOpenSplit(params: params))
+            return v2Result(
+                id: id,
+                self.v2BrowserOpenSplit(
+                    params: params,
+                    diffViewerRegistration: diffViewerRegistration
+                )
+            )
         // Browser automation methods that can wait on page JavaScript, WebKit
         // cookies, or capture callbacks run on the socket worker (see
         // ControlCommandExecutionPolicy.socketWorkerMethods and
@@ -4217,6 +4246,8 @@ class TerminalController {
             return .err(code: "remote_pty_error", message: "remote connection is not active", data: [
                 "workspace_id": target.workspaceId.uuidString,
                 "workspace_ref": target.workspaceRef,
+                "session_id": sessionID,
+                "attachment_id": attachmentID,
             ])
         }
         do {
@@ -4242,6 +4273,8 @@ class TerminalController {
             return .err(code: code, message: v2RemotePTYUserFacingErrorMessage(error), data: [
                 "workspace_id": target.workspaceId.uuidString,
                 "workspace_ref": target.workspaceRef,
+                "session_id": sessionID,
+                "attachment_id": attachmentID,
             ])
         }
     }
@@ -5789,6 +5822,42 @@ class TerminalController {
         conditionScript: String,
         timeoutMs: Int
     ) -> V2BrowserWaitOutcome {
+        let deadline = Date().addingTimeInterval(Double(timeoutMs) / 1000.0)
+        while true {
+            let remainingMs = max(1, Int(deadline.timeIntervalSinceNow * 1000))
+            switch v2RunBrowserWaitScript(
+                webView,
+                surfaceId: surfaceId,
+                conditionScript: conditionScript,
+                timeoutMs: remainingMs
+            ) {
+            case .success(let value):
+                return (value as? Bool) == true ? .met : .timedOut
+            case .failure(let message):
+                // A navigation that commits while the wait's promise is pending replaces
+                // the document it ran in, and WebKit drops the call ("Completion handler
+                // for function call is no longer reachable"); `navigate` then `wait` hits
+                // this whenever the old page is still showing. The condition is about the
+                // page, so evaluate it again in the new document until the deadline.
+                if message.contains("no longer reachable"), deadline.timeIntervalSinceNow > 0.05 {
+#if DEBUG
+                    cmuxDebugLog("browser.wait.retry reason=documentReplaced remainingMs=\(remainingMs)")
+#endif
+                    continue
+                }
+                return .evaluationFailed(message)
+            }
+        }
+    }
+
+    /// One evaluation of `conditionScript` that resolves when it turns true (DOM,
+    /// load, and history events) or after `timeoutMs`.
+    private nonisolated func v2RunBrowserWaitScript(
+        _ webView: WKWebView,
+        surfaceId: UUID,
+        conditionScript: String,
+        timeoutMs: Int
+    ) -> V2JavaScriptResult {
         let timeout = Double(timeoutMs) / 1000.0
         let waitScript = """
         (() => {
@@ -5854,18 +5923,13 @@ class TerminalController {
         })()
         """
 
-        switch v2RunBrowserJavaScript(
+        return v2RunBrowserJavaScript(
             webView,
             surfaceId: surfaceId,
             script: waitScript,
             timeout: timeout + 1.0,
             useEval: false
-        ) {
-        case .success(let value):
-            return (value as? Bool) == true ? .met : .timedOut
-        case .failure(let message):
-            return .evaluationFailed(message)
-        }
+        )
     }
 
     private enum V2BrowserWaitOutcome {
@@ -6116,42 +6180,6 @@ class TerminalController {
         }
     }
 
-    private nonisolated func v2BrowserPendingDialogs(surfaceId: UUID) -> [[String: Any]] {
-        let queue = v2MainSync { v2BrowserDialogQueueBySurface[surfaceId] ?? [] }
-        return queue.enumerated().map { index, d in
-            [
-                "index": index,
-                "type": d.type,
-                "message": d.message,
-                "default_text": v2OrNull(d.defaultText)
-            ]
-        }
-    }
-
-    func enqueueBrowserDialog(
-        surfaceId: UUID,
-        type: String,
-        message: String,
-        defaultText: String?,
-        responder: @escaping (_ accept: Bool, _ text: String?) -> Void
-    ) {
-        var queue = v2BrowserDialogQueueBySurface[surfaceId] ?? []
-        queue.append(V2BrowserPendingDialog(type: type, message: message, defaultText: defaultText, responder: responder))
-        if queue.count > 16 {
-            // Keep bounded memory while preserving FIFO semantics for newest entries.
-            queue.removeFirst(queue.count - 16)
-        }
-        v2BrowserDialogQueueBySurface[surfaceId] = queue
-    }
-
-    private func v2BrowserPopDialog(surfaceId: UUID) -> V2BrowserPendingDialog? {
-        var queue = v2BrowserDialogQueueBySurface[surfaceId] ?? []
-        guard !queue.isEmpty else { return nil }
-        let first = queue.removeFirst()
-        v2BrowserDialogQueueBySurface[surfaceId] = queue
-        return first
-    }
-
     private func v2BrowserEnsureInitScriptsApplied(surfaceId: UUID, browserPanel: BrowserPanel) {
         let scripts = v2BrowserInitScriptsBySurface[surfaceId] ?? []
         let styles = v2BrowserInitStylesBySurface[surfaceId] ?? []
@@ -6284,28 +6312,22 @@ class TerminalController {
         return result
     }
 
-    private func v2BrowserOpenSplit(params: [String: Any]) -> V2CallResult {
+    private func v2BrowserOpenSplit(
+        params: [String: Any],
+        diffViewerRegistration: DiffViewerSessionPreparation
+    ) -> V2CallResult {
         guard let tabManager = v2ResolveTabManager(params: params) else {
             return .err(code: "unavailable", message: "TabManager not available", data: nil)
         }
         let urlStr = v2String(params, "url")
-        // Resolve with the same smart logic as browser.navigate (URL, then search fallback)
+        // Resolve with the same logic as browser.navigate (exact URL, then search fallback)
         // so an unparseable raw string fails loudly instead of silently opening about:blank.
+        // The downstream browser-disabled, external-open, and diff-viewer-registration paths
+        // act on the real-scheme URL the script passed.
         let url: URL?
         if let urlStr {
-            let trimmedURLStr = urlStr.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let navigable = resolveBrowserNavigableURL(urlStr) {
-                // http/https/file plus host-like inputs (example.com, localhost:3000).
-                url = navigable
-            } else if let parsed = URL(string: trimmedURLStr), parsed.scheme != nil {
-                // Preserve any real-scheme URL the navigable resolver rejects: about:blank,
-                // the trusted cmux-diff-viewer:// scheme, and external app/deep-link schemes
-                // (mailto:, xcode://, ...). The downstream browser-disabled, external-open, and
-                // diff-viewer-registration paths act on the original URL; only scheme-less,
-                // non-navigable input should fall through to a search query.
-                url = parsed
-            } else if let search = BrowserSearchSettingsStore().currentConfiguration.searchURL(query: urlStr) {
-                url = search
+            if let resolved = resolveBrowserAutomationURL(urlStr) {
+                url = resolved.url
             } else {
                 return .err(
                     code: "invalid_params",
@@ -6324,7 +6346,11 @@ class TerminalController {
             }
             return v2BrowserDisabledExternalOpenResult(rawURL: urlStr, url: url, tabManager: tabManager)
         }
-        if let error = v2RegisterDiffViewerURLIfNeeded(params: params, url: url) {
+        if let error = v2RegisterDiffViewerURLIfNeeded(
+            params: params,
+            url: url,
+            preparation: diffViewerRegistration
+        ) {
             return error
         }
 
@@ -6442,46 +6468,6 @@ class TerminalController {
         return result
     }
 
-    private func v2IsDiffViewerURL(_ url: URL?) -> Bool {
-        guard let url else { return false }
-        if url.scheme?.lowercased() == CmuxDiffViewerURLSchemeHandler.scheme {
-            return true
-        }
-        return url.scheme?.lowercased() == "http" &&
-            url.host == "127.0.0.1" &&
-            url.fragment == "cmux-diff-viewer"
-    }
-
-    private func v2RegisterDiffViewerURLIfNeeded(params: [String: Any], url: URL?) -> V2CallResult? {
-        guard let url,
-              url.scheme == CmuxDiffViewerURLSchemeHandler.scheme else {
-            return nil
-        }
-        guard let token = v2String(params, "diff_viewer_token"),
-              token == url.host,
-              let rawFiles = params["diff_viewer_files"] as? [[String: Any]],
-              !rawFiles.isEmpty,
-              rawFiles.count <= CmuxDiffViewerURLSchemeHandler.maxRegisteredFiles else {
-            return .err(code: "invalid_params", message: "Missing or invalid trusted diff viewer allowlist", data: nil)
-        }
-
-        let files = rawFiles.compactMap(CmuxDiffViewerURLSchemeHandler.registeredFile(from:))
-        guard files.count == rawFiles.count else {
-            return .err(code: "invalid_params", message: "Invalid trusted diff viewer allowlist", data: nil)
-        }
-
-        do {
-            try CmuxDiffViewerURLSchemeHandler.shared.register(token: token, files: files)
-            return nil
-        } catch {
-            return .err(
-                code: "invalid_params",
-                message: "Invalid trusted diff viewer allowlist",
-                data: ["details": error.localizedDescription]
-            )
-        }
-    }
-
     private nonisolated func v2BrowserNavigate(params: [String: Any]) -> V2CallResult {
         guard let tabManager = v2ResolveTabManager(params: params) else {
             return .err(code: "unavailable", message: "TabManager not available", data: nil)
@@ -6492,7 +6478,7 @@ class TerminalController {
         guard let url = v2String(params, "url") else {
             return .err(code: "invalid_params", message: "Missing url", data: nil)
         }
-
+        let diffViewerNavigation = v2PrepareDiffViewerNavigation(params: params)
         var basePayload: [String: Any]?
         var resolutionError: V2CallResult?
         v2MainSync {
@@ -6503,7 +6489,21 @@ class TerminalController {
             }
             guard let context = resolvedContext.context,
                   context.surfaceId == surfaceId else { return }
-            context.browserPanel.navigateSmart(url)
+            if let error = v2InstallDiffViewerNavigationPreparationIfNeeded(
+                rawURL: url,
+                preparation: diffViewerNavigation
+            ) {
+                resolutionError = error
+                return
+            }
+            guard context.browserPanel.navigateAutomation(url) else {
+                resolutionError = .err(
+                    code: "invalid_params",
+                    message: "Could not resolve URL or search query",
+                    data: ["url": url]
+                )
+                return
+            }
             basePayload = v2BrowserActionPayload(
                 workspaceId: context.workspaceId,
                 surfaceId: context.surfaceId,
@@ -8207,7 +8207,20 @@ class TerminalController {
                 return
             }
 
-            window.makeFirstResponder(webView)
+            // The window's focus guard admits a webview once BrowserPanelView re-renders
+            // the newly focused panel and sets `allowsFirstResponderAcquisition`, a moment
+            // after focusPanel above. This request names the webview of the panel the
+            // workspace now focuses, so it takes first responder without waiting for that
+            // render, under the same rule the view applies (focused and not suppressed).
+            let workspaceFocusesPanel =
+                v2ResolveWorkspace(params: params, tabManager: tabManager)?.focusedPanelId == surfaceId
+            if workspaceFocusesPanel,
+               !browserPanel.shouldSuppressWebViewFocus(),
+               let cmuxWebView = webView as? CmuxWebView {
+                _ = cmuxWebView.withPointerFocusAllowance { window.makeFirstResponder(webView) }
+            } else {
+                window.makeFirstResponder(webView)
+            }
             if let fr = window.firstResponder as? NSView, fr.isDescendant(of: webView) {
                 result = .ok(["focused": true])
             } else {
@@ -8585,61 +8598,26 @@ class TerminalController {
         )
     }
 
-    private nonisolated func v2BrowserEnsureDialogHooks(webView: WKWebView) {
-        let source = v2MainSync { BrowserPanel.dialogTelemetryHookBootstrapScriptSource }
-        _ = v2RunJavaScript(
-            webView,
-            script: source,
-            timeout: 5.0,
-            world: .page
-        )
-    }
-
+    /// `browser.dialog.accept` / `browser.dialog.dismiss`: answers the page's oldest
+    /// alert()/confirm()/prompt() still waiting, the way the person would through its
+    /// alert (which closes). The page's script is blocked while a dialog waits, so
+    /// nothing here evaluates JavaScript; a call that blocks on a dialog (eval, click)
+    /// is answered from a second connection.
     private nonisolated func v2BrowserDialogRespond(params: [String: Any], accept: Bool) -> V2CallResult {
         return v2BrowserWithPanelContext(params: params) { ctx in
-            v2BrowserEnsureTelemetryHooks(surfaceId: ctx.surfaceId, webView: ctx.webView)
-            v2BrowserEnsureDialogHooks(webView: ctx.webView)
-            let text = v2String(params, "text") ?? v2String(params, "prompt_text")
-            let acceptLiteral = accept ? "true" : "false"
-            let textLiteral = text.map(v2JSONLiteral) ?? "null"
-            let script = """
-            (() => {
-              const q = window.__cmuxDialogQueue || [];
-              if (!q.length) return { ok: false, error: 'not_found' };
-              const entry = q.shift();
-              if (entry.type === 'confirm') {
-                window.__cmuxDialogDefaults = window.__cmuxDialogDefaults || { confirm: false, prompt: null };
-                window.__cmuxDialogDefaults.confirm = \(acceptLiteral);
-              }
-              if (entry.type === 'prompt') {
-                window.__cmuxDialogDefaults = window.__cmuxDialogDefaults || { confirm: false, prompt: null };
-                if (\(acceptLiteral)) {
-                  window.__cmuxDialogDefaults.prompt = \(textLiteral);
-                } else {
-                  window.__cmuxDialogDefaults.prompt = null;
-                }
-              }
-              return { ok: true, dialog: entry, remaining: q.length };
-            })()
-            """
-
-            switch v2RunJavaScript(ctx.webView, script: script, timeout: 5.0, world: .page) {
-            case .failure(let message):
-                return .err(code: "js_error", message: message, data: nil)
-            case .success(let value):
-                guard let dict = value as? [String: Any],
-                      let ok = dict["ok"] as? Bool,
-                      ok else {
-                    let pending = v2BrowserPendingDialogs(surfaceId: ctx.surfaceId)
-                    return .err(code: "not_found", message: "No pending dialog", data: ["pending": pending])
-                }
-
-                return .ok(v2BrowserPanelFields(ctx, adding: [
-                    "accepted": accept,
-                    "dialog": v2NormalizeJSValue(dict["dialog"]),
-                    "remaining": v2OrNull(dict["remaining"])
-                ]))
+            // Raw, not trimmed: an empty or whitespace answer to a prompt is an answer.
+            let text = v2RawString(params, "text") ?? v2RawString(params, "prompt_text")
+            let answered = v2MainSync {
+                ctx.browserPanel.answerOldestJavaScriptDialog(accept: accept, text: text)
             }
+            guard let answered else {
+                return .err(code: "not_found", message: "No pending dialog", data: nil)
+            }
+            return .ok(v2BrowserPanelFields(ctx, adding: [
+                "accepted": accept,
+                "dialog": ["type": answered.kind, "message": answered.message],
+                "remaining": answered.remaining
+            ]))
         }
     }
 
@@ -10468,11 +10446,13 @@ class TerminalController {
         case "surface_digits", "surface_number", "select_surface_by_number":
             action = .selectSurfaceByNumber
         default:
-            action = nil
+            // Any other action by its snake_case name (new_window -> newWindow).
+            let compactName = name.replacingOccurrences(of: "_", with: "")
+            action = KeyboardShortcutSettings.Action.allCases.first { $0.rawValue.lowercased() == compactName }
         }
 
         guard let action else {
-            return "ERROR: Unknown shortcut name. Supported: focus_left, focus_right, focus_up, focus_down, split_right, split_down, workspace_digits, surface_digits"
+            return "ERROR: Unknown shortcut name. Supported: focus_left, focus_right, focus_up, focus_down, split_right, split_down, workspace_digits, surface_digits, or any shortcut action in snake_case (e.g. new_window)"
         }
 
         if combo.lowercased() == "clear" || combo.lowercased() == "unbound" || combo.lowercased() == "none" {

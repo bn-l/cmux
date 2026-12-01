@@ -18,37 +18,104 @@ import Testing
 
     @Test func testCLIErrorPathDoesNotCrashWhenStderrIsClosed() throws {
         let cliPath = try bundledCLIPath()
+        // Pin the socket and the home directory (ported from upstream 539a1b2ad51). With the
+        // inherited environment the CLI's socket resolution could reach whatever cmux happens
+        // to run on the machine, so the exit code and output depended on the machine.
+        let home = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-stderr-closed-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let socketPath = home.appendingPathComponent("cmux.sock").path
+
+        // `exec` so the process waited on is the CLI itself: a shell would report a
+        // signalled child as an ordinary exit status and hide the crash this test catches.
         let result = runShell(
-            "\(shellSingleQuote(cliPath)) definitely-not-a-command 2>&-",
+            "CMUX_SOCKET_PATH=\(shellSingleQuote(socketPath)) "
+                + "CFFIXED_USER_HOME=\(shellSingleQuote(home.path)) "
+                + "HOME=\(shellSingleQuote(home.path)) "
+                + "exec \(shellSingleQuote(cliPath)) definitely-not-a-command 2>&-",
+            environment: ["PATH": "/usr/bin:/bin"],
             timeout: 5
         )
 
+        // The pinned socket has no listener, so the CLI fails at connect and exits 1 before
+        // the unknown-command arm (exit 2); that connect error goes to the closed stderr.
+        // Exit 1 (not a signal) is the proof the closed-stderr write did not abort.
         XCTAssertFalse(result.timedOut, result.stdout)
         XCTAssertEqual(result.status, 1, result.stdout)
-        XCTAssertTrue(result.stdout.contains("Usage:"), result.stdout)
     }
 
-    @Test func testAgentTeamsHelpDoesNotLaunchExternalAgentCLI() throws {
+    /// `cmux claude-teams --help` hands `--help` to Claude, which owns its help (upstream
+    /// #9033), while `cmux codex-teams --help` prints cmux's own help without launching
+    /// Codex: the fork has no informational path that would exec Codex without first
+    /// starting the teams app-server (see `shouldDispatchCmuxSubcommandHelp`). Fake
+    /// `claude`/`codex` executables on PATH record whether, and with what, they ran.
+    @Test func testAgentTeamsHelpForwardsToClaudeAndKeepsCodexHelpLocal() throws {
         let cliPath = try bundledCLIPath()
+        let home = try makeTemporaryHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let binURL = home.appendingPathComponent("bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: binURL, withIntermediateDirectories: true)
+        let launchMarker = home.appendingPathComponent("external-agent-launched", isDirectory: false)
+        for executableName in ["claude", "codex"] {
+            let executableURL = binURL.appendingPathComponent(executableName, isDirectory: false)
+            try """
+            #!/bin/sh
+            {
+              printf 'provider=%s\\n' "${0##*/}"
+              for argument in "$@"; do
+                printf 'arg=%s\\n' "$argument"
+              done
+            } > "$CMUX_TEST_AGENT_LAUNCH_MARKER"
+            printf 'fake provider help\\n'
+            exit 0
+            """.write(to: executableURL, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o700],
+                ofItemAtPath: executableURL.path
+            )
+        }
         var environment = ProcessInfo.processInfo.environment
         for key in Array(environment.keys) where key.hasPrefix("CMUX_") {
             environment.removeValue(forKey: key)
         }
-        environment["PATH"] = "/usr/bin:/bin"
+        environment["HOME"] = home.path
+        environment["CFFIXED_USER_HOME"] = home.path
+        environment["CMUX_TEST_AGENT_LAUNCH_MARKER"] = launchMarker.path
+        environment["PATH"] = "\(binURL.path):/usr/bin:/bin"
+        // Pin this no-socket command to a per-run path so the fixture cannot use
+        // any ambient discovery marker from the host machine.
+        environment["CMUX_SOCKET_PATH"] = "/tmp/cmux-agent-teams-help-\(UUID().uuidString.prefix(8)).sock"
 
-        for command in ["claude-teams", "codex-teams"] {
-            let result = runProcess(
-                executablePath: cliPath,
-                arguments: [command, "--help"],
-                environment: environment,
-                timeout: 5
-            )
+        let claude = runProcess(
+            executablePath: cliPath,
+            arguments: ["claude-teams", "--help"],
+            environment: environment,
+            timeout: 5
+        )
+        XCTAssertFalse(claude.timedOut, claude.stdout)
+        XCTAssertEqual(claude.status, 0, claude.stdout)
+        XCTAssertTrue(claude.stdout.contains("fake provider help"), claude.stdout)
+        let claudeLaunch = try String(contentsOf: launchMarker, encoding: .utf8)
+            .components(separatedBy: .newlines)
+        XCTAssertTrue(claudeLaunch.contains("provider=claude"), claudeLaunch.joined(separator: "\n"))
+        XCTAssertTrue(claudeLaunch.contains("arg=--help"), claudeLaunch.joined(separator: "\n"))
 
-            XCTAssertFalse(result.timedOut, result.stdout)
-            XCTAssertEqual(result.status, 0, result.stdout)
-            XCTAssertTrue(result.stdout.contains("Usage: cmux \(command)"), result.stdout)
-            XCTAssertFalse(result.stdout.contains("Failed to launch"), result.stdout)
-        }
+        try FileManager.default.removeItem(at: launchMarker)
+        let codex = runProcess(
+            executablePath: cliPath,
+            arguments: ["codex-teams", "--help"],
+            environment: environment,
+            timeout: 5
+        )
+        XCTAssertFalse(codex.timedOut, codex.stdout)
+        XCTAssertEqual(codex.status, 0, codex.stdout)
+        XCTAssertTrue(codex.stdout.contains("Usage: cmux codex-teams"), codex.stdout)
+        XCTAssertFalse(codex.stdout.contains("fake provider help"), codex.stdout)
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: launchMarker.path),
+            "codex-teams --help must not launch Codex"
+        )
     }
 
     @Test func testBundledCLIInTaggedDebugAppPrefersItsOwnSocketWithoutEnvironmentOverride() throws {
@@ -646,9 +713,15 @@ import Testing
         try fileManager.createDirectory(at: themesURL, withIntermediateDirectories: true)
         try writeTheme(named: "Theme A", background: "#101010", to: themesURL)
 
-        let socketPath = "/tmp/cmux-debug-active-theme-\(UUID().uuidString).sock"
+        // The reload target is derived from the socket file name, not from CMUX_BUNDLE_ID:
+        // `cmux-debug-<slug>.sock` becomes `com.cmuxterm.app.debug.<slug>`, where every run of
+        // non-alphanumerics in the slug collapses to a dot. A raw UUID here would put its dashes
+        // into the identifier as dots, so keep the unique part hex-only and the expected
+        // identifier stays a plain template rather than a call into the CLI's own helper.
+        let uniqueSuffix = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+        let socketPath = "/tmp/cmux-debug-active-theme-\(uniqueSuffix).sock"
         let staleBundleIdentifier = "com.cmuxterm.app.debug.stale.theme"
-        let targetBundleIdentifier = "com.cmuxterm.app.debug.active.theme"
+        let targetBundleIdentifier = "com.cmuxterm.app.debug.active.theme.\(uniqueSuffix)"
         let reloadExpectation = expectation(description: "cmux themes set targets the resolved socket bundle")
         let notificationQueue = OperationQueue()
         notificationQueue.maxConcurrentOperationCount = 1
@@ -1063,7 +1136,9 @@ import Testing
         let cliPath = try bundledCLIPath()
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("cmux-cli-bare-open-\(UUID().uuidString)", isDirectory: true)
-        let workingDirectory = root.appendingPathComponent("project", isDirectory: true)
+        // Not "project": that is a real command (`cmux project open`), and a known command
+        // name always goes to the socket.
+        let workingDirectory = root.appendingPathComponent("my-checkout", isDirectory: true)
         try FileManager.default.createDirectory(at: workingDirectory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
 
@@ -1089,7 +1164,7 @@ import Testing
 
         let result = runProcess(
             executablePath: cliPath,
-            arguments: ["project"],
+            arguments: ["my-checkout"],
             environment: environment,
             currentDirectoryURL: root,
             timeout: 5
@@ -1363,11 +1438,18 @@ import Testing
         return lstat(path, &st) == 0
     }
 
-    private func runShell(_ command: String, timeout: TimeInterval) -> ProcessRunResult {
+    private func runShell(
+        _ command: String,
+        environment: [String: String]? = nil,
+        timeout: TimeInterval
+    ) -> ProcessRunResult {
         let process = Process()
         let stdoutPipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
         process.arguments = ["-c", command]
+        if let environment {
+            process.environment = environment
+        }
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = stdoutPipe
 
@@ -1378,7 +1460,7 @@ import Testing
         }
 
         let exitSignal = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             process.waitUntilExit()
             exitSignal.signal()
         }
@@ -1411,7 +1493,7 @@ import Testing
         let outputPipe = Pipe()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = arguments
-        process.environment = environment
+        process.environment = cliTestIsolatedEnvironment(environment)
         process.currentDirectoryURL = currentDirectoryURL
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = outputPipe
@@ -1424,7 +1506,7 @@ import Testing
         }
 
         let exitSignal = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             process.waitUntilExit()
             exitSignal.signal()
         }
@@ -1489,6 +1571,7 @@ private final class UnixSocketResponder {
     private var stopped = false
     private var requests: [String] = []
     private var listenerFD: Int32 = -1
+    private let acceptLoopExited = DispatchSemaphore(value: 0)
 
     init(path: String, response: String, responseDelay: TimeInterval = 0) throws {
         self.path = path
@@ -1564,6 +1647,25 @@ private final class UnixSocketResponder {
         lock.unlock()
 
         if fd >= 0 {
+            // Darwin does not wake a thread blocked in accept() when the listener is
+            // closed. Left blocked, the loop would accept on whatever socket next reuses
+            // this descriptor number and answer another test's CLI. Wake it with one
+            // throwaway connection and let it exit before closing the listener.
+            let wake = socket(AF_UNIX, SOCK_STREAM, 0)
+            if wake >= 0 {
+                var address = sockaddr_un()
+                var length = socklen_t(MemoryLayout<sockaddr_un>.size)
+                let named = withUnsafeMutablePointer(to: &address) { pointer in
+                    pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
+                } == 0
+                if named {
+                    _ = withUnsafePointer(to: &address) { pointer in
+                        pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(wake, $0, length) }
+                    }
+                }
+                close(wake)
+            }
+            _ = acceptLoopExited.wait(timeout: .now() + 2)
             close(fd)
         }
         unlink(path)
@@ -1576,12 +1678,16 @@ private final class UnixSocketResponder {
     }
 
     private func acceptLoop(listenerFD: Int32) {
+        defer { acceptLoopExited.signal() }
         while !isStopped {
             let clientFD = accept(listenerFD, nil, nil)
-            if clientFD < 0 {
-                if isStopped {
-                    return
+            if isStopped {
+                if clientFD >= 0 {
+                    close(clientFD)
                 }
+                return
+            }
+            if clientFD < 0 {
                 continue
             }
             handle(clientFD: clientFD)

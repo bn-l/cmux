@@ -87,6 +87,9 @@ def main() -> int:
         missing_socket = root / "missing.sock"
         env = {
             "HOME": str(root),
+            # Foundation ignores HOME; without this the CLI reads the developer's
+            # saved socket password and sends it to the fake socket as `auth`.
+            "CFFIXED_USER_HOME": str(root),
             "PATH": f"{bin_dir}:/usr/bin:/bin:/opt/homebrew/bin",
             "CMUX_SOCKET_PATH": str(missing_socket),
         }

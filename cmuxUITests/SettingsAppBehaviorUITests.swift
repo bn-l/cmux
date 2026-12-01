@@ -123,7 +123,7 @@ final class SettingsAppBehaviorUITests: SettingsUITestCase {
         static let inheritOn = "New workspaces start in the focused workspace's working directory."
         static let inheritOff = "New workspaces leave their working directory unset so Ghostty's working-directory setting can apply."
 
-        static let paletteOn = "Cmd+P also matches panel surfaces across workspaces."
+        static let paletteOn = "Cmd+P also matches terminal, browser, and markdown surfaces across workspaces."
         static let paletteOff = "Cmd+P matches workspace rows only."
     }
 
@@ -233,7 +233,7 @@ final class SettingsAppBehaviorUITests: SettingsUITestCase {
 
         XCTAssertTrue(
             poll(timeout: 4.0) { subtitleText(window, Subtitle.paletteOn).exists },
-            "Enabling all-surfaces should show the panel-surfaces subtitle"
+            "Enabling all-surfaces should show the all-surfaces subtitle"
         )
         XCTAssertTrue(
             poll(timeout: 4.0) { !subtitleText(window, Subtitle.paletteOff).exists },

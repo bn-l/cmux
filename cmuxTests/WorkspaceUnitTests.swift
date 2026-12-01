@@ -1534,7 +1534,7 @@ final class KeyboardShortcutSettingsFileStoreTests: XCTestCase {
         XCTAssertEqual(invalidPrimaryStore.activeSourcePath, primaryURL.path)
     }
 
-    func testPersistedShortcutOverridesSettingsFileShortcutValues() throws {
+    func testSettingsFileShortcutOverridesPersistedShortcutValues() throws {
         let directoryURL = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directoryURL) }
 
@@ -1561,9 +1561,12 @@ final class KeyboardShortcutSettingsFileStoreTests: XCTestCase {
             startWatching: false
         )
 
+        // A binding in cmux.json outranks a shortcut saved through Settings: the file
+        // owns the action for as long as it defines it, and Settings reports the row as
+        // managed (and disables its recorder) instead of editing it.
         XCTAssertEqual(
             KeyboardShortcutSettings.shortcut(for: .newTab),
-            StoredShortcut(key: "n", command: true, shift: false, option: false, control: false)
+            StoredShortcut(key: "b", command: false, shift: false, option: false, control: true, chordKey: "c")
         )
         XCTAssertTrue(KeyboardShortcutSettings.isManagedBySettingsFile(.newTab))
     }
@@ -1717,17 +1720,19 @@ final class KeyboardShortcutSettingsFileStoreTests: XCTestCase {
         XCTAssertNil(cmuxConfigStore.resolvedAction(id: "first"))
         XCTAssertNotNil(cmuxConfigStore.resolvedAction(id: "second"))
 #else
-        throw XCTSkip("menu selector regression requires DEBUG app test helpers")
+        throw TestRequirementFailure("menu selector regression requires DEBUG app test helpers")
 #endif
     }
 
-    func testSettingsFileShortcutCanBeOverriddenFromUI() throws {
+    func testSettingsFileShortcutCannotBeOverriddenFromUI() throws {
         let directoryURL = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directoryURL) }
 
         let settingsFileURL = directoryURL.appendingPathComponent("cmux.json", isDirectory: false)
         let missingSettingsFileURL = directoryURL.appendingPathComponent("missing.json", isDirectory: false)
-        let editedShortcut = StoredShortcut(key: "n", command: true, shift: false, option: false, control: false)
+        // Distinct from newTab's built-in cmd+n so the closing assertion can tell a
+        // refused write apart from one that persisted but was outranked.
+        let editedShortcut = StoredShortcut(key: "j", command: true, shift: false, option: true, control: false)
         let managedShortcut = StoredShortcut(key: "b", command: false, shift: false, option: false, control: true, chordKey: "c")
 
         try writeSettingsFile(
@@ -1754,7 +1759,10 @@ final class KeyboardShortcutSettingsFileStoreTests: XCTestCase {
             for: .newTab
         )
 
-        XCTAssertEqual(KeyboardShortcutSettings.shortcut(for: .newTab), editedShortcut)
+        // The Settings row for a file-managed action is disabled and subtitled
+        // "Managed in cmux.json", and setShortcut refuses the write behind it, so the
+        // file's chord stays in effect.
+        XCTAssertEqual(KeyboardShortcutSettings.shortcut(for: .newTab), managedShortcut)
 
         KeyboardShortcutSettings.resetShortcut(for: .newTab)
 
@@ -3618,10 +3626,11 @@ final class WorkspaceCreationConfigSanitizationTests: XCTestCase {
             injectedConfig = config
         }
 
-        override func inheritedTerminalConfigForNewWorkspace(
+        override func inheritedTerminalFontPointsForNewWorkspace(
             workspace: Workspace?
-        ) -> CmuxSurfaceConfigTemplate? {
-            injectedConfig ?? super.inheritedTerminalConfigForNewWorkspace(workspace: workspace)
+        ) -> Float? {
+            injectedConfig?.fontSize
+                ?? super.inheritedTerminalFontPointsForNewWorkspace(workspace: workspace)
         }
 
         override func makeWorkspaceForCreation(
@@ -3663,6 +3672,7 @@ final class WorkspaceCreationConfigSanitizationTests: XCTestCase {
     func testAddWorkspacePassesSanitizedInheritedConfigTemplate() {
         let manager = UnsafeConfigSnapshotTabManager()
         manager.installInjectedConfig(fontSize: 19)
+        defer { manager.tabs.forEach { $0.teardownAllPanels() } }
 
         _ = manager.addWorkspace()
 
@@ -4607,7 +4617,7 @@ final class WorkspaceTeardownTests: XCTestCase {
         workspace.debugReconcileTerminalPortalVisibilityForTesting()
         XCTAssertFalse(terminalPanel.hostedView.debugPortalVisibleInUI)
 #else
-        throw XCTSkip("Debug-only regression test")
+        throw TestRequirementFailure("Debug-only regression test")
 #endif
     }
 }
@@ -4637,6 +4647,7 @@ final class WorkspaceSplitWorkingDirectoryTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
 
         let contentView = try XCTUnwrap(window.contentView, "Expected content view")
 
@@ -4731,7 +4742,7 @@ final class WorkspaceSplitWorkingDirectoryTests: XCTestCase {
         XCTAssertNotNil(splitPanel, "Expected split creation to survive a stale inherited surface pointer")
         XCTAssertNil(sourcePanel.surface.surface, "Expected stale surface pointer to be quarantined")
 #else
-        throw XCTSkip("Debug-only regression test")
+        throw TestRequirementFailure("Debug-only regression test")
 #endif
     }
 
@@ -4764,7 +4775,7 @@ final class WorkspaceSplitWorkingDirectoryTests: XCTestCase {
         XCTAssertNotNil(createdPanel, "Expected terminal creation to survive a stale inherited surface pointer")
         XCTAssertNil(sourcePanel.surface.surface, "Expected stale surface pointer to be quarantined")
 #else
-        throw XCTSkip("Debug-only regression test")
+        throw TestRequirementFailure("Debug-only regression test")
 #endif
     }
 }
@@ -4773,12 +4784,14 @@ final class WorkspaceSplitWorkingDirectoryTests: XCTestCase {
 @MainActor
 final class WorkspaceTerminalFocusRecoveryTests: XCTestCase {
     private func makeWindow() -> NSWindow {
-        NSWindow(
+        let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 360, height: 220),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
+        return window
     }
 
     private func makeMouseEvent(
@@ -5101,7 +5114,7 @@ final class WorkspaceTerminalFocusRecoveryTests: XCTestCase {
         leftPanel.hostedView.clearSuppressReparentFocus()
         XCTAssertTrue(leftPanel.surface.debugDesiredFocusState())
 #else
-        throw XCTSkip("Debug-only regression test")
+        throw TestRequirementFailure("Debug-only regression test")
 #endif
     }
 
@@ -5126,7 +5139,7 @@ final class WorkspaceTerminalFocusRecoveryTests: XCTestCase {
         XCTAssertFalse(workspace.debugHasPendingReparentFocusSuppressionsForTesting())
         XCTAssertFalse(panel.hostedView.debugIsSuppressingReparentFocusForTesting())
 #else
-        throw XCTSkip("Debug-only regression test")
+        throw TestRequirementFailure("Debug-only regression test")
 #endif
     }
 }
@@ -6205,7 +6218,15 @@ final class WorkspacePanelGitBranchTests: XCTestCase {
 
     func testForkAgentWorkspaceLaunchInRemoteWorkspacePreservesRemoteContext() throws {
         let workspace = Workspace()
-        let agentSocketPath = "/tmp/cmux-fork-agent.sock"
+        // `WorkspaceRemoteConfiguration.resolvedAgentSocketPath` only propagates an
+        // agent socket that exists on disk; otherwise `ForwardAgent=yes` falls back
+        // to the test host's own SSH_AUTH_SOCK. Bind a real one for the fork.
+        let agentSocketPath = SSHStartupManualReconnectTests.makeSocketPath("fork-agent")
+        let socketFD = try SSHStartupManualReconnectTests.bindUnixSocket(at: agentSocketPath)
+        defer {
+            Darwin.close(socketFD)
+            unlink(agentSocketPath)
+        }
         workspace.configureRemoteConnection(
             WorkspaceRemoteConfiguration(
                 destination: "cmux-macmini",
@@ -6642,10 +6663,11 @@ final class WorkspacePanelGitBranchTests: XCTestCase {
         }
 
         var publishCount = 0
-        let cancellable = workspace.objectWillChange.sink { _ in
+        let cancellable = workspace.sidebarObservationPublisher.sink {
             publishCount += 1
         }
         defer { cancellable.cancel() }
+        publishCount = 0
 
         workspace.updatePanelGitBranch(panelId: panelId, branch: "main", isDirty: false)
         let baselinePublishCount = publishCount
@@ -6653,7 +6675,7 @@ final class WorkspacePanelGitBranchTests: XCTestCase {
         XCTAssertGreaterThan(
             baselinePublishCount,
             0,
-            "Expected the first focused branch update to publish workspace changes"
+            "Expected the first focused branch update to publish sidebar changes"
         )
 
         workspace.updatePanelGitBranch(panelId: panelId, branch: "main", isDirty: false)
@@ -6661,7 +6683,7 @@ final class WorkspacePanelGitBranchTests: XCTestCase {
         XCTAssertEqual(
             publishCount,
             baselinePublishCount,
-            "Expected identical focused branch refreshes to avoid extra workspace publishes"
+            "Expected identical focused branch refreshes to avoid extra sidebar publishes"
         )
     }
 
@@ -6675,10 +6697,11 @@ final class WorkspacePanelGitBranchTests: XCTestCase {
         workspace.updatePanelGitBranch(panelId: panelId, branch: "feature/sidebar-pr", isDirty: false)
 
         var publishCount = 0
-        let cancellable = workspace.objectWillChange.sink { _ in
+        let cancellable = workspace.sidebarObservationPublisher.sink {
             publishCount += 1
         }
         defer { cancellable.cancel() }
+        publishCount = 0
 
         let pullRequestURL = URL(string: "https://github.com/manaflow-ai/cmux/pull/2388")!
         workspace.updatePanelPullRequest(
@@ -6694,7 +6717,7 @@ final class WorkspacePanelGitBranchTests: XCTestCase {
         XCTAssertGreaterThan(
             baselinePublishCount,
             0,
-            "Expected the first focused pull request update to publish workspace changes"
+            "Expected the first focused pull request update to publish sidebar changes"
         )
 
         workspace.updatePanelPullRequest(
@@ -6709,7 +6732,7 @@ final class WorkspacePanelGitBranchTests: XCTestCase {
         XCTAssertEqual(
             publishCount,
             baselinePublishCount,
-            "Expected identical focused pull request refreshes to avoid extra workspace publishes"
+            "Expected identical focused pull request refreshes to avoid extra sidebar publishes"
         )
     }
 
@@ -6743,8 +6766,13 @@ final class WorkspacePanelGitBranchTests: XCTestCase {
         )
     }
 
+    /// The focused-panel binding (`pullRequest`) and the sidebar list are two
+    /// different things: the binding follows focus, while the list is the
+    /// workspace's deduplicated PR rows in pane/tab order — the same all-panel
+    /// model `sidebarGitBranchesInDisplayOrder()` uses, and what both consumers
+    /// (`taskStatusSignals`, the control-sidebar snapshot) actually want.
     @MainActor
-    func testSidebarPullRequestsTrackFocusedPanelOnly() {
+    func testSidebarPullRequestsListAllPanelsWhileFocusedBindingTracksFocus() {
         let workspace = Workspace()
         guard let firstPanelId = workspace.focusedPanelId,
               let paneId = workspace.paneId(forPanelId: firstPanelId),
@@ -6763,14 +6791,18 @@ final class WorkspacePanelGitBranchTests: XCTestCase {
             status: .open
         )
 
-        XCTAssertNil(workspace.pullRequest)
-        XCTAssertTrue(
-            workspace.sidebarPullRequestsInDisplayOrder().isEmpty,
-            "Expected background panel PRs to stay hidden while the focused panel has no PR"
+        XCTAssertNil(workspace.pullRequest, "The focused panel has no PR, so the binding stays nil")
+        XCTAssertEqual(
+            workspace.sidebarPullRequestsInDisplayOrder().map(\.number),
+            [1629],
+            "The sidebar list covers every panel, not just the focused one"
         )
 
         workspace.focusPanel(secondPanel.id)
 
+        // The list is unchanged because it never depended on focus. (The
+        // `pullRequest` binding itself lands in the coalesced focus reconcile,
+        // so it is not observable synchronously here.)
         XCTAssertEqual(
             workspace.sidebarPullRequestsInDisplayOrder().map(\.number),
             [1629]
@@ -7555,7 +7587,7 @@ final class ExtensionWorktreePrototypeTests: XCTestCase {
             // test honest if a runner still diverges.
             if output.contains("libxcodebuildLoader")
                 || output.contains("Error loading required libraries") {
-                throw XCTSkip("git toolchain unavailable on this runner: \(output)")
+                throw TestRequirementFailure("git toolchain unavailable on this runner: \(output)")
             }
             XCTFail("git \(arguments.joined(separator: " ")) failed: \(output)")
             throw NSError(domain: "ExtensionWorktreePrototypeTests", code: Int(process.terminationStatus))

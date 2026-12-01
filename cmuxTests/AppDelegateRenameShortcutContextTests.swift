@@ -289,6 +289,7 @@ struct AppDelegateRenameShortcutContextTests {
                 backing: .buffered,
                 defer: false
             )
+            probeWindow.isReleasedWhenClosed = false
             let contentView = NSView(frame: probeWindow.contentRect(forFrameRect: probeWindow.frame))
             let probeView = ShortcutContextGhosttyCommandEquivalentProbeView(
                 frame: NSRect(x: 0, y: 0, width: 200, height: 120)

@@ -41,11 +41,11 @@ def main() -> int:
     ghostty_zsh_dir = root / "ghostty" / "src" / "shell-integration" / "zsh"
 
     if not (cmux_wrapper_dir / ".zshenv").exists():
-        print(f"SKIP: missing cmux wrapper .zshenv at {cmux_wrapper_dir}")
-        return 0
+        print(f"FAIL: missing cmux wrapper .zshenv at {cmux_wrapper_dir}")
+        return 1
     if not (ghostty_zsh_dir / ".zshenv").exists():
-        print(f"SKIP: missing Ghostty zsh .zshenv at {ghostty_zsh_dir}")
-        return 0
+        print(f"FAIL: missing Ghostty zsh .zshenv at {ghostty_zsh_dir}")
+        return 1
 
     base = Path("/tmp") / f"cmux_histfile_ghostty_stack_{os.getpid()}"
     try:

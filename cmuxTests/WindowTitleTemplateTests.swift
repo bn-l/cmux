@@ -10,6 +10,7 @@ import Testing
 @testable import cmux
 #endif
 
+@MainActor
 @Suite(.serialized)
 struct WindowTitleTemplateTests {
     private let backupsDefaultsKey = "cmux.settingsFile.backups.v1"
@@ -198,6 +199,7 @@ struct WindowTitleTemplateTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         manager.window = window
         defer {
             manager.window = nil
@@ -244,6 +246,7 @@ struct WindowTitleTemplateTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         manager.window = window
         defer {
             manager.window = nil
@@ -323,6 +326,7 @@ struct WindowTitleTemplateTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         manager.window = window
         defer {
             manager.window = nil

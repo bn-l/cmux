@@ -324,8 +324,7 @@ extension CLINotifyProcessIntegrationRegressionTests {
 
         let socketHandled = startMockServer(
             listenerFD: listenerFD,
-            state: state,
-            connectionCount: 2
+            state: state
         ) { line in
             guard let payload = self.jsonObject(line),
                   let id = payload["id"] as? String,
@@ -333,7 +332,9 @@ extension CLINotifyProcessIntegrationRegressionTests {
                 return self.malformedRequestResponse(raw: line)
             }
             let params = payload["params"] as? [String: Any] ?? [:]
-            if method != "workspace.remote.pty_attach_end" {
+            // Only the lifecycle-bearing methods carry the id; pty_resize and
+            // pty_attach_end do not (upstream's version of this test).
+            if method == "workspace.remote.pty_bridge" || method == "workspace.remote.pty_sessions" {
                 XCTAssertEqual(params["lifecycle_id"] as? String, lifecycleId)
             }
             switch method {
@@ -407,7 +408,7 @@ extension CLINotifyProcessIntegrationRegressionTests {
 
     private func startBridgeErrorServer(listenerFD: Int32, message: String, code: String) -> XCTestExpectation {
         let handled = expectation(description: "pty bridge coded error server handled")
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             defer { handled.fulfill() }
 
             var clientAddr = sockaddr_in()

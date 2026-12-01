@@ -52,7 +52,9 @@ extension TerminalController: ControlBrowserPanelContext {
 
     func controlBrowserPanelNavigate(panelID: UUID, urlString: String) -> Bool {
         guard let panel = browserPanelV1Panel(panelID: panelID) else { return false }
-        panel.navigateSmart(urlString)
+        // `false` reports "panel not found" to the v1 caller, so an unloadable URL
+        // stays a silent no-op here as it was with navigateSmart.
+        panel.navigateAutomation(urlString)
         return true
     }
 

@@ -34,6 +34,7 @@ final class CJKIMEMarkedSelectionTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
 
         let contentView = try XCTUnwrap(window.contentView)
         hostedView.frame = contentView.bounds

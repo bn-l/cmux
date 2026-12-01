@@ -1,63 +1,44 @@
 #!/bin/bash
-# Test script that sends keystrokes to cmux via AppleScript
-# This tests the actual keyboard input path through the app
+# Ctrl+C and Ctrl+D typed on the real keyboard path (System Events -> AppKit ->
+# Ghostty key encoding -> PTY) reach the foreground job of a cmux terminal.
+#
+# Drives only its own tagged Debug build (CMUX_APP_PATH, see tagged_app_harness.sh)
+# and refuses to type unless that app is frontmost. Needs Accessibility, so run it
+# from Terminal.app, e.g. `CMUX_APP_PATH=".../cmux DEV <tag>.app" bash tests/test_app_keystrokes.sh`.
 
-set -e
+set -euo pipefail
+. "$(dirname "$0")/tagged_app_harness.sh"
 
-echo "=== cmux Keystroke Test ==="
-echo ""
+harness_init
+harness_launch
+OUT="$HARNESS_TMP/out"
+mkdir -p "$OUT"
 
-# Check if cmux is running
-if ! pgrep -x "cmux" > /dev/null; then
-    echo "Error: cmux is not running"
-    echo "Please start cmux first"
-    exit 1
-fi
+# Arrange: the terminal's shell is ready to run commands.
+harness_cli send "echo ok > '$OUT/ready'\n" >/dev/null
+harness_wait_file "$OUT/ready" "the terminal shell never ran a command" 30
+harness_activate
 
-echo "cmux is running"
-echo ""
-
-# Activate cmux
-osascript -e 'tell application "cmux" to activate'
+# Ctrl+C interrupts a foreground `sleep 30`.
+harness_cli send "echo started > '$OUT/sleep-started'; sleep 30\n" >/dev/null
+harness_wait_file "$OUT/sleep-started" "sleep 30 did not start" 10
 sleep 0.5
+harness_key 'keystroke "c" using control down'
+harness_cli send "echo \$? > '$OUT/sigint-rc'\n" >/dev/null
+harness_wait_file "$OUT/sigint-rc" "Ctrl+C did not interrupt sleep 30" 10
+sigint_rc="$(cat "$OUT/sigint-rc")"
+[ "$sigint_rc" = "130" ] || harness_fail "expected sleep to end by SIGINT (status 130), got status $sigint_rc"
 
-echo "Test 1: Testing Ctrl+C (SIGINT)"
-echo "  Typing 'sleep 30' and pressing Enter..."
-
-# Type the command
-osascript -e 'tell application "System Events" to keystroke "sleep 30"'
-sleep 0.2
-osascript -e 'tell application "System Events" to keystroke return'
+# Ctrl+D ends `cat` with EOF after the line it already read.
+harness_cli send "echo started > '$OUT/cat-started'; cat > '$OUT/cat-out'; echo \$? > '$OUT/cat-rc'\n" >/dev/null
+harness_wait_file "$OUT/cat-started" "cat did not start" 10
 sleep 0.5
+harness_cli send "hello from cmux\n" >/dev/null
+sleep 0.3
+harness_key 'keystroke "d" using control down'
+harness_wait_file "$OUT/cat-rc" "Ctrl+D did not end cat with EOF" 10
+cat_rc="$(cat "$OUT/cat-rc")"
+[ "$cat_rc" = "0" ] || harness_fail "expected cat to exit 0 on EOF, got status $cat_rc"
+[ "$(cat "$OUT/cat-out")" = "hello from cmux" ] || harness_fail "cat read unexpected input: $(cat "$OUT/cat-out" | od -c | head -3)"
 
-echo "  Sending Ctrl+C..."
-# Send Ctrl+C
-osascript -e 'tell application "System Events" to keystroke "c" using control down'
-sleep 0.5
-
-echo "  If you see '^C' or the command was interrupted, Ctrl+C is working!"
-echo ""
-
-echo "Test 2: Testing Ctrl+D (EOF)"
-echo "  Starting cat command..."
-
-# Type cat command
-osascript -e 'tell application "System Events" to keystroke "cat"'
-sleep 0.2
-osascript -e 'tell application "System Events" to keystroke return'
-sleep 0.5
-
-echo "  Sending Ctrl+D..."
-# Send Ctrl+D
-osascript -e 'tell application "System Events" to keystroke "d" using control down'
-sleep 0.5
-
-echo "  If cat exited, Ctrl+D is working!"
-echo ""
-
-echo "=== Manual Verification Required ==="
-echo "Please check the cmux window to verify:"
-echo "  1. The 'sleep 30' command was interrupted by Ctrl+C"
-echo "  2. The 'cat' command exited after Ctrl+D"
-echo ""
-echo "If both worked, the fix is successful!"
+echo "PASS: Ctrl+C interrupts and Ctrl+D ends input on the real keyboard path"

@@ -89,8 +89,8 @@ def _assert_effective(resp: dict, want_cols: int, want_rows: int, label: str) ->
 
 def main() -> int:
     if shutil.which("go") is None:
-        print("SKIP: go is not available")
-        return 0
+        print("FAIL: go is not available")
+        return 1
 
     daemon_dir = _daemon_module_dir()
     _must(daemon_dir.is_dir(), f"Missing daemon module directory: {daemon_dir}")

@@ -39,11 +39,12 @@ When we change the fork, update this document and the parent submodule SHA.
   layouts, `CompressionIterator`, and embedded surface wheel APIs must be
   reconciled with upstream renderer/compression changes as one unit.
 
-Current cmux pinned fork head: `fa1025f3f` on fork branch `cmux-1.4.0`: Ghostty
+Current cmux pinned fork head: `235251ccd` on fork branch `cmux-1.4.0`: Ghostty
 v1.4.0 merged into the previous pin `75e516284` (branch `cmux-smooth-scroll`),
-plus a Zig 0.17 fix for the helper CLI's usage output. Built with Zig 0.17.0.
+plus a Zig 0.17 fix for the helper CLI's usage output (`fa1025f3f`) and the zsh
+Pure prompt redraw fix (section 15). Built with Zig 0.17.0.
 Prebuilt archive:
-https://github.com/bn-l/ghostty/releases/tag/xcframework-fa1025f3f511e0b9d0083ea98721677233fd3612-crashsubdir-cmux-crash-v1
+https://github.com/bn-l/ghostty/releases/tag/xcframework-235251ccd774d647c8a8a163e85df24fcd6fa6d7-crashsubdir-cmux-crash-v1
 
 ### Ghostty 1.4.0 merge (`75e516284` + v1.4.0 `83fb95624` = `afcdfb972`)
 
@@ -560,17 +561,46 @@ tend to conflict together during rebases.
     `App.focusedSurface`, or the embedded surface close path should preserve
     serialization of registry/focus mutation across create and free.
 
-The current cmux pin is the merged head `34cbf180d`, which merges the surface
-registry serialization (`e5c962a72`, section 14, landed on cmux `main` via
-branch `issue-5458-surface-registry-lock`) into the Cmd-click link fix line
-(`df789cd4b`, section 13) on top of the iOS render bounded-acquire pin
-(`f78189ac1`). It is reachable from `manaflow-ai/ghostty` through branch
-`issue-5128-alt-screen-link-open`. Published
-`xcframework-34cbf180d8917b802d61d9929cfb493594f2ab52-crashsubdir-cmux-crash-v1`
-and pinned its archive checksum in `scripts/ghosttykit-checksums.txt`. The
-release and checksum pin must be regenerated whenever this commit changes, even
-for comment-only amends, because the release tag is keyed by the Ghostty commit
-SHA.
+### 15) zsh Pure-style prompt redraw markers
+
+- Commits:
+  - `f1492f2fc` (fix(zsh): stop Pure-style prompts from repeating the preprompt line)
+  - `235251ccd` (fix(zsh): stop OSC 133 marks piling up in Pure-style PS1 and PS2)
+- Files:
+  - `src/shell-integration/zsh/ghostty-integration`
+- Summary:
+  - Re-applies the fork's March 2026 Pure fix (`8ade43ce5`, `0cf559581`,
+    `312c7b23a`, `404a3f175`; merged via manaflow PR #12). The 2026-04-07
+    upstream merge `fec0e6bc0` used `-X theirs` and replaced it with upstream's
+    PS1 save/restore code (`23f3cd5f1`). It was not superseded, as this
+    document said earlier: Pure users saw a stale, repeated preprompt line.
+  - precmd prints `133;A;cl=line` once per new prompt; PS1 carries
+    `133;P;k=i`, so `zle reset-prompt` redraws mark the prompt start in place
+    instead of replaying a fresh-line mark.
+  - No `133;P;k=s` continuation marks for prompts containing `\n%{\r%}`
+    (Pure's `prompt_newline`). The mark broke Pure's
+    `${PROMPT##*$'\n%{\r%}'}` preprompt strip, so every async render
+    re-prepended the old preprompt line. Ghostty already marks rows after a
+    newline inside a prompt as continuations.
+  - Marks are added to PS1/PS2 only when missing. Pure keeps the tail of its
+    previous PROMPT (including `133;B`), and its async render stops the
+    save/restore step from restoring PS1/PS2, so unconditional adds grew both
+    by one set of marks per prompt.
+  - zle-line-init fallback treats a `133;P` mark in PS1 as already marked.
+- Tests (cmux): `tests/test_ghostty_zsh_prompt_redraw_uses_prompt_start.py`,
+  `tests/test_ghostty_zsh_pure_hidden_cr_omits_continuation_marker.py`,
+  `tests/test_ghostty_zsh_pure_preprompt_redraw.py`.
+- Conflict notes:
+  - Upstream rewrites of `_ghostty_precmd` (PS1 save/restore, multiline
+    marking, `mark1`) will conflict here. Do not resolve with `-X theirs`.
+    Re-check that PS1 never gets a mark between `\n` and `%{\r%}`, that
+    `133;A` is not embedded in PS1, and rerun the three cmux tests.
+
+The current cmux pin is `235251ccd` on bn-l/ghostty branch `cmux-1.4.0`
+(Ghostty 1.4.0 merge `afcdfb972` + `fa1025f3f` Zig 0.17 helper fix + section 15).
+The GhosttyKit release and checksum pin must be regenerated whenever this commit
+changes, even for shell-integration-only changes, because the release tag is
+keyed by the Ghostty commit SHA.
 
 ## Upstreamed fork changes
 
@@ -578,11 +608,6 @@ SHA.
 
 - Was local in the fork as `10a585754`.
 - Landed upstream as `bb646926f`, so it is no longer carried as a fork-only patch.
-
-### zsh prompt redraw follow-ups
-
-- Were local in the fork as `8ade43ce5`, `0cf559581`, `312c7b23a`, and `404a3f175`.
-- Dropped during the March 30, 2026 rebase because newer Ghostty prompt-marking changes on the refreshed base superseded these fork-only zsh redraw patches, so cmux no longer carries them separately.
 
 ### initial focus seeding and DECSET 1004 startup behavior
 

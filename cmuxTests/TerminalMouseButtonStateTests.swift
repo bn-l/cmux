@@ -168,6 +168,7 @@ struct TerminalMouseButtonStateTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let contentView = try #require(window.contentView)
         surface.hostedView.frame = contentView.bounds
         surface.hostedView.autoresizingMask = [.width, .height]

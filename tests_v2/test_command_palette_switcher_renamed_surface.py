@@ -73,7 +73,7 @@ def _current_surface_id(client: cmux, workspace_id: str) -> str:
 
 
 def main() -> int:
-    with cmux(SOCKET_PATH) as client:
+    with cmux(SOCKET_PATH) as client, client.switcher_searching_all_surfaces():
         client.activate_app()
         time.sleep(0.2)
 
@@ -121,6 +121,17 @@ def main() -> int:
         _wait_until(
             lambda: token in str(_palette_results(client, window_id).get("query") or "").strip().lower(),
             message="switcher query did not update to renamed surface token",
+        )
+
+        # Surface rows join the results when the asynchronous search over the larger
+        # all-surfaces corpus finishes; until then the workspace row can show alone.
+        _wait_until(
+            lambda: any(
+                str((row or {}).get("command_id") or "").startswith("switcher.surface.")
+                for row in (_palette_results(client, window_id, limit=60).get("results") or [])
+            ),
+            timeout_s=8.0,
+            message="switcher results never produced a surface row for the query",
         )
 
         result_rows = (_palette_results(client, window_id, limit=24).get("results") or [])

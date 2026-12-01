@@ -95,10 +95,21 @@ import Testing
         #expect(result.stdout == "before=OFF;after=ON\n")
 
         let commands = state.snapshot()
-        let workspaceListPayload = try #require(
-            commands.compactMap(v2Payload).first { $0["method"] as? String == "workspace.list" }
-        )
-        #expect((workspaceListPayload["params"] as? [String: Any])?["window_id"] as? String == windowId)
+        // The ref resolves client-side (#13964). This host lists the ref in every
+        // `workspace.list`, so one listing resolves it: the parameterless snapshot
+        // read, or a read scoped to the one window. A second listing would mean the
+        // CLI kept scanning after the ref was already found.
+        let workspaceListPayloads = commands.compactMap(v2Payload).filter {
+            $0["method"] as? String == "workspace.list"
+        }
+        #expect(workspaceListPayloads.count == 1, Comment(rawValue: commands.joined(separator: "\n")))
+        for payload in workspaceListPayloads {
+            let params = payload["params"] as? [String: Any] ?? [:]
+            #expect(
+                params.isEmpty || (params.count == 1 && params["window_id"] as? String == windowId),
+                Comment(rawValue: "unexpected workspace.list params: \(params)")
+            )
+        }
         #expect(commands.last == "workspace_loading manual on --tab=\(workspaceId)")
     }
 
@@ -178,7 +189,7 @@ import Testing
         handler: @escaping @Sendable (String) -> String
     ) -> DispatchSemaphore {
         let handled = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             var clientAddr = sockaddr_un()
             var clientAddrLen = socklen_t(MemoryLayout<sockaddr_un>.size)
             let clientFD = withUnsafeMutablePointer(to: &clientAddr) { ptr in
@@ -247,7 +258,7 @@ import Testing
         let stderrPipe = Pipe()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = arguments
-        process.environment = environment
+        process.environment = cliTestIsolatedEnvironment(environment)
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
@@ -259,7 +270,7 @@ import Testing
         }
 
         let exitSignal = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             process.waitUntilExit()
             exitSignal.signal()
         }

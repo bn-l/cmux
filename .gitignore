@@ -46,6 +46,8 @@ node_modules/
 # Test outputs
 tests/visual_output/
 tests/visual_report.html
+tests_v2/visual_report.html
+tests_v2/terminal_input_report.html
 experiments/*/target/
 
 # Stale pre-rebrand Rust TUI dir (renamed to cmux-tui/; old checkouts may

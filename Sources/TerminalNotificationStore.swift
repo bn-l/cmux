@@ -262,6 +262,13 @@ final class TerminalNotificationStore: ObservableObject {
         effects in
         store.playSuppressedNotificationFeedback(for: notification, effects: effects)
     }
+#if DEBUG
+    /// Notifications handed to external delivery (banner, sound, command) and ones
+    /// kept to in-app feedback because their app and panel were focused, since launch.
+    /// Read by `debug.notification.delivery_counts` so socket tests can tell them apart.
+    private(set) var debugExternalDeliveryCount = 0
+    private(set) var debugSuppressedDeliveryCount = 0
+#endif
     struct NotificationHookFailureThrottleKey: Hashable {
         let hookId: String
         let sourcePath: String?
@@ -1068,8 +1075,14 @@ final class TerminalNotificationStore: ObservableObject {
         )
 #endif
         if shouldSuppressExternalDelivery {
+#if DEBUG
+            debugSuppressedDeliveryCount += 1
+#endif
             suppressedNotificationFeedbackHandler(self, notification, effects)
         } else {
+#if DEBUG
+            debugExternalDeliveryCount += 1
+#endif
             notificationDeliveryHandler(self, notification, effects)
         }
     }

@@ -15,8 +15,8 @@ def main() -> int:
     root = Path(__file__).resolve().parents[1]
     integration_script = root / "Resources" / "shell-integration" / "cmux-zsh-integration.zsh"
     if not integration_script.exists():
-        print(f"SKIP: missing zsh integration script at {integration_script}")
-        return 0
+        print(f"FAIL: missing zsh integration script at {integration_script}")
+        return 1
 
     base = Path("/tmp") / f"cmux_scrollback_color_replay_{os.getpid()}"
     try:

@@ -145,13 +145,13 @@ def main() -> int:
     resources_dir = root / "ghostty" / "src"
 
     if not (wrapper_dir / ".zshenv").exists():
-        print(f"SKIP: missing Ghostty zsh wrapper at {wrapper_dir}")
-        return 0
+        print(f"FAIL: missing Ghostty zsh wrapper at {wrapper_dir}")
+        return 1
 
     zsh_path = shutil.which("zsh")
     if zsh_path is None:
-        print("SKIP: zsh not installed")
-        return 0
+        print("FAIL: zsh not installed")
+        return 1
 
     base = Path(tempfile.mkdtemp(prefix="cmux_ghostty_pure_hidden_cr_"))
     try:

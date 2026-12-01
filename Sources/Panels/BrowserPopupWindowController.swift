@@ -571,7 +571,6 @@ private class PopupUIDelegate: BrowserPDFPreviewActionUIDelegate {
     var downloadDelegate: WKDownloadDelegate?
     private let subframeDownloadIntents = BrowserSubframeDownloadIntentTracker()
     private let basicAuthPromptCoordinator = BrowserHTTPBasicAuthPromptCoordinator()
-    private let clientCertificateAuthenticationController = BrowserClientCertificateAuthenticationController()
     private let sslBypassState = BrowserSSLTrustBypassState()
     private var lastAttemptedURL: URL?
     private var lastAttemptedRequest: URLRequest?
@@ -584,7 +583,6 @@ private class PopupUIDelegate: BrowserPDFPreviewActionUIDelegate {
 
     func cancelPendingAuthenticationPrompts() {
         basicAuthPromptCoordinator.cancelAll()
-        clientCertificateAuthenticationController.cancelAll()
     }
 
     private func recordAttemptedRequest(_ request: URLRequest) {
@@ -904,8 +902,8 @@ private class PopupUIDelegate: BrowserPDFPreviewActionUIDelegate {
             },
             completionHandler: completionHandler
         ) { return }
-        if clientCertificateAuthenticationController.handle(
-            challenge: challenge, in: webView, completionHandler: completionHandler
+        if BrowserClientCertificatePolicy.declineIfClientCertificateRequest(
+            challenge, completionHandler: completionHandler
         ) { return }
 
         completionHandler(.performDefaultHandling, nil)

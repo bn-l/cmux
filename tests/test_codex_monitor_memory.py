@@ -159,11 +159,7 @@ def test_codex_monitor_rss_reaches_a_plateau(cli_path: str, root: Path) -> None:
         }
     )
 
-    with FakeCmuxSocket(
-        socket_path,
-        None,
-        surface_delivery_target=(FAKE_WORKSPACE_ID, FAKE_SURFACE_ID),
-    ) as fake:
+    with FakeCmuxSocket(socket_path, None) as fake:
         try:
             run_codex_hook(
                 cli_path, socket_path, "session-start", hook_payload, environment

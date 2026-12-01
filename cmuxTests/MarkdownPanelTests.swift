@@ -11,6 +11,30 @@ import XCTest
 
 @MainActor
 final class MarkdownPanelTests: XCTestCase {
+    @MainActor
+    private final class RenderingActionRecorder {
+        typealias Action = MarkdownWebRenderingCoordinator.Action
+
+        let stream: AsyncStream<Action>
+        private let continuation: AsyncStream<Action>.Continuation
+        private(set) var actions: [Action] = []
+
+        init() {
+            let events = AsyncStream<Action>.makeStream()
+            stream = events.stream
+            continuation = events.continuation
+        }
+
+        func record(_ action: Action) {
+            actions.append(action)
+            continuation.yield(action)
+        }
+
+        func reset() {
+            actions.removeAll()
+        }
+    }
+
     func testMarkdownThemeUsesTransparentPageAndOverlayTintsForTranslucentBackgrounds() throws {
         let theme = MarkdownWebTheme.resolve(
             backgroundColor: NSColor(
@@ -195,6 +219,53 @@ final class MarkdownPanelTests: XCTestCase {
         XCTAssertEqual(panel.fontFamily, "Avenir Next")
     }
 
+    func testMarkdownPanelFindLifecycle() throws {
+        let fileManager = FileManager.default
+        let directoryURL = fileManager.temporaryDirectory
+            .appendingPathComponent("cmux-markdown-find-\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        let fileURL = directoryURL.appendingPathComponent("README.md")
+        try "# hello needle".write(to: fileURL, atomically: true, encoding: .utf8)
+        defer { try? fileManager.removeItem(at: directoryURL) }
+
+        let panel = MarkdownPanel(workspaceId: UUID(), filePath: fileURL.path)
+        defer { panel.close() }
+
+        XCTAssertNil(panel.searchState)
+
+        panel.startFind()
+        let firstState = try XCTUnwrap(panel.searchState)
+        firstState.needle = "needle"
+        let generationAfterStart = panel.searchFocusRequestGeneration
+        XCTAssertTrue(panel.canApplySearchFocusRequest(generationAfterStart))
+
+        // A second Cmd+F refocuses the existing bar instead of replacing it.
+        panel.startFind()
+        XCTAssertTrue(panel.searchState === firstState)
+        XCTAssertFalse(panel.canApplySearchFocusRequest(generationAfterStart))
+
+        // Hiding clears the bar and invalidates pending focus requests.
+        panel.hideFind()
+        XCTAssertNil(panel.searchState)
+        XCTAssertFalse(panel.canApplySearchFocusRequest(panel.searchFocusRequestGeneration))
+
+        // Reopening recovers the last needle so Cmd+F resumes the search.
+        panel.startFind()
+        XCTAssertEqual(panel.searchState?.needle, "needle")
+
+        // The find bar belongs to the preview surface: switching to text
+        // mode closes it, and Cmd+F in text mode is left to the editor's
+        // native find panel.
+        panel.setDisplayMode(.text)
+        XCTAssertNil(panel.searchState)
+        panel.startFind()
+        XCTAssertNil(panel.searchState)
+
+        panel.setDisplayMode(.preview)
+        panel.startFind()
+        XCTAssertNotNil(panel.searchState)
+    }
+
     func testFileOpenRoutesMarkdownFilesToPreviewMarkdownPanel() throws {
         let fileManager = FileManager.default
         let directoryURL = fileManager.temporaryDirectory
@@ -320,6 +391,11 @@ final class MarkdownPanelTests: XCTestCase {
         XCTAssertFalse(panel.isFileUnavailable)
 
         let reloaded = expectation(description: "markdown file change reloaded")
+        // An atomic write is a rename, so the watcher can re-read and republish the
+        // same content more than once. Over-fulfilling a one-shot expectation raises
+        // XCTest's API-violation exception while this test is suspended in
+        // `fulfillment(of:)`, which kills the test host instead of failing the test.
+        reloaded.assertForOverFulfill = false
         let cancellable = panel.$content.dropFirst().sink { content in
             if content == updatedContent {
                 reloaded.fulfill()
@@ -348,6 +424,7 @@ final class MarkdownPanelTests: XCTestCase {
             markdown: "# Existing\n",
             theme: theme,
             backgroundColor: .windowBackgroundColor,
+            isVisibleInUI: true,
             panelId: panelId,
             workspaceId: workspaceId,
             filePath: filePath,
@@ -363,6 +440,7 @@ final class MarkdownPanelTests: XCTestCase {
             markdown: "# Existing\n",
             theme: theme,
             backgroundColor: .windowBackgroundColor,
+            isVisibleInUI: true,
             panelId: panelId,
             workspaceId: workspaceId,
             filePath: filePath,
@@ -409,6 +487,159 @@ final class MarkdownPanelTests: XCTestCase {
         discardedWebView.onPointerDown?()
 
         XCTAssertEqual(discardedPointerDownCount, 0)
+    }
+
+    func testMarkdownWebViewReattachDoesNotRefreshInsideHostCallback() async {
+        var isActuallyVisible = true
+        let recorder = RenderingActionRecorder()
+        var events = recorder.stream.makeAsyncIterator()
+        var reentryCount = 0
+        let coordinator = MarkdownWebRenderingCoordinator(
+            initialBoundsSize: CGSize(width: 640, height: 360),
+            isActuallyVisible: { isActuallyVisible },
+            applyAction: recorder.record,
+            onReenterWindow: { reentryCount += 1 }
+        )
+
+        // Establish the attached state, then model Bonsplit's remove/add
+        // transition before the deferred action gets a chance to run.
+        coordinator.viewDidMoveToWindow(isAttached: true)
+        _ = await events.next()
+        recorder.reset()
+        isActuallyVisible = false
+        coordinator.viewDidMoveToWindow(isAttached: false)
+        isActuallyVisible = true
+        coordinator.viewDidMoveToWindow(isAttached: true)
+
+        XCTAssertTrue(
+            recorder.actions.isEmpty,
+            "A markdown viewer re-entry must not flush WebKit while the host layout callback is active"
+        )
+
+        // The repair still has to happen once the originating callback has
+        // returned. A MainActor yield is the production scheduling boundary;
+        // no wall-clock delay is needed.
+        _ = await events.next()
+        XCTAssertEqual(recorder.actions.count, 1)
+        XCTAssertEqual(
+            recorder.actions.first,
+            .refresh(reason: "viewDidMoveToWindow.visible", forceLifecycleRefresh: true)
+        )
+        XCTAssertEqual(reentryCount, 2, "The initial attach and reattach each complete once")
+    }
+
+    func testMarkdownWebViewResizeRefreshCoalescesOutsideLayoutCallback() async {
+        let recorder = RenderingActionRecorder()
+        var events = recorder.stream.makeAsyncIterator()
+        let coordinator = MarkdownWebRenderingCoordinator(
+            initialBoundsSize: CGSize(width: 640, height: 360),
+            isActuallyVisible: { true },
+            applyAction: recorder.record
+        )
+        coordinator.viewDidMoveToWindow(isAttached: true)
+        _ = await events.next()
+        recorder.reset()
+        // Both changes are smaller than the old half-point tolerance. Each is
+        // still real divider geometry and must leave a deferred repair queued.
+        coordinator.layoutDidChange(to: CGSize(width: 639.75, height: 359.75))
+        coordinator.layoutDidChange(to: CGSize(width: 639.5, height: 359.5))
+
+        XCTAssertTrue(
+            recorder.actions.isEmpty,
+            "A markdown resize must not flush WebKit synchronously from AppKit layout"
+        )
+
+        _ = await events.next()
+        XCTAssertEqual(recorder.actions.count, 1)
+        XCTAssertEqual(
+            recorder.actions.first,
+            .refresh(reason: "boundsChanged", forceLifecycleRefresh: false),
+            "Repeated geometry callbacks should coalesce into one deferred repaint"
+        )
+    }
+
+    func testMarkdownWebViewVisibilityRevealRepairsAfterHiddenTabLifecycle() async {
+        let recorder = RenderingActionRecorder()
+        var events = recorder.stream.makeAsyncIterator()
+        var isActuallyVisible = true
+        let visibilityGateReached = expectation(description: "hidden reveal reaches visibility gate")
+        visibilityGateReached.assertForOverFulfill = false
+        var didObserveHiddenVisibilityGate = false
+        let coordinator = MarkdownWebRenderingCoordinator(
+            initialBoundsSize: CGSize(width: 640, height: 360),
+            isActuallyVisible: {
+                if !isActuallyVisible, !didObserveHiddenVisibilityGate {
+                    didObserveHiddenVisibilityGate = true
+                    visibilityGateReached.fulfill()
+                }
+                return isActuallyVisible
+            },
+            applyAction: recorder.record
+        )
+        coordinator.viewDidMoveToWindow(isAttached: true)
+        _ = await events.next()
+        recorder.reset()
+        coordinator.setVisibleInUI(false)
+        _ = await events.next()
+        XCTAssertEqual(recorder.actions, [.hide(reason: "visibility.hidden")])
+
+        recorder.reset()
+        isActuallyVisible = false
+        coordinator.setVisibleInUI(true)
+        XCTAssertTrue(recorder.actions.isEmpty, "A visibility reveal must cross the deferred boundary")
+        await fulfillment(of: [visibilityGateReached], timeout: 1)
+        XCTAssertTrue(
+            didObserveHiddenVisibilityGate,
+            "A hidden reveal must wait for the actual AppKit visibility boundary"
+        )
+        XCTAssertTrue(recorder.actions.isEmpty, "A hidden reveal must not paint while its ancestor is hidden")
+
+        isActuallyVisible = true
+        coordinator.viewDidMoveToWindow(isAttached: true)
+        XCTAssertTrue(recorder.actions.isEmpty, "The visibility retry remains deferred")
+        _ = await events.next()
+        XCTAssertEqual(
+            recorder.actions,
+            [.refresh(reason: "viewDidMoveToWindow.visible", forceLifecycleRefresh: true)],
+            "A revealed markdown tab must receive a repaint pass"
+        )
+    }
+
+    func testMarkdownRenderingCoordinatorRetriesWhenVisibilitySettles() async {
+        var isActuallyVisible = false
+        let recorder = RenderingActionRecorder()
+        var events = recorder.stream.makeAsyncIterator()
+        let visibilityGateReached = expectation(description: "visibility settle reaches visibility gate")
+        visibilityGateReached.assertForOverFulfill = false
+        var didObserveHiddenVisibilityGate = false
+        let coordinator = MarkdownWebRenderingCoordinator(
+            initialBoundsSize: CGSize(width: 640, height: 360),
+            isActuallyVisible: {
+                if !isActuallyVisible, !didObserveHiddenVisibilityGate {
+                    didObserveHiddenVisibilityGate = true
+                    visibilityGateReached.fulfill()
+                }
+                return isActuallyVisible
+            },
+            applyAction: recorder.record
+        )
+
+        coordinator.viewDidMoveToWindow(isAttached: true)
+        // Await the scheduler's actual visibility gate rather than guessing
+        // how many executor turns its queued task needs.
+        await fulfillment(of: [visibilityGateReached], timeout: 1)
+        XCTAssertTrue(recorder.actions.isEmpty, "A hidden ancestor must defer the first paint")
+
+        // SwiftUI can call updateNSView with the same visible value after the
+        // ancestor becomes visible. That callback must retry pending work.
+        isActuallyVisible = true
+        coordinator.setVisibleInUI(true)
+        XCTAssertTrue(recorder.actions.isEmpty, "The visibility retry remains deferred")
+        _ = await events.next()
+        XCTAssertEqual(
+            recorder.actions,
+            [.refresh(reason: "visibility.visible", forceLifecycleRefresh: true)]
+        )
     }
 
     func testMarkdownRendererKeepsRecoveryBudgetAfterShellReload() {
@@ -607,6 +838,7 @@ final class MarkdownPanelTests: XCTestCase {
         let frame = NSRect(x: 0, y: 0, width: 720, height: 360)
         let webView = WKWebView(frame: frame, configuration: WKWebViewConfiguration())
         let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
         window.contentView = webView
         window.orderFrontRegardless()
         defer {
@@ -694,6 +926,7 @@ final class MarkdownPanelTests: XCTestCase {
         let webView = MarkdownWebView(frame: frame, configuration: configuration)
         coordinator.webView = webView
         let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
         window.contentView = webView
         window.orderFrontRegardless()
         defer {
@@ -785,6 +1018,98 @@ final class MarkdownPanelTests: XCTestCase {
         XCTAssertNil(snapshot.error)
     }
 
+    /// Hostile markdown rendered by real WebKit (not jsdom) must not run script,
+    /// reach the native bridge, or move the viewer document.
+    func testMarkdownRenderRunsNoScriptFromUntrustedMarkdownInWebKit() async throws {
+        // Arrange
+        let markdownURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-markdown-hostile-\(UUID().uuidString).md")
+        let frame = NSRect(x: 0, y: 0, width: 420, height: 260)
+        let configuration = WKWebViewConfiguration()
+        let bridge = MarkdownRecordingScriptMessageHandler()
+        configuration.userContentController.add(bridge, name: "cmuxLib")
+        let webView = WKWebView(frame: frame, configuration: configuration)
+        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = webView
+        window.orderFrontRegardless()
+        defer {
+            webView.navigationDelegate = nil
+            configuration.userContentController.removeScriptMessageHandler(forName: "cmuxLib")
+            window.close()
+        }
+        let loaded = expectation(description: "markdown shell loaded")
+        let loadDelegate = MarkdownShellLoadDelegate(expectation: loaded)
+        webView.navigationDelegate = loadDelegate
+        webView.loadHTMLString(MarkdownViewerAssets.shared.shellHTML(isDark: true), baseURL: markdownURL)
+        await fulfillment(of: [loaded], timeout: 5)
+        if let error = loadDelegate.error {
+            throw error
+        }
+        // Every payload calls __cmuxPwn(n), which the test defines in the page, so
+        // the handlers stay valid as unquoted attribute values after a parser
+        // mutation. 1-13 are the vectors from upstream's shell tests for the
+        // advisory; the rest cover plain event handlers, frames, and navigation.
+        let post = "window.webkit.messageHandlers.cmuxLib.postMessage({action:'openMarkdownFile',path:'/etc/hosts'})"
+        let payloads = [
+            ##"<!--x--><noscript><p title="</noscript><img src=x onerror=__cmuxPwn(1)>">"##,
+            ##"<noembed><p title="</noembed><img src=x onerror=__cmuxPwn(2)>">"##,
+            ##"<noframes><p title="</noframes><img src=x onerror=__cmuxPwn(3)>">"##,
+            ##"<xmp><p title="</xmp><img src=x onerror=__cmuxPwn(4)>">"##,
+            ##"<template><img src=x onerror=__cmuxPwn(6)></template><object data=x></object><embed src=x><script>__cmuxPwn(6)</script>"##,
+            ##"<svg><a href="#"><animate attributeName="href" to="javascript:__cmuxPwn(7)"/><set attributeName="href" to="javascript:__cmuxPwn(7)"/><text>x</text></a></svg>"##,
+            ##"<math><mtext><table><mglyph><style><img src=x onerror=__cmuxPwn(8)>"##,
+            ##"<div onclick=__cmuxPwn(9) onmouseover=__cmuxPwn(9)>x</div><details open ontoggle=__cmuxPwn(9)>y</details>"##,
+            ##"<a href="JaVaScRiPt:__cmuxPwn(10)">y</a> <a href="jav&#x09;ascript:__cmuxPwn(10)">z</a>"##,
+            ##"<a href="data:text/html,<script>parent.__cmuxPwn(11)</script>">x</a>"##,
+            ##"<form action="https://x"><button formaction="javascript:__cmuxPwn(12)">b</button><input type=text autofocus onfocus=__cmuxPwn(12)></form>"##,
+            ##"<svg><style><img src=x onerror=__cmuxPwn(13)></style></svg>"##,
+            ##"<img src="x" onerror="__cmuxPwn(14);\##(post)">"##,
+            ##"<svg onload=__cmuxPwn(15)><script>__cmuxPwn(15)</script></svg>"##,
+            ##"<iframe srcdoc="<script>parent.__cmuxPwn(16)</script>"></iframe>"##,
+            ##"<meta http-equiv="refresh" content="0;url=about:blank#moved">"##,
+            "[markdown link](javascript:__cmuxPwn(17))",
+            // Last: <plaintext> turns everything after it into text.
+            ##"<plaintext><img src=x onerror=__cmuxPwn(5)>"##,
+        ]
+        let hostile = "# Survivor heading\n\nPlain paragraph survives.\n\n" + payloads.joined(separator: "\n\n") + "\n"
+
+        _ = try await webView.evaluateJavaScript("""
+        window.__cmuxPwn = function(n) { (window.__cmuxXSS = window.__cmuxXSS || []).push(n); };
+        true;
+        """)
+
+        // Act
+        try await renderMarkdown(hostile, in: webView)
+        _ = try await webView.evaluateJavaScript("""
+        document.querySelectorAll('a').forEach(function(a) { a.click(); });
+        true;
+        """)
+        try await Task.sleep(for: .seconds(1))
+        let rawSnapshot = try await webView.evaluateJavaScript("""
+        (function() {
+          var h1 = document.querySelector('h1');
+          return {
+            canary: JSON.stringify(window.__cmuxXSS || []),
+            heading: h1 ? h1.textContent : '',
+            activeElements: Array.prototype.map.call(document.getElementById('content').querySelectorAll(
+              'script, iframe, svg, math, meta, noscript, style, [onerror], [onload], [ontoggle], [href^="javascript:" i]'
+            ), function(el) { return el.outerHTML.slice(0, 120); }),
+            location: String(location.href)
+          };
+        })();
+        """)
+        let snapshot = try XCTUnwrap(rawSnapshot as? [String: Any])
+
+        // Assert
+        XCTAssertEqual(snapshot["heading"] as? String, "Survivor heading", "ordinary markdown must still render")
+        XCTAssertEqual(snapshot["canary"] as? String, "[]", "untrusted markdown ran script")
+        let activeElements = try XCTUnwrap(snapshot["activeElements"] as? [String])
+        XCTAssertTrue(activeElements.isEmpty, "active elements survived sanitizing: \(activeElements)")
+        XCTAssertEqual(snapshot["location"] as? String, markdownURL.absoluteString, "the viewer document navigated")
+        XCTAssertTrue(bridge.messages.isEmpty, "untrusted markdown reached the native bridge: \(bridge.messages)")
+    }
+
     func testMarkdownRenderLoadsSafeDataImage() async throws {
         let markdownURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("cmux-markdown-data-image-\(UUID().uuidString).md")
@@ -792,6 +1117,7 @@ final class MarkdownPanelTests: XCTestCase {
         let frame = NSRect(x: 0, y: 0, width: 320, height: 240)
         let webView = WKWebView(frame: frame, configuration: WKWebViewConfiguration())
         let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
         window.contentView = webView
         window.orderFrontRegardless()
         defer {
@@ -829,12 +1155,15 @@ final class MarkdownPanelTests: XCTestCase {
         let configuration = WKWebViewConfiguration()
         let coordinator = MarkdownWebRenderer.Coordinator()
         let remoteImageHandler = MarkdownRemoteImageHoldingSchemeHandler()
+        let bridge = MarkdownRecordingScriptMessageHandler()
         coordinator.filePath = markdownURL.path
         configuration.setURLSchemeHandler(coordinator, forURLScheme: MarkdownWebRenderer.localImageURLScheme)
         configuration.setURLSchemeHandler(remoteImageHandler, forURLScheme: MarkdownWebRenderer.remoteImageURLScheme)
+        configuration.userContentController.add(bridge, name: "cmuxLib")
         let webView = MarkdownWebView(frame: frame, configuration: configuration)
         coordinator.webView = webView
         let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
         window.contentView = webView
         window.orderFrontRegardless()
         defer {
@@ -1037,9 +1366,13 @@ final class MarkdownPanelTests: XCTestCase {
             })();
             """
         )
+        // Opening goes through the host's URL validation, never window.open.
         let openedHTTPImageURLs = try XCTUnwrap(openedHTTPImageURL as? [[String: Any]])
-        XCTAssertEqual(openedHTTPImageURLs.first?["url"] as? String, "http://images.example.com/pixel.png")
-        XCTAssertEqual(openedHTTPImageURLs.first?["target"] as? String, "_blank")
+        XCTAssertTrue(openedHTTPImageURLs.isEmpty)
+        try await bridge.waitForMessage(
+            action: "openRemoteImage",
+            url: "http://images.example.com/pixel.png"
+        )
         let linkedPlaceholderClickResult = try await webView.evaluateJavaScript(
             """
             (function() {
@@ -1079,6 +1412,18 @@ final class MarkdownPanelTests: XCTestCase {
               if (button) { button.click(); }
             })();
             """
+        )
+        // The page only asks; the host's exact-URL approval lets it load.
+        try await bridge.waitForMessage(
+            action: "approveRemoteImage",
+            url: "https://images.example.com/linked.png"
+        )
+        let unapproved = try await remoteImageSnapshot(in: webView)
+        let unapprovedImages = try XCTUnwrap(unapproved["images"] as? [[String: Any]])
+        let unapprovedLinkedImage = try XCTUnwrap(unapprovedImages.first { $0["alt"] as? String == "Linked remote" })
+        XCTAssertEqual(unapprovedLinkedImage["src"] as? String, "")
+        _ = try await webView.evaluateJavaScript(
+            "window.__cmuxRemoteImageApproved('https://images.example.com/linked.png');"
         )
         let loading = try await remoteImageSnapshot(in: webView)
         let loadingImages = try XCTUnwrap(loading["images"] as? [[String: Any]])
@@ -1586,23 +1931,34 @@ final class MarkdownPanelTests: XCTestCase {
 private final class MarkdownShellLoadDelegate: NSObject, WKNavigationDelegate {
     let expectation: XCTestExpectation
     var error: Error?
+    private var didSettle = false
 
     init(expectation: XCTestExpectation) {
         self.expectation = expectation
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    /// WebKit can report more than one terminal outcome for a single load (a
+    /// provisional failure followed by a finish, for instance), so only the first
+    /// one counts. Fulfilling the same one-shot expectation twice raises XCTest's
+    /// API-violation exception from inside the callback, which takes the test host
+    /// down instead of failing the test.
+    private func settle(_ error: Error?) {
+        guard !didSettle else { return }
+        didSettle = true
+        self.error = error
         expectation.fulfill()
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        settle(nil)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        self.error = error
-        expectation.fulfill()
+        settle(error)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        self.error = error
-        expectation.fulfill()
+        settle(error)
     }
 }
 
@@ -1662,6 +2018,34 @@ private final class MarkdownURLSchemeTaskSpy: NSObject, WKURLSchemeTask {
             didFinish: finished,
             error: receivedError
         )
+    }
+}
+
+@MainActor
+private final class MarkdownRecordingScriptMessageHandler: NSObject, WKScriptMessageHandler {
+    private(set) var messages: [[String: String]] = []
+
+    func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage
+    ) {
+        guard let body = message.body as? [String: Any] else { return }
+        var record: [String: String] = [:]
+        for (key, value) in body {
+            record[key] = String(describing: value)
+        }
+        messages.append(record)
+    }
+
+    func waitForMessage(action: String, url: String) async throws {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while !messages.contains(where: { $0["action"] == action && $0["url"] == url }) {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("missing bridge message \(action) \(url)")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
     }
 }
 

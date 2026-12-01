@@ -72,10 +72,15 @@ final class CloseWorkspaceConfirmDialogUITests: XCTestCase {
             anyDialog.buttons["Cancel"].firstMatch.click()
             return
         }
+        XCTFail("No Cancel button found on the close workspace alert (sheet, dialog or alert)")
     }
 
     private func closeWorkspaceDialog(app: XCUIApplication) -> XCUIElement {
-        app.dialogs.containing(.staticText, identifier: "Close workspace?").firstMatch
+        // runCmuxModalAlert shows the NSAlert as a sheet on the main window when there is
+        // one (XCUITest reports it as a sheet), else app-modal (a dialog).
+        let sheet = app.sheets.containing(.staticText, identifier: "Close workspace?").firstMatch
+        if sheet.exists { return sheet }
+        return app.dialogs.containing(.staticText, identifier: "Close workspace?").firstMatch
     }
 
     private func closeWorkspaceAlert(app: XCUIApplication) -> XCUIElement {

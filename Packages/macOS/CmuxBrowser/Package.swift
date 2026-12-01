@@ -15,12 +15,14 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../../../vendor/bonsplit"),
+        .package(path: "../CmuxFoundation"),
     ],
     targets: [
         .target(
             name: "CmuxBrowser",
             dependencies: [
                 .product(name: "Bonsplit", package: "bonsplit"),
+                .product(name: "CmuxFoundation", package: "CmuxFoundation"),
             ],
             swiftSettings: [
                 .swiftLanguageMode(.v6),
@@ -30,7 +32,7 @@ let package = Package(
         ),
         .testTarget(
             name: "CmuxBrowserTests",
-            dependencies: ["CmuxBrowser"],
+            dependencies: ["CmuxBrowser",.product(name: "CmuxFoundation", package: "CmuxFoundation"),],
             swiftSettings: [
                 .swiftLanguageMode(.v6),
                 .enableUpcomingFeature("ExistentialAny"),

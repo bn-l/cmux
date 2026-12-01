@@ -292,3 +292,100 @@ private func existsIn(_ existingPaths: Set<String>) -> @Sendable (String) -> Boo
         #expect(resolution.rawToken == "a - b - c.txt")
     }
 }
+
+@Suite struct TerminalFileReferenceResolutionTests {
+    private let cwd = "/Users/dev/project"
+    private let notes = "/Users/dev/project/docs/notes.md"
+
+    @Test func relativeMarkdownPathWithLineKeepsTheLine() {
+        let reference = TerminalPathResolver(fileExists: existsIn([notes]))
+            .resolveOpenURLFileReference("docs/notes.md:12", cwd: cwd)
+        #expect(reference == TerminalFileReference(path: notes, line: 12))
+    }
+
+    @Test func lineAndColumnAreBothKept() {
+        let reference = TerminalPathResolver(fileExists: existsIn([notes]))
+            .resolveOpenURLFileReference("docs/notes.md:12:4", cwd: cwd)
+        #expect(reference == TerminalFileReference(path: notes, line: 12, column: 4))
+    }
+
+    @Test func trailingSentencePunctuationAfterTheLineIsTrimmed() {
+        let reference = TerminalPathResolver(fileExists: existsIn([notes]))
+            .resolveOpenURLFileReference("docs/notes.md:12.", cwd: cwd)
+        #expect(reference == TerminalFileReference(path: notes, line: 12))
+    }
+
+    @Test func bareNameWithLineResolvesEvenThoughItParsesAsAURLScheme() {
+        let bare = "/Users/dev/project/notes.md"
+        let reference = TerminalPathResolver(fileExists: existsIn([bare]))
+            .resolveOpenURLFileReference("notes.md:12", cwd: cwd)
+        #expect(reference == TerminalFileReference(path: bare, line: 12))
+    }
+
+    @Test func literalFileNameWithColonNumberWinsOverTheLineReading() {
+        let literal = "/Users/dev/project/report:42"
+        let reference = TerminalPathResolver(fileExists: existsIn([literal, "/Users/dev/project/report"]))
+            .resolveOpenURLFileReference("report:42", cwd: cwd)
+        #expect(reference == TerminalFileReference(path: literal))
+    }
+
+    @Test func pathWithoutLineResolvesWithoutLine() {
+        let reference = TerminalPathResolver(fileExists: existsIn([notes]))
+            .resolveOpenURLFileReference("docs/notes.md", cwd: cwd)
+        #expect(reference == TerminalFileReference(path: notes))
+    }
+
+    @Test func missingFileWithLineResolvesToNothing() {
+        #expect(
+            TerminalPathResolver(fileExists: existsIn([notes]))
+                .resolveOpenURLFileReference("docs/missing.md:12", cwd: cwd) == nil
+        )
+    }
+
+    @Test func zeroAndNegativeLinesAreNotLocations() {
+        let resolver = TerminalPathResolver(fileExists: existsIn([notes]))
+        #expect(resolver.resolveOpenURLFileReference("docs/notes.md:0", cwd: cwd) == nil)
+        #expect(resolver.resolveOpenURLFileReference("docs/notes.md:-3", cwd: cwd) == nil)
+    }
+
+    /// A bare trailing colon is sentence punctuation ("see docs/notes.md:"), so
+    /// the existing trailing-punctuation trimming opens the file without a line.
+    @Test func trailingColonWithoutNumberOpensTheFileWithoutALine() {
+        let reference = TerminalPathResolver(fileExists: existsIn([notes]))
+            .resolveOpenURLFileReference("docs/notes.md:", cwd: cwd)
+        #expect(reference == TerminalFileReference(path: notes))
+    }
+
+    @Test func webURLWithPortIsNeverAFileLocation() {
+        let resolver = TerminalPathResolver(fileExists: { _ in true })
+        #expect(resolver.resolveOpenURLFileReference("https://example.com:443", cwd: cwd) == nil)
+        #expect(resolver.resolveOpenURLFileReference("http://localhost:3000", cwd: cwd) == nil)
+        #expect(resolver.resolveOpenURLFileReference("mailto:test@example.com", cwd: cwd) == nil)
+    }
+
+    @Test func localFileURLWithLineResolves() {
+        let reference = TerminalPathResolver(fileExists: existsIn([notes]))
+            .resolveOpenURLFileReference("file://\(notes):7", cwd: nil)
+        #expect(reference == TerminalFileReference(path: notes, line: 7))
+    }
+
+    @Test func remoteFileURLIsRejected() {
+        #expect(
+            TerminalPathResolver(fileExists: { _ in true })
+                .resolveOpenURLFileReference("file://build-host/tmp/notes.md:7", cwd: cwd) == nil
+        )
+    }
+
+    @Test func relativeLocationWithoutCwdIsSkipped() {
+        #expect(
+            TerminalPathResolver(fileExists: { _ in true })
+                .resolveOpenURLFileReference("docs/notes.md:12", cwd: nil) == nil
+        )
+    }
+
+    @Test func existingOpenURLFilePathContractIsUnchanged() {
+        let resolver = TerminalPathResolver(fileExists: existsIn([notes]))
+        #expect(resolver.resolveOpenURLFilePath("docs/notes.md:12", cwd: cwd) == nil)
+        #expect(resolver.resolveOpenURLFilePath("docs/notes.md", cwd: cwd) == notes)
+    }
+}

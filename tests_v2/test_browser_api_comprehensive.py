@@ -406,10 +406,13 @@ def main() -> int:
         )
 
         terminal_surface = c.new_surface(panel_type="terminal")
-        _expect_error(
+        # The surface exists but is not a browser: invalid_params since #936 (not_found is
+        # for surfaces that do not exist).
+        _expect_error_contains(
             "browser method on terminal surface",
             lambda: c._call("browser.url.get", {"surface_id": terminal_surface}),
-            "not_found",
+            "invalid_params",
+            "Surface is not a browser",
         )
 
     print("PASS: comprehensive browser.* coverage (ported/adapted from agent-browser) is green")

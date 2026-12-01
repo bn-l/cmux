@@ -65,7 +65,9 @@ def _close_palette_if_open(client, window_id):
 
 def _open_palette(client, window_id):
     _close_palette_if_open(client, window_id)
-    client._call("debug.command_palette.toggle", {"window_id": window_id})
+    # debug.command_palette.toggle opens command mode with a ">" prefix; Cmd+P opens the
+    # switcher with the empty query this test types into.
+    client.simulate_shortcut("cmd+p")
     _wait_until(
         lambda: _palette_visible(client, window_id),
         message="command palette failed to open",

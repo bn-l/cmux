@@ -849,7 +849,7 @@ while allocations:
                 }
                 Thread.sleep(forTimeInterval: 0.05)
             }
-            throw XCTSkip("Timed out waiting for process tree fixture")
+            throw TestRequirementFailure("Timed out waiting for process tree fixture")
         }
 
         private static func intValues(in raw: String) -> [Int] {
@@ -897,7 +897,7 @@ while allocations:
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
-            throw XCTSkip("ps failed with status \(process.terminationStatus)")
+            throw TestRequirementFailure("ps failed with status \(process.terminationStatus)")
         }
         return String(data: data, encoding: .utf8) ?? ""
     }

@@ -30,11 +30,16 @@ struct ClaudeStreamJSONAccumulator {
 
         if let delta = assistantTextDelta(from: object), !delta.isEmpty {
             emittedAnyAssistantText = true
-            if let currentMessageID {
-                rememberMessageID(currentMessageID)
-                emittedCharacterCountByMessageID[currentMessageID, default: 0] += delta.count
-            } else {
-                pendingDeltaCharacterCount += delta.count
+            // A full `assistant` message already recorded its own emitted count in
+            // assistantTextDelta. Counting its suffix again as a pending delta would make
+            // the next message without a message_start swallow that many characters.
+            if object["type"] as? String == "content_block_delta" {
+                if let currentMessageID {
+                    rememberMessageID(currentMessageID)
+                    emittedCharacterCountByMessageID[currentMessageID, default: 0] += delta.count
+                } else {
+                    pendingDeltaCharacterCount += delta.count
+                }
             }
             return [delta]
         }

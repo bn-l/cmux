@@ -73,6 +73,7 @@ struct WorkspacePortalRenderingAuthorityTests {
                 backing: .buffered,
                 defer: false
             )
+            window.isReleasedWhenClosed = false
             defer {
                 NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: window)
                 window.orderOut(nil)
@@ -112,6 +113,7 @@ struct WorkspacePortalRenderingAuthorityTests {
                 backing: .buffered,
                 defer: false
             )
+            window.isReleasedWhenClosed = false
             defer {
                 NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: window)
                 window.orderOut(nil)

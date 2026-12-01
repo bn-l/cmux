@@ -67,8 +67,8 @@ final class CloseWorkspacesConfirmDialogUITests: XCTestCase {
 
         clickCancelOnCloseWorkspacesAlert(app: app)
 
-        XCTAssertFalse(
-            isCloseWorkspacesAlertPresent(app: app),
+        XCTAssertTrue(
+            waitForCloseWorkspacesAlertToDismiss(app: app, timeout: 5.0),
             "Expected aggregated close-workspaces alert to dismiss after clicking Cancel"
         )
         XCTAssertTrue(
@@ -107,8 +107,8 @@ final class CloseWorkspacesConfirmDialogUITests: XCTestCase {
 
         clickCancelOnCloseWorkspacesAlert(app: app)
 
-        XCTAssertFalse(
-            isCloseWorkspacesAlertPresent(app: app),
+        XCTAssertTrue(
+            waitForCloseWorkspacesAlertToDismiss(app: app, timeout: 5.0),
             "Expected aggregated close-workspaces alert to dismiss after clicking Cancel"
         )
         XCTAssertTrue(
@@ -329,6 +329,16 @@ final class CloseWorkspacesConfirmDialogUITests: XCTestCase {
         return app.staticTexts["Close workspaces?"].exists
     }
 
+    private func waitForCloseWorkspacesAlertToDismiss(app: XCUIApplication, timeout: TimeInterval) -> Bool {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate { _, _ in
+                !self.isCloseWorkspacesAlertPresent(app: app)
+            },
+            object: NSObject()
+        )
+        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
+    }
+
     private func waitForCloseWorkspacesAlert(app: XCUIApplication, timeout: TimeInterval) -> Bool {
         let expectation = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in
@@ -353,11 +363,17 @@ final class CloseWorkspacesConfirmDialogUITests: XCTestCase {
         let anyDialog = app.dialogs.firstMatch
         if anyDialog.exists, anyDialog.buttons["Cancel"].exists {
             anyDialog.buttons["Cancel"].firstMatch.click()
+            return
         }
+        XCTFail("No Cancel button found on the close workspaces alert (sheet, dialog or alert)")
     }
 
     private func closeWorkspacesDialog(app: XCUIApplication) -> XCUIElement {
-        app.dialogs.containing(.staticText, identifier: "Close workspaces?").firstMatch
+        // runCmuxModalAlert shows the NSAlert as a sheet on the main window when there is
+        // one (XCUITest reports it as a sheet), else app-modal (a dialog).
+        let sheet = app.sheets.containing(.staticText, identifier: "Close workspaces?").firstMatch
+        if sheet.exists { return sheet }
+        return app.dialogs.containing(.staticText, identifier: "Close workspaces?").firstMatch
     }
 
     private func closeWorkspacesAlert(app: XCUIApplication) -> XCUIElement {

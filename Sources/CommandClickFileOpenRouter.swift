@@ -1,5 +1,6 @@
 import AppKit
 import CmuxSettings
+import CmuxTerminalCore
 import Foundation
 
 enum CommandClickFileOpenRouter {
@@ -7,6 +8,25 @@ enum CommandClickFileOpenRouter {
         let store = FileRouteSettingsStore(defaults: .standard)
         return store.shouldRouteMarkdown(path: path)
             || store.shouldRouteSupportedFile(path: path)
+    }
+
+    /// A Markdown file printed with a location (`notes.md:12`, as agents cite
+    /// files) opens in the Markdown viewer; the viewer has no line to go to.
+    /// Returns the file's path when the text is a Markdown file location and
+    /// the Markdown route is on for it, else `nil`. Other files with a location
+    /// are not handled here.
+    nonisolated static func markdownPathForFileLocation(
+        _ rawText: String,
+        cwd: String?,
+        defaults: UserDefaults = .standard,
+        resolver: TerminalPathResolver = TerminalPathResolver()
+    ) -> String? {
+        guard let reference = resolver.resolveOpenURLFileReference(rawText, cwd: cwd),
+              reference.line != nil,
+              FileRouteSettingsStore(defaults: defaults).shouldRouteMarkdown(path: reference.path) else {
+            return nil
+        }
+        return reference.path
     }
 
     @MainActor

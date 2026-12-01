@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from typing import Optional, List, Union
 
 sys.path.insert(0, str(Path(__file__).parent))
-from cmux import cmux
+from cmux import LOCAL_PAGE_MARKER, cmux, cmuxError, local_page_url
 
 SOCKET_PATH = os.environ.get("CMUX_SOCKET_PATH", "/tmp/cmux-debug.sock")
 HTML_REPORT = Path(__file__).parent / "visual_report.html"
@@ -148,10 +148,8 @@ def capture(client: cmux, label: str):
 
 def reset_workspace(client: cmux) -> cmux:
     """Create a fresh workspace and return a reconnected client."""
-    try:
-        client.new_workspace()
-    except Exception:
-        pass
+    # workspace.create no longer selects the workspace it creates, so select it.
+    client.select_workspace(client.new_workspace())
     time.sleep(SHORT_WAIT)
     client.close()
     time.sleep(0.2)
@@ -594,7 +592,7 @@ def test_e14_browser_close_terminal(client: cmux) -> StateChange:
         command="new_pane --direction=right --type=browser; close_surface 0",
     )
     try:
-        _ = client.new_pane(direction="right", panel_type="browser", url="https://example.com")
+        _ = client.new_pane(direction="right", panel_type="browser", url=local_page_url())
         time.sleep(1.5)
     except Exception as e:
         change.error = f"Failed to create browser pane: {e}"
@@ -635,7 +633,7 @@ def test_e15_browser_close_browser(client: cmux) -> StateChange:
         command="new_pane --direction=right --type=browser; close_surface (last)",
     )
     try:
-        _ = client.new_pane(direction="right", panel_type="browser", url="https://example.com")
+        _ = client.new_pane(direction="right", panel_type="browser", url=local_page_url())
         time.sleep(1.5)
     except Exception as e:
         change.error = f"Failed to create browser pane: {e}"
@@ -808,8 +806,8 @@ def test_h20_workspace_switch_back(client: cmux) -> StateChange:
                 original_ws = wid
                 break
 
-        # Create and switch to new workspace
-        client.new_workspace()
+        # Create and switch to new workspace (workspace.create alone keeps the selection)
+        client.select_workspace(client.new_workspace())
         time.sleep(SHORT_WAIT)
 
         # Switch back to original
@@ -831,6 +829,26 @@ def test_h20_workspace_switch_back(client: cmux) -> StateChange:
     return change
 
 
+def _focus_webview(client: cmux, browser_id: str, timeout: float = 3.0) -> None:
+    """Make the browser's WKWebView first responder.
+
+    focus_webview selects a background browser tab synchronously, but its web view
+    stays hidden until the next render shows the tab ("WebView is hidden"), as when
+    a user clicks a tab; keep asking until the web view holds focus.
+    """
+    deadline = time.time() + timeout
+    last_error: Optional[Exception] = None
+    while time.time() < deadline:
+        try:
+            client.focus_webview(browser_id)
+            if client.is_webview_focused(browser_id):
+                return
+        except cmuxError as e:
+            last_error = e
+        time.sleep(0.05)
+    raise RuntimeError(f"expected webview focused within {timeout}s (last error: {last_error})")
+
+
 def _create_browser_surface(client: cmux, url: Optional[str] = None) -> str:
     return client.new_surface(panel_type="browser", url=url)
 
@@ -839,13 +857,13 @@ def test_i21_browser_drag_split_right_wait_load(client: cmux) -> StateChange:
     """I21: Browser tab → navigate → drag-to-split right (wait for load)."""
     change = StateChange(
         name="Browser: Navigate Then Drag-To-Split Right (Wait Load)", group="I",
-        description="Create browser tab first, navigate to example.com, then move the tab into a right split.",
-        command="new_surface --type=browser; navigate <browser> https://example.com; drag_surface_to_split <browser> right",
+        description="Create browser tab first, navigate to a local data: page, then move the tab into a right split.",
+        command="new_surface --type=browser; navigate <browser> <local data: page>; drag_surface_to_split <browser> right",
     )
     try:
         browser_id = _create_browser_surface(client)
-        client.navigate(browser_id, "https://example.com")
-        wait_url_contains(client, browser_id, "example.com", timeout=10.0)
+        client.navigate(browser_id, local_page_url())
+        wait_url_contains(client, browser_id, LOCAL_PAGE_MARKER, timeout=10.0)
         time.sleep(0.6)
         change.before, change.before_state = capture(client, "i21_before_drag")
 
@@ -874,11 +892,11 @@ def test_i22_browser_drag_split_right_immediate(client: cmux) -> StateChange:
     change = StateChange(
         name="Browser: Drag-To-Split Right Immediately", group="I",
         description="Create browser tab first, start navigation, then drag-to-split right immediately (stress reparenting).",
-        command="new_surface --type=browser; navigate <browser> https://example.com; drag_surface_to_split <browser> right",
+        command="new_surface --type=browser; navigate <browser> <local data: page>; drag_surface_to_split <browser> right",
     )
     try:
         browser_id = _create_browser_surface(client)
-        client.navigate(browser_id, "https://example.com")
+        client.navigate(browser_id, local_page_url())
         time.sleep(0.1)
         change.before, change.before_state = capture(client, "i22_before_drag")
 
@@ -910,13 +928,11 @@ def test_i23_browser_drag_split_right_webview_focused(client: cmux) -> StateChan
     )
     try:
         browser_id = _create_browser_surface(client)
-        client.navigate(browser_id, "https://example.com")
-        wait_url_contains(client, browser_id, "example.com", timeout=10.0)
+        client.navigate(browser_id, local_page_url())
+        wait_url_contains(client, browser_id, LOCAL_PAGE_MARKER, timeout=10.0)
         time.sleep(0.4)
 
-        client.focus_webview(browser_id)
-        if not client.is_webview_focused(browser_id):
-            raise RuntimeError("expected webview focused")
+        _focus_webview(client, browser_id)
 
         change.before, change.before_state = capture(client, "i23_before_drag")
 
@@ -948,8 +964,8 @@ def test_i24_browser_drag_split_right_focus_bounce(client: cmux) -> StateChange:
     )
     try:
         browser_id = _create_browser_surface(client)
-        client.navigate(browser_id, "https://example.com")
-        wait_url_contains(client, browser_id, "example.com", timeout=10.0)
+        client.navigate(browser_id, local_page_url())
+        wait_url_contains(client, browser_id, LOCAL_PAGE_MARKER, timeout=10.0)
         time.sleep(0.4)
 
         # Focus bounce
@@ -988,8 +1004,8 @@ def test_i25_browser_drag_split_right_then_switch_panes(client: cmux) -> StateCh
     )
     try:
         browser_id = _create_browser_surface(client)
-        client.navigate(browser_id, "https://example.com")
-        wait_url_contains(client, browser_id, "example.com", timeout=10.0)
+        client.navigate(browser_id, local_page_url())
+        wait_url_contains(client, browser_id, LOCAL_PAGE_MARKER, timeout=10.0)
         time.sleep(0.4)
         change.before, change.before_state = capture(client, "i25_before_drag")
 
@@ -1023,11 +1039,11 @@ def test_i26_browser_drag_split_right_initial_url(client: cmux) -> StateChange:
     change = StateChange(
         name="Browser: Initial URL Then Drag-To-Split Right", group="I",
         description="Create browser tab with initial URL, then drag-to-split right (no explicit navigate).",
-        command="new_surface --type=browser --url=https://example.com; drag_surface_to_split <browser> right",
+        command="new_surface --type=browser --url=<local data: page>; drag_surface_to_split <browser> right",
     )
     try:
-        browser_id = _create_browser_surface(client, url="https://example.com")
-        wait_url_contains(client, browser_id, "example.com", timeout=10.0)
+        browser_id = _create_browser_surface(client, url=local_page_url())
+        wait_url_contains(client, browser_id, LOCAL_PAGE_MARKER, timeout=10.0)
         time.sleep(0.4)
         change.before, change.before_state = capture(client, "i26_before_drag")
 
@@ -1054,13 +1070,13 @@ def test_i27_browser_drag_split_right_after_reload(client: cmux) -> StateChange:
     """I27: Browser tab → navigate → reload → drag-to-split right."""
     change = StateChange(
         name="Browser: Reload Then Drag-To-Split Right", group="I",
-        description="Navigate to example.com, call browser_reload, then drag-to-split right.",
+        description="Navigate to a local data: page, call browser_reload, then drag-to-split right.",
         command="new_surface --type=browser; navigate; browser_reload; drag_surface_to_split right",
     )
     try:
         browser_id = _create_browser_surface(client)
-        client.navigate(browser_id, "https://example.com")
-        wait_url_contains(client, browser_id, "example.com", timeout=10.0)
+        client.navigate(browser_id, local_page_url())
+        wait_url_contains(client, browser_id, LOCAL_PAGE_MARKER, timeout=10.0)
         time.sleep(0.4)
 
         client.browser_reload(browser_id)
@@ -1096,14 +1112,22 @@ def test_i28_browser_drag_split_right_double_drag(client: cmux) -> StateChange:
     )
     try:
         browser_id = _create_browser_surface(client)
-        client.navigate(browser_id, "https://example.com")
-        wait_url_contains(client, browser_id, "example.com", timeout=10.0)
+        client.navigate(browser_id, local_page_url())
+        wait_url_contains(client, browser_id, LOCAL_PAGE_MARKER, timeout=10.0)
         time.sleep(0.4)
         change.before, change.before_state = capture(client, "i28_before_drag")
 
         client.drag_surface_to_split(browser_id, "right")
         time.sleep(SPLIT_WAIT)
-        client.drag_surface_to_split(browser_id, "right")
+        # The browser is now alone in its pane; splitting it off again would leave that
+        # pane empty, which surface.drag_to_split rejects (split-off guard, upstream #3484).
+        try:
+            client.drag_surface_to_split(browser_id, "right")
+        except cmuxError as e:
+            if "invalid_state" not in str(e):
+                raise
+        else:
+            raise RuntimeError("second drag-to-split of a pane's only surface should be rejected with invalid_state")
         time.sleep(SPLIT_WAIT)
 
         if pane_count(client) < 2:

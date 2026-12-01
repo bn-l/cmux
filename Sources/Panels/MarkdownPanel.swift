@@ -1,4 +1,5 @@
 import AppKit
+import CmuxBrowser
 import CmuxFoundation
 import Combine
 import Foundation
@@ -73,6 +74,31 @@ final class MarkdownPanel: Panel, ObservableObject, FilePreviewTextEditingPanel 
     /// layout churn does not recreate the WKWebView and flash existing content.
     let rendererSession = MarkdownRendererSession()
 
+    // MARK: - Find in preview
+
+    /// Find-in-page state for the rendered preview. Non-nil when the find bar
+    /// is visible. Uses the browser find machinery (`BrowserFindService` +
+    /// `BrowserSearchOverlay`) against the preview WKWebView.
+    @Published var searchState: BrowserSearchState? {
+        didSet { handleSearchStateChange(oldValue: oldValue) }
+    }
+
+    /// Incremented whenever find focus ownership changes, so stale async
+    /// focus requests posted before a hide/re-show can never steal focus.
+    @Published var searchFocusRequestGeneration: UInt64 = 0
+
+    /// The generation currently allowed to claim the find field. Leaving the
+    /// pane clears this lease even though the monotonic counter continues, so
+    /// a newly mounted overlay cannot mistake an invalidated request for a
+    /// fresh one.
+    var activeSearchFocusRequestGeneration: UInt64?
+
+    private var searchNeedleCancellable: AnyCancellable?
+    var lastSearchNeedle = ""
+    private lazy var findService = BrowserFindService(
+        evaluator: MarkdownFindWebViewEvaluator(panel: self)
+    )
+
     // MARK: - File watching
 
     // Watches `filePath` (file + ancestor-directory recovery) via CmuxFileWatch.
@@ -83,7 +109,10 @@ final class MarkdownPanel: Panel, ObservableObject, FilePreviewTextEditingPanel 
     private var saveGeneration: Int = 0
     private var activeSaveGeneration: Int?
     private var pendingSearchNeedle: String?
-    private weak var textView: NSTextView?
+    /// Set when activation asks a preview panel to focus before SwiftUI has
+    /// mounted its WKWebView. The renderer fulfills this at window attach.
+    var pendingPreviewFocus = false
+    weak var textView: NSTextView?
     private var isClosed: Bool = false
     // NotificationCenter token; removal is thread-safe so deinit can drop it.
     private nonisolated(unsafe) var typographyDefaultsObserver: NSObjectProtocol?
@@ -117,6 +146,86 @@ final class MarkdownPanel: Panel, ObservableObject, FilePreviewTextEditingPanel 
         loadFileContent()
         startWatching()
         observeTypographyDefaults()
+        rendererSession.onMarkdownRendered = { [weak self] in
+            self?.replayPendingPreviewFocusAfterWindowAttach()
+            self?.replayActiveFindAfterRender()
+        }
+    }
+
+    func findNext() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.applyFindMatchCount(await self.findService.next())
+        }
+    }
+
+    func findPrevious() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.applyFindMatchCount(await self.findService.previous())
+        }
+    }
+
+    private func handleSearchStateChange(oldValue: BrowserSearchState?) {
+        if let searchState {
+            searchNeedleCancellable = searchState.$needle
+                .removeDuplicates()
+                .map { needle -> AnyPublisher<String, Never> in
+                    // Search instantly for empty (clear) and 3+ character
+                    // needles; debounce 1-2 character needles, which light up
+                    // far too many matches to be useful while mid-word.
+                    if needle.isEmpty || needle.count >= 3 {
+                        return Just(needle).eraseToAnyPublisher()
+                    }
+                    return Just(needle)
+                        .delay(for: .milliseconds(300), scheduler: DispatchQueue.main)
+                        .eraseToAnyPublisher()
+                }
+                .switchToLatest()
+                .sink { [weak self] needle in
+                    self?.executeFindSearch(needle)
+                }
+        } else if let oldValue {
+            lastSearchNeedle = oldValue.needle
+            searchNeedleCancellable = nil
+            invalidateSearchFocusRequests()
+            executeFindClear()
+        }
+    }
+
+    private func executeFindSearch(_ needle: String) {
+        guard !needle.isEmpty else {
+            executeFindClear()
+            searchState?.selected = nil
+            searchState?.total = nil
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.applyFindMatchCount(await self.findService.search(needle: needle))
+        }
+    }
+
+    private func executeFindClear() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.findService.clear()
+        }
+    }
+
+    private func applyFindMatchCount(_ count: BrowserFindMatchCount?) {
+        guard let count else { return }
+        searchState?.total = count.total
+        searchState?.selected = count.selected
+    }
+
+    /// A content re-render replaces the preview DOM, wiping `<mark>` find
+    /// highlights. Re-run the active search so counts and highlights recover.
+    private func replayActiveFindAfterRender() {
+        guard let state = searchState, !state.needle.isEmpty else { return }
+        state.selected = nil
+        state.total = nil
+        executeFindSearch(state.needle)
     }
 
     /// Adopt a changed typography default (from another viewer's "Set as Default"
@@ -233,17 +342,42 @@ final class MarkdownPanel: Panel, ObservableObject, FilePreviewTextEditingPanel 
     // MARK: - Panel protocol
 
     func focus() {
-        guard displayMode == .text else { return }
-        _ = textView?.window?.makeFirstResponder(textView)
-        applyPendingSearchNeedleIfPossible()
+        if displayMode == .text {
+            pendingPreviewFocus = false
+            _ = textView?.window?.makeFirstResponder(textView)
+            applyPendingSearchNeedleIfPossible()
+            return
+        }
+        // Preview mode: the rendered web view is the panel's keyboard
+        // surface. Taking first responder on activation is what moves the
+        // keyboard out of wherever it was (for example the right-sidebar
+        // file list after a click- or drag-open), so the find/shortcut
+        // router targets this panel — the same behavior terminal and
+        // browser panels have. No-op while the web view is not mounted;
+        // the drop/open paths also hand off focus at the coordinator level.
+        guard let webView = rendererSession.webView, let window = webView.window else {
+            pendingPreviewFocus = true
+            return
+        }
+        let didBecomeFirstResponder = window.makeFirstResponder(webView)
+            && window.firstResponder === webView
+        pendingPreviewFocus = !didBecomeFirstResponder
     }
 
-    func unfocus() {
-        // No-op for read-only panel.
+    /// Completes a preview focus request recorded before the renderer view was
+    /// attached to its window. The callback is event-driven, so it cannot
+    /// steal focus after this panel has been unfocused in the meantime.
+    func replayPendingPreviewFocusAfterWindowAttach() {
+        guard pendingPreviewFocus, displayMode == .preview else { return }
+        focus()
     }
 
+    /// Closes the panel and tears down its renderer and file watcher.
     func close() {
+        unfocus()
         isClosed = true
+        pendingPreviewFocus = false
+        searchState = nil
         rendererSession.close()
         GlobalSearchCoordinator.shared.purgePanel(id: id)
         textView = nil
@@ -264,6 +398,9 @@ final class MarkdownPanel: Panel, ObservableObject, FilePreviewTextEditingPanel 
         guard displayMode != mode else { return }
         displayMode = mode
         if mode == .text {
+            // The find bar and its highlights belong to the preview surface;
+            // text mode has the NSTextView's native find panel instead.
+            hideFind()
             focus()
         }
     }

@@ -12,8 +12,8 @@ public import Foundation
 ///
 /// ```swift
 /// let runner = CommandRunner()
-/// let token = await runner.runStandardOutput(
-///     directory: ".", executable: "gh", arguments: ["auth", "token"], timeout: 5
+/// let head = await runner.runStandardOutput(
+///     directory: ".", executable: "git", arguments: ["rev-parse", "HEAD"], timeout: 5
 /// )
 /// ```
 public struct CommandRunner: CommandRunning, Sendable {

@@ -7,8 +7,8 @@ set -euo pipefail
 CASK_FILE="$(dirname "$0")/../homebrew-cmux/Casks/cmux.rb"
 
 if [ ! -f "$CASK_FILE" ]; then
-  echo "SKIP: homebrew-cmux submodule not initialized"
-  exit 0
+  echo "FAIL: homebrew-cmux submodule not initialized (git submodule update --init homebrew-cmux)"
+  exit 1
 fi
 
 VERSION=$(grep 'version "' "$CASK_FILE" | head -1 | sed 's/.*"\(.*\)".*/\1/')

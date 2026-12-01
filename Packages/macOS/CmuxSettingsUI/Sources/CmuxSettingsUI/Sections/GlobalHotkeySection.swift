@@ -115,7 +115,7 @@ public struct GlobalHotkeySection: View {
                         ? String(localized: "shortcut.recorder.restore", defaultValue: "Restore")
                         : String(localized: "shortcut.recorder.clear", defaultValue: "Unbind")
                 )
-                .accessibilityIdentifier("ShortcutRecorderClearRestoreButton")
+                .accessibilityIdentifier("SettingsGlobalHotkeyClearRestoreButton")
             }
         }
         .padding(.horizontal, 14)

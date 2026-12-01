@@ -5,9 +5,6 @@ import CmuxSettings
 import CoreFoundation
 import CryptoKit
 import Darwin
-#if canImport(LocalAuthentication)
-import LocalAuthentication
-#endif
 #if canImport(Security)
 import Security
 #endif
@@ -1619,21 +1616,17 @@ private enum TopTextFormat: Equatable {
     case tsv
 }
 
+/// Resolves the socket password: `--password`, then `CMUX_SOCKET_PASSWORD`, then the
+/// password file the app writes. cmux never reads the keychain.
 enum SocketPasswordResolver {
-    private static let service = "com.cmuxterm.app.socket-control"
-    private static let account = "local-socket-password"
-
-    static func resolve(explicit: String?, socketPath: String) -> String? {
+    static func resolve(explicit: String?) -> String? {
         if let explicit = normalized(explicit) {
             return explicit
         }
         if let env = normalized(ProcessInfo.processInfo.environment["CMUX_SOCKET_PASSWORD"]) {
             return env
         }
-        if let filePassword = loadFromFile() {
-            return filePassword
-        }
-        return loadFromKeychain(socketPath: socketPath)
+        return loadFromFile()
     }
 
     private static func normalized(_ value: String?) -> String? {
@@ -1657,89 +1650,6 @@ enum SocketPasswordResolver {
             return nil
         }
         return normalized(value)
-    }
-
-    static func keychainServices(
-        socketPath: String,
-        environment: [String: String] = ProcessInfo.processInfo.environment
-    ) -> [String] {
-        guard let scope = keychainScope(socketPath: socketPath, environment: environment) else {
-            return [service]
-        }
-        return ["\(service).\(scope)", service]
-    }
-
-    private static func keychainScope(
-        socketPath: String,
-        environment: [String: String] = ProcessInfo.processInfo.environment
-    ) -> String? {
-        if let tag = normalized(environment["CMUX_TAG"]) {
-            let scoped = sanitizeScope(tag)
-            if !scoped.isEmpty {
-                return scoped
-            }
-        }
-
-        let candidate = URL(fileURLWithPath: socketPath).lastPathComponent
-        let prefixes = ["cmux-debug-", "cmux-"]
-        for prefix in prefixes {
-            guard candidate.hasPrefix(prefix), candidate.hasSuffix(".sock") else { continue }
-            let start = candidate.index(candidate.startIndex, offsetBy: prefix.count)
-            let end = candidate.index(candidate.endIndex, offsetBy: -".sock".count)
-            guard start < end else { continue }
-            let rawScope = String(candidate[start..<end])
-            let scoped = sanitizeScope(rawScope)
-            if !scoped.isEmpty {
-                return scoped
-            }
-        }
-        return nil
-    }
-
-    private static func sanitizeScope(_ raw: String) -> String {
-        let lowered = raw.lowercased()
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: ".-"))
-        let mappedScalars = lowered.unicodeScalars.map { scalar -> Character in
-            allowed.contains(scalar) ? Character(scalar) : "."
-        }
-        var normalizedScope = String(mappedScalars)
-        normalizedScope = normalizedScope.replacingOccurrences(
-            of: "\\.+",
-            with: ".",
-            options: .regularExpression
-        )
-        normalizedScope = normalizedScope.trimmingCharacters(in: CharacterSet(charactersIn: "."))
-        return normalizedScope
-    }
-
-    private static func loadFromKeychain(socketPath: String) -> String? {
-        for service in keychainServices(socketPath: socketPath) {
-            let authContext = LAContext()
-            authContext.interactionNotAllowed = true
-            let query: [String: Any] = [
-                kSecClass as String: kSecClassGenericPassword,
-                kSecAttrService as String: service,
-                kSecAttrAccount as String: account,
-                kSecReturnData as String: true,
-                kSecMatchLimit as String: kSecMatchLimitOne,
-                // Never trigger keychain UI from CLI commands; fail fast instead.
-                kSecUseAuthenticationContext as String: authContext,
-            ]
-            var result: CFTypeRef?
-            let status = SecItemCopyMatching(query as CFDictionary, &result)
-            if status == errSecItemNotFound || status == errSecInteractionNotAllowed || status == errSecAuthFailed {
-                continue
-            }
-            guard status == errSecSuccess else {
-                continue
-            }
-            guard let data = result as? Data,
-                  let password = String(data: data, encoding: .utf8) else {
-                continue
-            }
-            return password
-        }
-        return nil
     }
 }
 
@@ -1766,6 +1676,8 @@ final class SocketClient {
     private let path: String
     private var socketFD: Int32 = -1
     private var lastConfiguredReceiveTimeout: TimeInterval?
+    /// errno of the last failed SO_RCVTIMEO update, nil after a successful one.
+    private var lastReceiveTimeoutErrno: Int32?
     private var lastOperationTelemetry: CLISocketOperationTelemetry.State?
     private static let defaultResponseTimeoutSeconds: TimeInterval = 15.0
     private static let multilineResponseIdleTimeoutSeconds: TimeInterval = 0.12
@@ -1952,7 +1864,14 @@ final class SocketClient {
             operation.timeout = currentTimeout
             recordOperation(operation)
             if lastConfiguredReceiveTimeout != currentTimeout {
-                try configureReceiveTimeout(currentTimeout)
+                do {
+                    try configureReceiveTimeout(currentTimeout)
+                } catch where sawNewline && lastReceiveTimeoutErrno == EINVAL {
+                    // macOS rejects SO_RCVTIMEO with EINVAL once the peer has shut the
+                    // socket down. After a full line that means the server closed right
+                    // after replying: the reply is already buffered, and the reads below
+                    // return it and then EOF without needing the idle timeout.
+                }
             }
 
             var buffer = [UInt8](repeating: 0, count: 8192)
@@ -2454,9 +2373,11 @@ final class SocketClient {
         }
         guard result == 0 else {
             let errorCode = errno
+            lastReceiveTimeoutErrno = errorCode
             let reason = String(cString: strerror(errorCode))
             throw CLIError(message: "Failed to configure socket receive timeout (\(reason), errno \(errorCode))")
         }
+        lastReceiveTimeoutErrno = nil
         lastConfiguredReceiveTimeout = timeout
     }
 
@@ -3101,6 +3022,7 @@ struct CMUXCLI {
         // so help text is available even when cmux is not running.
         let preSeparatorArgs = commandArgs.firstIndex(of: "--").map { commandArgs[..<$0] } ?? commandArgs[...]
         if command != "__tmux-compat",
+           shouldDispatchCmuxSubcommandHelp(command: command, commandArgs: commandArgs),
            preSeparatorArgs.contains(where: { $0 == "--help" || $0 == "-h" }) {
             if dispatchSubcommandHelp(command: command, commandArgs: commandArgs) {
                 return
@@ -3407,8 +3329,7 @@ struct CMUXCLI {
 
         try authenticateClientIfNeeded(
             client,
-            explicitPassword: socketPasswordArg,
-            socketPath: resolvedSocketPath
+            explicitPassword: socketPasswordArg
         )
 
         let idFormat = try resolvedIDFormat(jsonOutput: jsonOutput, raw: idFormatArg)
@@ -3513,49 +3434,6 @@ struct CMUXCLI {
 
             default:
                 throw CLIError(message: "Usage: cmux auth <status|login|logout>")
-            }
-
-        case "mobile":
-            let sub = commandArgs.first?.lowercased()
-            let rest = Array(commandArgs.dropFirst())
-            let mobileUsage = String(
-                localized: "cli.mobile.setFont.usage",
-                defaultValue: "Usage: cmux mobile set-font <points> [--surface <id>] [--workspace <id>]"
-            )
-            switch sub {
-            case "set-font":
-                guard let sizeArg = rest.first(where: { !$0.hasPrefix("--") }),
-                      let size = Double(sizeArg), size.isFinite, size > 0 else {
-                    throw CLIError(message: mobileUsage)
-                }
-                var params: [String: Any] = ["font_size": size]
-                if let surface = optionValue(rest, name: "--surface") {
-                    params["surface_id"] = surface
-                }
-                if let workspace = optionValue(rest, name: "--workspace") {
-                    params["workspace_id"] = workspace
-                }
-                let response = try client.sendV2(method: "mobile.terminal.set_font", params: params)
-                if jsonOutput {
-                    print(jsonString(response))
-                    break
-                }
-                let delivered = (response["delivered"] as? Bool) ?? false
-                if delivered {
-                    print(localizedFormat(
-                        "cli.mobile.setFont.applied",
-                        defaultValue: "Set mobile terminal font to %@pt on connected device(s).",
-                        sizeArg
-                    ))
-                } else {
-                    print(localizedFormat(
-                        "cli.mobile.setFont.appliedNoDevice",
-                        defaultValue: "Set mobile terminal font to %@pt (no iOS device is currently connected).",
-                        sizeArg
-                    ))
-                }
-            default:
-                throw CLIError(message: mobileUsage)
             }
 
         case "rpc":
@@ -5131,8 +5009,7 @@ struct CMUXCLI {
         defer { client.close() }
         try authenticateClientIfNeeded(
             client,
-            explicitPassword: explicitPassword,
-            socketPath: socketPath
+            explicitPassword: explicitPassword
         )
 
         let response = try client.sendV2(method: "session.restore_previous")
@@ -5157,8 +5034,7 @@ struct CMUXCLI {
             let launchedClient = try SocketClient.waitForConnectableSocket(path: socketPath, timeout: 10)
             try authenticateClientIfNeeded(
                 launchedClient,
-                explicitPassword: explicitPassword,
-                socketPath: socketPath
+                explicitPassword: explicitPassword
             )
             return launchedClient
         }
@@ -5166,8 +5042,7 @@ struct CMUXCLI {
         try client.connect()
         try authenticateClientIfNeeded(
             client,
-            explicitPassword: explicitPassword,
-            socketPath: socketPath
+            explicitPassword: explicitPassword
         )
         return client
     }
@@ -5175,13 +5050,11 @@ struct CMUXCLI {
     func authenticateClientIfNeeded(
         _ client: SocketClient,
         explicitPassword: String?,
-        socketPath: String,
         responseTimeout: TimeInterval? = nil
     ) throws {
         try Self.authenticateSocketClientIfNeeded(
             client,
             explicitPassword: explicitPassword,
-            socketPath: socketPath,
             responseTimeout: responseTimeout
         )
     }
@@ -5189,13 +5062,9 @@ struct CMUXCLI {
     static func authenticateSocketClientIfNeeded(
         _ client: SocketClient,
         explicitPassword: String?,
-        socketPath: String,
         responseTimeout: TimeInterval? = nil
     ) throws {
-        if let socketPassword = SocketPasswordResolver.resolve(
-            explicit: explicitPassword,
-            socketPath: socketPath
-        ) {
+        if let socketPassword = SocketPasswordResolver.resolve(explicit: explicitPassword) {
             let authResponse = try client.send(command: "auth \(socketPassword)", responseTimeout: responseTimeout)
             if authResponse.hasPrefix("ERROR:"),
                !authResponse.contains("Unknown command 'auth'") {
@@ -9354,13 +9223,17 @@ struct CMUXCLI {
         controlPathPreflightShellFunction: String?
     ) -> String {
         var authArguments = sshArgumentsOverridingHostRemoteCommand(baseSSHArguments(options, localCommandScript: localCommandScript))
+        // -n: this hop only runs `true`. Without it ssh forwards the terminal's stdin to
+        // `true` and swallows whatever the user types before ssh-pty-attach takes over
+        // (password, host-key and MFA prompts read /dev/tty, not stdin).
+        authArguments.insert("-n", at: 1)
         authArguments += ["-T", options.destination, "true"]
         let authCommand = authArguments.map(shellQuote).joined(separator: " ")
         let attachScript = buildSSHPTYAttachScriptBody(
             remoteShellCommand: remoteShellCommand
         )
         let scriptBody = [
-            "command \(authCommand) <&0",
+            "command \(authCommand)",
             "cmux_auth_status=$?",
             "if [ \"$cmux_auth_status\" -ne 0 ]; then exit \"$cmux_auth_status\"; fi",
             attachScript,
@@ -12353,7 +12226,16 @@ struct CMUXCLI {
                     if let id = item["id"] as? String { return id }
                 }
             } else {
-                // Resolve ref to UUID — search across all windows
+                // Resolve ref to UUID. Try the parameterless read first (upstream
+                // #13964): it is one cheap RPC that covers the common case, so the
+                // cross-window scan below only runs when the ref is not found there.
+                if let listed = try? client.sendV2(method: "workspace.list") {
+                    let items = listed["workspaces"] as? [[String: Any]] ?? []
+                    for item in items where (item["ref"] as? String) == raw {
+                        if let id = item["id"] as? String { return id }
+                    }
+                }
+                // Search across all windows
                 let windows = try client.sendV2(method: "window.list")
                 let windowList = windows["windows"] as? [[String: Any]] ?? []
                 for window in windowList {
@@ -17131,8 +17013,7 @@ struct CMUXCLI {
             try client.connect()
             try authenticateClientIfNeeded(
                 client,
-                explicitPassword: explicitPassword,
-                socketPath: socketPath
+                explicitPassword: explicitPassword
             )
             defer { client.close() }
 
@@ -21661,7 +21542,13 @@ struct CMUXCLI {
             // consumedSession, so isCurrent can treat consumedSession.sessionId
             // as current only when the consumed session was the active one.
             if let consumedSession {
-                let workspaceId = consumedSession.workspaceId
+                // Clean up where the pane lives now. The record's workspace goes stale
+                // when a pane moves; clearing there leaves the moved pane's status and
+                // PID behind and addresses a workspace whose active session is another
+                // pane's. The live resolution only counts when it names this same pane.
+                let workspaceId = fallbackSurfaceId == consumedSession.surfaceId
+                    ? fallbackWorkspaceId ?? consumedSession.workspaceId
+                    : consumedSession.workspaceId
                 clearAgentSurfaceResumeBinding(
                     client: client,
                     workspaceId: workspaceId,
@@ -22504,7 +22391,6 @@ struct CMUXCLI {
             try authenticateClientIfNeeded(
                 client,
                 explicitPassword: socketPassword,
-                socketPath: socketPath,
                 responseTimeout: 2.0
             )
         } catch {
@@ -27077,9 +26963,6 @@ export default CMUXSessionRestore;
                 ($0["id"] as? String) == candidate || ($0["ref"] as? String) == candidate
             }) ? candidate : nil
         }
-        func resolveDefaultSurfaceId(workspaceId: String) -> String? {
-            try? resolveSurfaceId(nil, workspaceId: workspaceId, client: client)
-        }
         let resolvedDirectWorkspaceArg = resolveAccessibleWorkspaceId(directWorkspaceArg)
         // Only an EXPLICIT --workspace flag that fails to resolve is a hard, hook-dropping error. A
         // stale/invalid AMBIENT CMUX_WORKSPACE_ID must not abort routing — treated as absent, it falls
@@ -27303,10 +27186,12 @@ export default CMUXSessionRestore;
                     return (workspaceId, surfaceId)
                 }
 
-                guard let surfaceId = resolveDefaultSurfaceId(workspaceId: workspaceId) else {
-                    return nil
-                }
-                return (workspaceId, surfaceId)
+                // A workspace's focused surface is mutable UI state, not evidence about
+                // which agent emitted this hook. Falling back to it painted another pane's
+                // status and notifications whenever the caller's own surface was stale
+                // or unknown (ported from upstream 3f863101032).
+                telemetry.breadcrumb("\(def.name)-hook.target.no-authoritative-surface")
+                return nil
             }
 
             // G3 (codex jumble defense-in-depth): the surface id can arrive from the ambient env
@@ -27367,6 +27252,21 @@ export default CMUXSessionRestore;
                 )
 #endif
                 return target
+            }
+            // The ambient workspace claim existed but failed validation (foreign cmux
+            // instance, deleted workspace) and no live TTY or process evidence repaired
+            // it above. The persisted session record is not ground truth for a caller
+            // whose own claim contradicts it, so it must not repaint that record's pane
+            // (ported from upstream c7b1bef3e9f).
+            if hookWsFlag == nil, directWorkspaceArg != nil, resolvedDirectWorkspaceArg == nil {
+#if DEBUG
+                agentHookDebugLog(
+                    "agentHook.target.nil agent=\(def.name) subcommand=\(subcommand) session=\(agentHookDebugShort(sessionId)) reason=uncorroboratedForeignEnv mapped=\(mapped == nil ? 0 : 1)",
+                    socketPath: client.socketPath,
+                    env: env
+                )
+#endif
+                return nil
             }
             guard let workspaceId = resolveAccessibleWorkspaceId(mapped?.workspaceId) else {
 #if DEBUG
@@ -28628,7 +28528,6 @@ export default CMUXSessionRestore;
             try authenticateClientIfNeeded(
                 oneWayClient,
                 explicitPassword: socketPassword,
-                socketPath: socketPath,
                 responseTimeout: 0.05
             )
             try oneWayClient.sendOneWay(command: line, writeTimeout: 0.05)

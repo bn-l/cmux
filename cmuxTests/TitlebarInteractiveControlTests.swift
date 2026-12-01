@@ -51,6 +51,7 @@ struct TitlebarInteractiveControlTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 48))
@@ -100,6 +101,7 @@ struct TitlebarInteractiveControlTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 48))
@@ -148,6 +150,7 @@ struct TitlebarInteractiveControlTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         window.isMovable = false
 
@@ -214,6 +217,7 @@ struct TitlebarInteractiveControlTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         let container = TitlebarAccessoryContainerView(frame: NSRect(x: 0, y: 0, width: 180, height: 44))

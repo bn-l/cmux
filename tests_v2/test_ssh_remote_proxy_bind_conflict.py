@@ -151,8 +151,8 @@ def _wait_for_proxy_conflict_status(client: cmux, workspace_id: str, expected_lo
 
 def main() -> int:
     if not _docker_available():
-        print("SKIP: docker is not available")
-        return 0
+        print("FAIL: docker is not available")
+        return 1
 
     _ = _find_cli_binary()  # enforce same test prerequisites as other SSH remote suites
     repo_root = Path(__file__).resolve().parents[1]
@@ -192,7 +192,11 @@ def main() -> int:
         conflict_listener.listen(1)
 
         with cmux(SOCKET_PATH) as client:
-            created = client._call("workspace.create", {"initial_command": "echo ssh-proxy-conflict"})
+            # The terminal must outlive the test: since #4513 a remote workspace whose only terminal's
+            # process exits is demoted ("Remote terminal session disconnected"), and an `echo`
+            # initial command exits at once. One plain command: Ghostty runs it as `exec -l <command>`,
+            # so anything after a `;` never runs.
+            created = client._call("workspace.create", {"initial_command": "sleep 600"})
             workspace_id = str((created or {}).get("workspace_id") or "")
             _must(bool(workspace_id), f"workspace.create did not return workspace_id: {created}")
 

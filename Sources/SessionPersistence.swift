@@ -707,8 +707,6 @@ enum SurfaceResumeApprovalStore {
     private static let secretFileName = ".surface-resume-approval-secret"
     private static let settingsTerminalSectionKey = "terminal"
     private static let settingsRecordsKey = "resumeCommands"
-    private static let keychainService = "com.cmuxterm.app.surface-resume-approvals"
-    private static let keychainAccount = "hmac-secret-v1"
 
     struct StoredFile: Codable {
         var version: Int
@@ -1026,14 +1024,7 @@ enum SurfaceResumeApprovalStore {
            !data.isEmpty {
             return data
         }
-        if let data = keychainSecret(), !data.isEmpty {
-            return data
-        }
-        let generated = randomSecret()
-        if storeKeychainSecret(generated) {
-            return generated
-        }
-        return fileBackedSecret(fileManager: fileManager, generated: generated)
+        return fileBackedSecret(fileManager: fileManager, generated: randomSecret())
     }
 
     private static func writeReplacing(
@@ -1230,45 +1221,6 @@ enum SurfaceResumeApprovalStore {
             return nil
         }
     }
-
-#if canImport(Security)
-    private static func keychainSecret() -> Data? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
-            kSecUseDataProtectionKeychain as String: true,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne,
-        ]
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        guard status == errSecSuccess else { return nil }
-        return result as? Data
-    }
-
-    private static func storeKeychainSecret(_ secret: Data) -> Bool {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: keychainAccount,
-            kSecUseDataProtectionKeychain as String: true,
-        ]
-        let updateStatus = SecItemUpdate(
-            query as CFDictionary,
-            [kSecValueData as String: secret] as CFDictionary
-        )
-        if updateStatus == errSecSuccess { return true }
-        if updateStatus != errSecItemNotFound { return false }
-        var insert = query
-        insert[kSecValueData as String] = secret
-        insert[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        return SecItemAdd(insert as CFDictionary, nil) == errSecSuccess
-    }
-#else
-    private static func keychainSecret() -> Data? { nil }
-    private static func storeKeychainSecret(_ secret: Data) -> Bool { false }
-#endif
 }
 
 nonisolated enum TerminalStartupReturnShellScript {
@@ -1906,7 +1858,16 @@ enum SessionScrollbackReplayStore {
         // which would otherwise survive a theme change as white-on-white output
         // (issue #5165). Strip them before replay.
         let themePortable = strippingTerminalColorOSCSequences(scrollback)
-        guard let truncated = SessionPersistencePolicy.truncatedScrollback(themePortable) else { return nil }
+        // cmux saves a terminal while it sits at its prompt, so the text ends
+        // on that prompt with no newline. Replaying it would leave the new
+        // shell's cursor mid-line: zsh marks the partial line with a
+        // reverse-video "%" and prints its prompt after a stale copy of the
+        // old one. Replay through the last complete line instead.
+        let completeLines = themePortable.last?.isNewline == true
+            ? themePortable
+            : themePortable.lastIndex(where: \.isNewline).map { String(themePortable[...$0]) } ?? ""
+        guard completeLines.contains(where: { !$0.isWhitespace }),
+              let truncated = SessionPersistencePolicy.truncatedScrollback(completeLines) else { return nil }
         return ansiSafeReplayText(truncated)
     }
 

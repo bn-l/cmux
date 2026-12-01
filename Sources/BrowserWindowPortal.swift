@@ -1014,7 +1014,10 @@ final class WindowBrowserHostView: NSView {
     private func splitDividerRegions() -> [DividerRegion] {
         guard let rootView = dividerSearchRootView() else { cachedSplitDividerRegions = []; cachedSplitDividerRootSubviewIds = nil; return [] }
         let rootSubviewIds = rootView.subviews.map { ObjectIdentifier($0) }
-        if let regions = cachedSplitDividerRegions, cachedSplitDividerRootSubviewIds == rootSubviewIds, PortalSplitDividerRegion.allLive(regions) { return regions }
+        if let regions = cachedSplitDividerRegions,
+           cachedSplitDividerRootSubviewIds == rootSubviewIds,
+           splitDividerCacheInvalidator.structureIsCurrent(),
+           PortalSplitDividerRegion.allLive(regions) { return regions }
         let collected = PortalSplitDividerRegion.collect(in: rootView, hostView: self)
         cachedSplitDividerRegions = collected.regions
         cachedSplitDividerRootSubviewIds = rootSubviewIds
@@ -1746,6 +1749,11 @@ final class WindowBrowserPortal: NSObject {
         var paneTopChromeHeight: CGFloat
         var transientRecoveryReason: String?
         var transientRecoveryRetriesRemaining: Int
+        /// The z-priority of a visible entry that `hideWebView` hid because its tab was
+        /// deselected. Selecting that tab again before SwiftUI renders restores it
+        /// (`restoreWebViewHiddenByTabDeselect`); any bind or visibility update from
+        /// SwiftUI, or any other hide, clears it.
+        var zPriorityBeforeTabDeselect: Int? = nil
     }
 
     @MainActor
@@ -2622,6 +2630,9 @@ final class WindowBrowserPortal: NSObject {
     @discardableResult
     func updateEntryVisibility(forWebViewId webViewId: ObjectIdentifier, visibleInUI: Bool, zPriority: Int) -> Bool {
         guard var entry = entriesByWebViewId[webViewId] else { return false }
+        // SwiftUI's current answer supersedes a pending tab-deselect restore.
+        entry.zPriorityBeforeTabDeselect = nil
+        entriesByWebViewId[webViewId] = entry
         let effectiveVisibleInUI = visibleInUI && Workspace.portalRenderingEnabled(for: entry.workspaceID)
         guard entry.visibleInUI != effectiveVisibleInUI || entry.zPriority != zPriority else { return false }
         entry.visibleInUI = effectiveVisibleInUI; entry.zPriority = zPriority
@@ -2642,13 +2653,39 @@ final class WindowBrowserPortal: NSObject {
         return boundAnchor === anchorView
     }
 
-    @discardableResult func hideWebView(withId webViewId: ObjectIdentifier, source: String = "externalHide") -> Bool {
+    @discardableResult func hideWebView(
+        withId webViewId: ObjectIdentifier,
+        source: String = "externalHide",
+        restorableOnReselect: Bool = false
+    ) -> Bool {
         guard var entry = entriesByWebViewId[webViewId] else { return false }
         let previous = (entry.visibleInUI, entry.zPriority, entry.containerView?.isHidden ?? true)
+        if !restorableOnReselect {
+            entry.zPriorityBeforeTabDeselect = nil
+        } else if entry.visibleInUI {
+            entry.zPriorityBeforeTabDeselect = entry.zPriority
+        }
         entry.visibleInUI = false; entry.zPriority = 0
         entriesByWebViewId[webViewId] = entry
         synchronizeWebView(withId: webViewId, source: source)
         return previous.0 || previous.1 != 0 || previous.2 != (entriesByWebViewId[webViewId]?.containerView?.isHidden ?? true)
+    }
+
+    /// Shows a browser again that `hideWebView(restorableOnReselect: true)` hid when its
+    /// tab was deselected, once that tab is selected again. When the deselect and the
+    /// reselect land in one main-loop turn (a background surface created in the pane,
+    /// then focus restored to the browser), SwiftUI sees the browser's inputs end where
+    /// they started and never calls `updateNSView`, so nothing else would show it.
+    /// - Returns: Whether the browser became visible.
+    @discardableResult func restoreWebViewHiddenByTabDeselect(withId webViewId: ObjectIdentifier, source: String) -> Bool {
+        guard var entry = entriesByWebViewId[webViewId],
+              let zPriority = entry.zPriorityBeforeTabDeselect else { return false }
+        entry.zPriorityBeforeTabDeselect = nil
+        entry.visibleInUI = Workspace.portalRenderingEnabled(for: entry.workspaceID)
+        entry.zPriority = zPriority
+        entriesByWebViewId[webViewId] = entry
+        synchronizeWebView(withId: webViewId, source: source)
+        return entry.visibleInUI
     }
 
     func updateDropZoneOverlay(forWebViewId webViewId: ObjectIdentifier, zone: DropZone?) {
@@ -3154,9 +3191,11 @@ final class WindowBrowserPortal: NSObject {
                     return
                 }
             }
-            if preserveVisibleDuringTransientDetach(reason: "anchorWindowMismatch") {
-                return
-            }
+            // Only an anchor that is still parented somewhere (the drag/reparent
+            // churn above) earns keeping the slot on screen. An anchor with no
+            // superview, or one that moved to another window, is not coming back
+            // on its own, so hide the slot while recovery retries run instead of
+            // leaving it rendering over whatever pane now owns that space.
             if scheduleTransientDetachRecovery(reason: "anchorWindowMismatch") {
                 hideContainerView(reason: "anchorWindowMismatch")
                 return
@@ -3819,11 +3858,26 @@ enum BrowserWindowPortalRegistry {
         return portal.isWebViewBoundToAnchor(withId: webViewId, anchorView: anchorView)
     }
 
-    static func hide(webView: WKWebView, source: String = "externalHide") {
+    static func hide(webView: WKWebView, source: String = "externalHide", restorableOnReselect: Bool = false) {
         let webViewId = ObjectIdentifier(webView)
         guard let windowId = webViewToWindowId[webViewId],
               let portal = portalsByWindowId[windowId] else { return }
-        if portal.hideWebView(withId: webViewId, source: source) { postRegistryDidChange(for: webView) }
+        if portal.hideWebView(withId: webViewId, source: source, restorableOnReselect: restorableOnReselect) {
+            postRegistryDidChange(for: webView)
+        }
+    }
+
+    /// Shows a browser hidden by its tab's deselection again now that the tab is
+    /// selected; see `WindowBrowserPortal.restoreWebViewHiddenByTabDeselect`.
+    /// - Returns: Whether the browser became visible.
+    @discardableResult
+    static func restoreHiddenByTabDeselect(webView: WKWebView, source: String) -> Bool {
+        let webViewId = ObjectIdentifier(webView)
+        guard let windowId = webViewToWindowId[webViewId],
+              let portal = portalsByWindowId[windowId],
+              portal.restoreWebViewHiddenByTabDeselect(withId: webViewId, source: source) else { return false }
+        postRegistryDidChange(for: webView)
+        return true
     }
     /// Hides every registered browser portal owned by one inactive workspace.
     static func hideWebViews(forWorkspaceID workspaceID: UUID) {

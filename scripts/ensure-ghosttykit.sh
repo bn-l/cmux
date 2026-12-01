@@ -242,7 +242,15 @@ else
   echo "==> Cached GhosttyKit.xcframework at $CACHE_XCFRAMEWORK"
 fi
 
-MACOS_ARCHIVE="$CACHE_XCFRAMEWORK/macos-arm64_x86_64/libghostty.a"
+# The archive name comes from the xcframework's own Info.plist: Ghostty 1.4
+# names it ghostty-internal.a (older pins: libghostty.a). A hardcoded name
+# silently skipped this refresh after the 1.4 bump.
+MACOS_LIBRARY="$(/usr/libexec/PlistBuddy -c 'Print :AvailableLibraries:0:LibraryPath' "$CACHE_XCFRAMEWORK/Info.plist" 2>/dev/null || true)"
+MACOS_ARCHIVE="$CACHE_XCFRAMEWORK/macos-arm64_x86_64/${MACOS_LIBRARY:-libghostty.a}"
+if [[ ! -f "$MACOS_ARCHIVE" ]]; then
+  echo "error: GhosttyKit macOS archive not found at $MACOS_ARCHIVE (LibraryPath: ${MACOS_LIBRARY:-unset})." >&2
+  exit 1
+fi
 if [[ -f "$MACOS_ARCHIVE" ]]; then
   # Xcode 26 can fail to resolve symbols from Ghostty's universal static archive
   # until its ranlib index is refreshed after reuse or copy.

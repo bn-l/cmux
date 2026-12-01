@@ -306,6 +306,33 @@ extension CLINotifyProcessIntegrationRegressionTests {
         XCTAssertTrue(command.contains("ssh-session-end --lifecycle-only"), command)
     }
 
+    /// The foreground-auth hop only runs `true`. If it read stdin, ssh would forward
+    /// whatever the user typed before ssh-pty-attach took over to `true`, and it would
+    /// be lost (the tests_v2 SSH split/shortcut tests lost their typed commands this way).
+    func testSSHPTYAttachForegroundAuthDoesNotReadTerminalInput() throws {
+        let command = SSHPTYAttachStartupCommandBuilder.command(
+            sessionID: "ssh-w-s",
+            foregroundAuth: SSHPTYAttachStartupCommandBuilder.ForegroundAuth(
+                destination: "cmux-remotecommand-host",
+                port: 2222,
+                identityFile: nil,
+                sshOptions: [
+                    "ControlMaster=auto",
+                    "ControlPersist=600",
+                    "ControlPath=/tmp/cmux-ssh-%C",
+                ],
+                token: "auth-token"
+            ),
+            remoteCommand: "printf ready"
+        )
+        let authLines = command.components(separatedBy: "\n").filter { $0.hasSuffix(" -T cmux-remotecommand-host true") }
+        XCTAssertEqual(authLines.count, 1, command)
+        XCTAssertTrue(
+            authLines.first?.hasPrefix("ssh -n ") == true,
+            "The foreground auth ssh must not read the terminal's stdin (-n); auth line: \(authLines)"
+        )
+    }
+
     // MARK: - Fake RemoteCommand-host harness
 
     struct RemoteCommandHostHarness {

@@ -77,7 +77,7 @@ def _current_surface_id(client: cmux, workspace_id: str) -> str:
 
 
 def main() -> int:
-    with cmux(SOCKET_PATH) as client:
+    with cmux(SOCKET_PATH) as client, client.switcher_searching_all_surfaces():
         client.activate_app()
         time.sleep(0.2)
 
@@ -141,7 +141,8 @@ def main() -> int:
             message="switcher query did not update to target token",
         )
 
-        target_command_id = f"switcher.surface.{ws_b.lower()}.{right_surface_id.lower()}"
+        # Surface rows are keyed by surface id alone since the all-surfaces option (3135b4b13e2).
+        target_command_id = f"switcher.surface.{right_surface_id.lower()}"
         _wait_until(
             lambda: str(((_palette_results(client, window_id, limit=24).get("results") or [{}])[0] or {}).get("command_id") or "") == target_command_id,
             message="target surface row did not become top switcher result",

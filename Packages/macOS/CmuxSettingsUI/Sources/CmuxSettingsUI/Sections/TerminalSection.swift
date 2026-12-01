@@ -23,6 +23,7 @@ public struct TerminalSection: View {
     @State private var smoothScrolling: DefaultsValueModel<Bool>
     @State private var copyOnSelect: DefaultsValueModel<Bool>
     @State private var autoResume: DefaultsValueModel<Bool>
+    @State private var askBeforeResume: DefaultsValueModel<Bool>
     @State private var hibernation: DefaultsValueModel<Bool>
     @State private var idleSeconds: DefaultsValueModel<Double>
     @State private var maxLive: DefaultsValueModel<Int>
@@ -48,6 +49,7 @@ public struct TerminalSection: View {
         _smoothScrolling = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.terminal.smoothScrolling))
         _copyOnSelect = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.terminal.copyOnSelect))
         _autoResume = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.terminal.autoResumeAgentSessions))
+        _askBeforeResume = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.terminal.askBeforeResumingAgentSessions))
         _hibernation = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.terminal.agentHibernationEnabled))
         _idleSeconds = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.terminal.agentHibernationIdleSeconds))
         _maxLive = State(initialValue: DefaultsValueModel(store: defaultsStore, key: catalog.terminal.agentHibernationMaxLiveTerminals))
@@ -74,6 +76,7 @@ public struct TerminalSection: View {
             smoothScrolling,
             copyOnSelect,
             autoResume,
+            askBeforeResume,
             hibernation,
             idleSeconds,
             maxLive,
@@ -323,6 +326,22 @@ public struct TerminalSection: View {
                     .labelsHidden()
                     .controlSize(.small)
                     .accessibilityIdentifier("SettingsTerminalAgentAutoResumeToggle")
+            }
+            SettingsCardDivider()
+            SettingsCardRow(
+                configurationReview: .json("terminal.askBeforeResumingAgentSessions"),
+                String(localized: "settings.terminal.agentAskBeforeResume", defaultValue: "Ask Before Resuming Agent Sessions"),
+                subtitle: !autoResume.current
+                    ? String(localized: "settings.terminal.agentAskBeforeResume.subtitleUnavailable", defaultValue: "Turn on Resume Agent Sessions on Reopen to choose which agents resume.")
+                    : askBeforeResume.current
+                        ? String(localized: "settings.terminal.agentAskBeforeResume.subtitleOn", defaultValue: "Restored agent terminals show a Resume button. An agent restarts only when you click it.")
+                        : String(localized: "settings.terminal.agentAskBeforeResume.subtitleOff", defaultValue: "Restored agent terminals run their resume command without asking.")
+            ) {
+                Toggle("", isOn: Binding(get: { askBeforeResume.current }, set: { askBeforeResume.set($0) }))
+                    .labelsHidden()
+                    .controlSize(.small)
+                    .disabled(!autoResume.current)
+                    .accessibilityIdentifier("SettingsTerminalAgentAskBeforeResumeToggle")
             }
             SettingsCardDivider()
             SettingsCardRow(

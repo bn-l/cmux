@@ -93,6 +93,7 @@ final class PortalTabDragRoutingTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         window.isOpaque = false
         window.backgroundColor = .clear
         defer { window.orderOut(nil) }
@@ -240,6 +241,7 @@ final class PortalTabDragRoutingTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         guard let fixture = installTabStripPassThroughFixture(in: window) else {
@@ -265,6 +267,7 @@ final class PortalTabDragRoutingTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView,
               let container = contentView.superview else {
@@ -315,6 +318,7 @@ final class PortalTabDragRoutingTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         guard let fixture = installTabStripPassThroughFixture(in: window) else {
@@ -382,6 +386,7 @@ final class PortalTabDragRoutingTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         guard let contentView = window.contentView else {
@@ -413,6 +418,7 @@ final class PortalTabDragRoutingTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer { window.orderOut(nil) }
 
         let dragPasteboard = NSPasteboard(name: .drag)

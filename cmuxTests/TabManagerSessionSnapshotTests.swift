@@ -22,6 +22,13 @@ final class TabManagerSessionSnapshotTests: XCTestCase {
         super.tearDown()
     }
 
+    /// Delivers the focus broadcaster's pending payload. Focus history records are written
+    /// from the `.ghosttyDidFocusSurface` broadcast, which `FocusSurfaceBroadcaster` delivers
+    /// on a later main-queue turn, so each observed focus mutation must be settled.
+    private func settleFocusBroadcasts() {
+        FocusSurfaceBroadcaster.shared.flush()
+    }
+
     private func reserveRemoteRestoreSocket() -> String {
         TerminalController.shared.stop()
         let requestedPath = "/tmp/cmux-restore-\(UUID().uuidString).sock"
@@ -108,11 +115,14 @@ final class TabManagerSessionSnapshotTests: XCTestCase {
         let secondPanelId = try XCTUnwrap(workspace.newTerminalSurface(inPane: pane, focus: true)?.id)
 
         workspace.focusPanel(firstPanelId)
+        settleFocusBroadcasts()
         workspace.focusPanel(secondPanelId)
+        settleFocusBroadcasts()
 
         XCTAssertTrue(manager.canNavigateBack)
 
         manager.navigateBack()
+        settleFocusBroadcasts()
 
         XCTAssertEqual(workspace.focusedPanelId, firstPanelId)
         XCTAssertTrue(manager.canNavigateForward)
@@ -202,7 +212,9 @@ final class TabManagerSessionSnapshotTests: XCTestCase {
         let fallbackPanelId = try XCTUnwrap(workspace.newTerminalSurface(inPane: pane, focus: true)?.id)
 
         workspace.focusPanel(closedPanelId)
+        settleFocusBroadcasts()
         workspace.focusPanel(fallbackPanelId)
+        settleFocusBroadcasts()
         XCTAssertTrue(manager.canNavigateBack)
 
         var notificationCount = 0
@@ -233,7 +245,9 @@ final class TabManagerSessionSnapshotTests: XCTestCase {
         let rightPanel = try XCTUnwrap(workspace.newTerminalSplit(from: leftPanelId, orientation: .horizontal))
 
         workspace.focusPanel(leftPanelId)
+        settleFocusBroadcasts()
         workspace.focusPanel(rightPanel.id)
+        settleFocusBroadcasts()
         XCTAssertTrue(manager.canNavigateBack)
 
         var notificationCount = 0
@@ -528,20 +542,26 @@ final class TabManagerSessionSnapshotTests: XCTestCase {
     }
 
     func testFocusHistoryMenuSnapshotCarriesFocusedTimestamp() throws {
+        let initStartedAt = Date()
         let manager = TabManager()
-        let startedAt = Date()
+        let initEndedAt = Date()
+        let initialWorkspace = try XCTUnwrap(manager.selectedWorkspace)
 
         _ = manager.addWorkspace(select: true)
+        // Focus records are also written from the `.ghosttyDidFocusSurface` broadcast, which
+        // `FocusSurfaceBroadcaster` delivers on a later main-queue turn. Let both workspaces'
+        // focus land before snapshotting.
+        drainMainQueue()
 
         let snapshot = manager.focusHistoryMenuSnapshot(direction: .back)
-        let endedAt = Date()
         let item = try XCTUnwrap(snapshot.items.first)
 
-        // The recorded focus timestamp is stamped while `addWorkspace` runs, so it must fall
-        // within the causal interval bounded by the reads before and after that call. Asserting
-        // the closed [startedAt, endedAt] interval removes the prior ±1s wall-clock fudge.
-        XCTAssertGreaterThanOrEqual(item.focusedAt.timeIntervalSince1970, startedAt.timeIntervalSince1970)
-        XCTAssertLessThanOrEqual(item.focusedAt.timeIntervalSince1970, endedAt.timeIntervalSince1970)
+        // A `.back` snapshot lists where focus would return to, so its first item is the initial
+        // workspace and carries the timestamp recorded when `TabManager()` selected it, not the
+        // later workspace's. Assert the closed interval around that call.
+        XCTAssertEqual(item.entry.workspaceId, initialWorkspace.id)
+        XCTAssertGreaterThanOrEqual(item.focusedAt.timeIntervalSince1970, initStartedAt.timeIntervalSince1970)
+        XCTAssertLessThanOrEqual(item.focusedAt.timeIntervalSince1970, initEndedAt.timeIntervalSince1970)
     }
 
     func testReopenClosedItemRestoresClosedPanelSnapshot() throws {
@@ -2127,92 +2147,44 @@ final class TabManagerSessionSnapshotTests: XCTestCase {
         XCTAssertNil(snapshot.selectedWorkspaceIndex)
     }
 
-    func testSessionSnapshotRestoresManagedWebSocketCloudVMWorkspace() throws {
-        let manager = TabManager()
-        let remoteWorkspace = manager.addWorkspace(select: true)
-        remoteWorkspace.setCustomTitle("Cloud VM")
-        let configuration = WorkspaceRemoteConfiguration(
-            transport: .websocket,
-            destination: "cloud-vm",
-            port: nil,
-            identityFile: nil,
-            sshOptions: [],
-            localProxyPort: nil,
-            relayPort: nil,
-            relayID: nil,
-            relayToken: nil,
-            localSocketPath: "/tmp/cmux-test.sock",
-            managedCloudVMID: "vm-restored-cloud",
-            terminalStartupCommand: "stale websocket connect command",
-            preserveAfterTerminalExit: true,
-            persistentDaemonSlot: "cmux-default-freestyle-sshd-v1",
-            skipDaemonBootstrap: true
-        )
-        remoteWorkspace.configureRemoteConnection(configuration, autoConnect: false)
-
-        let snapshot = manager.sessionSnapshot(includeScrollback: false)
-        let persistedWorkspace = try XCTUnwrap(snapshot.workspaces.first { $0.customTitle == "Cloud VM" })
-        XCTAssertEqual(persistedWorkspace.remote?.transport, .websocket)
-        XCTAssertEqual(persistedWorkspace.remote?.managedCloudVMID, "vm-restored-cloud")
-
-        let restored = TabManager()
-        restored.restoreSessionSnapshot(snapshot)
-
-        let restoredWorkspace = try XCTUnwrap(restored.tabs.first { $0.customTitle == "Cloud VM" })
-        XCTAssertEqual(restoredWorkspace.remoteConfiguration?.transport, .websocket)
-        XCTAssertEqual(restoredWorkspace.remoteConfiguration?.managedCloudVMID, "vm-restored-cloud")
-        let restoredPanelId = try XCTUnwrap(restoredWorkspace.focusedPanelId)
-        let restoredInitialCommand = try XCTUnwrap(
-            restoredWorkspace.terminalPanel(for: restoredPanelId)?.surface.debugInitialCommand()
-        )
-        XCTAssertTrue(restoredInitialCommand.contains("vm-pty-attach"), restoredInitialCommand)
-        XCTAssertTrue(restoredInitialCommand.contains("--id vm-restored-cloud"), restoredInitialCommand)
-        XCTAssertFalse(restoredInitialCommand.contains("stale websocket connect command"), restoredInitialCommand)
-    }
-
-    func testRestoreSessionSnapshotDropsUnselectedManagedCloudVMWorkspaces() {
-        let localPanelId = UUID()
-        let snapshot = SessionTabManagerSnapshot(
-            selectedWorkspaceIndex: 1,
-            workspaces: [
-                Self.cloudVMWorkspaceSnapshot(panelId: UUID(), managedCloudVMID: "vm-kept-cloud"),
-                Self.localWorkspaceSnapshot(title: "Local", panelId: localPanelId),
-                Self.cloudVMWorkspaceSnapshot(panelId: UUID(), managedCloudVMID: "vm-dropped-cloud"),
-            ]
-        )
-
-        let restored = TabManager()
-        restored.restoreSessionSnapshot(snapshot)
-
-        XCTAssertEqual(restored.tabs.map(\.customTitle), ["Cloud VM", "Local"])
-        XCTAssertEqual(restored.tabs.first?.remoteConfiguration?.managedCloudVMID, "vm-kept-cloud")
-        XCTAssertEqual(restored.selectedTabId, restored.tabs.last?.id)
-    }
-
-    func testRestoreSessionSnapshotKeepsSingleManagedCloudVMInSavedOrder() throws {
-        let managedPanelId = UUID()
+    /// This build has no Cloud VM attach path (`cmux vm` / `vm-pty-attach` were removed),
+    /// so a session saved by an older build drops every managed Cloud VM workspace,
+    /// selected or not, and keeps the selection on the surviving workspace.
+    func testRestoreSessionSnapshotDropsManagedCloudVMWorkspaces() {
         let localPanelId = UUID()
         let snapshot = SessionTabManagerSnapshot(
             selectedWorkspaceIndex: 2,
             workspaces: [
-                Self.cloudVMWorkspaceSnapshot(panelId: UUID(), managedCloudVMID: "vm-stale-cloud-a"),
+                Self.cloudVMWorkspaceSnapshot(panelId: UUID(), managedCloudVMID: "vm-first-cloud"),
                 Self.localWorkspaceSnapshot(title: "Local", panelId: localPanelId),
-                Self.cloudVMWorkspaceSnapshot(
-                    panelId: managedPanelId,
-                    managedCloudVMID: "vm-single-cloud"
-                ),
-                Self.cloudVMWorkspaceSnapshot(panelId: UUID(), managedCloudVMID: "vm-stale-cloud-b"),
+                Self.localWorkspaceSnapshot(title: "Selected Local", panelId: UUID()),
+                Self.cloudVMWorkspaceSnapshot(panelId: UUID(), managedCloudVMID: "vm-last-cloud"),
             ]
         )
 
         let restored = TabManager()
         restored.restoreSessionSnapshot(snapshot)
 
-        XCTAssertEqual(restored.tabs.map(\.customTitle), ["Local", "Cloud VM"])
+        XCTAssertEqual(restored.tabs.map(\.customTitle), ["Local", "Selected Local"])
+        XCTAssertTrue(restored.tabs.allSatisfy { $0.remoteConfiguration == nil })
         XCTAssertEqual(restored.selectedTabId, restored.tabs.last?.id)
-        let restoredCloudVM = try XCTUnwrap(restored.tabs.last)
-        XCTAssertTrue(restoredCloudVM.isPinned)
-        XCTAssertEqual(restoredCloudVM.remoteConfiguration?.managedCloudVMID, "vm-single-cloud")
+    }
+
+    func testRestoreSessionSnapshotWithOnlyManagedCloudVMWorkspacesFallsBackToLocalWorkspace() {
+        let snapshot = SessionTabManagerSnapshot(
+            selectedWorkspaceIndex: 0,
+            workspaces: [
+                Self.cloudVMWorkspaceSnapshot(panelId: UUID(), managedCloudVMID: "vm-only-cloud"),
+            ]
+        )
+
+        let restored = TabManager()
+        restored.restoreSessionSnapshot(snapshot)
+
+        XCTAssertEqual(restored.tabs.count, 1)
+        XCTAssertNil(restored.tabs.first?.remoteConfiguration)
+        XCTAssertNotEqual(restored.tabs.first?.customTitle, "Cloud VM")
+        XCTAssertEqual(restored.selectedTabId, restored.tabs.first?.id)
     }
 
     func testRestoreSessionSnapshotRemintsDuplicatePersistedWorkspaceIds() throws {
@@ -2353,7 +2325,8 @@ final class TabManagerSessionSnapshotTests: XCTestCase {
         )
         remoteWorkspace.configureRemoteConnection(configuration, autoConnect: false)
         let remotePanelId = try XCTUnwrap(remoteWorkspace.focusedPanelId)
-        remoteWorkspace.updatePanelDirectory(panelId: remotePanelId, directory: "/home/dev/project")
+        // A tracked remote surface only accepts directories reported by the remote host.
+        remoteWorkspace.updateRemotePanelDirectory(panelId: remotePanelId, directory: "/home/dev/project")
 
         let snapshotURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("cmux-ssh-session-restore-\(UUID().uuidString).json")
@@ -2485,7 +2458,8 @@ final class TabManagerSessionSnapshotTests: XCTestCase {
         )
         remoteWorkspace.configureRemoteConnection(configuration, autoConnect: false)
         let remotePanelId = try XCTUnwrap(remoteWorkspace.focusedPanelId)
-        remoteWorkspace.updatePanelDirectory(panelId: remotePanelId, directory: "/home/dev/persistent-project")
+        // A tracked remote surface only accepts directories reported by the remote host.
+        remoteWorkspace.updateRemotePanelDirectory(panelId: remotePanelId, directory: "/home/dev/persistent-project")
         let expectedSessionID = Workspace.defaultSSHPTYSessionID(
             workspaceId: remoteWorkspace.id,
             panelId: remotePanelId
@@ -2879,6 +2853,10 @@ final class TabManagerSessionSnapshotTests: XCTestCase {
         XCTAssertEqual(preservedCaller["panel_id"] as? String, restoredPanelId.uuidString)
 
         restoredWorkspace.configureRemoteConnection(configuration, autoConnect: false)
+        // Configuration alone leaves the explicitly disconnected terminal inactive.
+        // A new launch rejoins the preserved PTY and its restored relay aliases.
+        XCTAssertFalse(restoredWorkspace.remotePTYSessionIDMatches(panelId: restoredPanelId, sessionID: sessionID))
+        restoredWorkspace.trackRemoteTerminalSurface(restoredPanelId)
         XCTAssertTrue(restoredWorkspace.remotePTYSessionIDMatches(panelId: restoredPanelId, sessionID: sessionID))
         let reconfiguredParams = try decodedParams(from: restoredWorkspace.rewriteRemoteRelayCommandLine(requestData))
         XCTAssertEqual(reconfiguredParams["workspace_id"] as? String, restoredWorkspace.id.uuidString)
@@ -3425,144 +3403,6 @@ final class TabManagerSessionSnapshotTests: XCTestCase {
         let roundTrip = restoredWorkspace.sessionSnapshot(includeScrollback: false)
         XCTAssertNil(roundTrip.remote?.preserveAfterTerminalExit)
         XCTAssertNil(roundTrip.panels.first?.terminal?.remotePTYSessionID)
-    }
-
-    func testSessionSnapshotRestoresDefaultFreestyleSSHDAsSelfHealingAttach() throws {
-        let snapshot = SessionRemoteWorkspaceSnapshot(
-            transport: .ssh,
-            destination: "nncop8f8h6w9blhns6sy+cmux@vm-ssh.freestyle.sh",
-            port: 22,
-            identityFile: nil,
-            sshOptions: [
-                "StrictHostKeyChecking=no",
-                "UserKnownHostsFile=/dev/null",
-                "LogLevel=ERROR",
-            ],
-            preserveAfterTerminalExit: nil,
-            skipDaemonBootstrap: true,
-            relayPort: nil,
-            persistentDaemonSlot: nil,
-            managedCloudVMID: "nncop8f8h6w9blhns6sy"
-        )
-
-        let configuration = try XCTUnwrap(snapshot.workspaceConfiguration())
-        let terminalStartupCommand = try XCTUnwrap(configuration.terminalStartupCommand)
-
-        XCTAssertEqual(configuration.preserveAfterTerminalExit, true)
-        XCTAssertEqual(configuration.persistentDaemonSlot, "cmux-default-freestyle-sshd-v1")
-        XCTAssertEqual(configuration.skipDaemonBootstrap, true)
-        XCTAssertEqual(configuration.managedCloudVMID, "nncop8f8h6w9blhns6sy")
-        XCTAssertNil(configuration.relayPort)
-        XCTAssertNil(configuration.localSocketPath)
-        XCTAssertFalse(terminalStartupCommand.contains("ssh-pty-attach"), terminalStartupCommand)
-        XCTAssertFalse(terminalStartupCommand.contains("ssh -p 22"), terminalStartupCommand)
-        XCTAssertTrue(terminalStartupCommand.contains("vm-pty-attach"), terminalStartupCommand)
-        XCTAssertTrue(terminalStartupCommand.contains("--id nncop8f8h6w9blhns6sy"), terminalStartupCommand)
-        XCTAssertTrue(terminalStartupCommand.contains("--default-freestyle-sshd"), terminalStartupCommand)
-        XCTAssertTrue(terminalStartupCommand.contains("CMUX_SSH_RECONNECT_LIMIT"), terminalStartupCommand)
-        XCTAssertTrue(terminalStartupCommand.contains("CMUX_CLOUD_RECONNECT_ATTEMPT"), terminalStartupCommand)
-        XCTAssertFalse(terminalStartupCommand.contains("Cloud VM reconnecting"), terminalStartupCommand)
-        XCTAssertFalse(terminalStartupCommand.contains("cmux_freestyle_notify_reconnect"), terminalStartupCommand)
-        XCTAssertFalse(terminalStartupCommand.contains("[cmux] ssh exited with status"), terminalStartupCommand)
-    }
-
-    func testSessionRestoreDropsStalePTYSessionForDefaultFreestyleSSHD() throws {
-        let manager = TabManager()
-        let remoteWorkspace = manager.addWorkspace(select: true)
-        remoteWorkspace.setCustomTitle("sshd")
-        let configuration = WorkspaceRemoteConfiguration(
-            destination: "nncop8f8h6w9blhns6sy+cmux@vm-ssh.freestyle.sh",
-            port: 22,
-            identityFile: nil,
-            sshOptions: [
-                "StrictHostKeyChecking=no",
-                "UserKnownHostsFile=/dev/null",
-            ],
-            localProxyPort: nil,
-            relayPort: nil,
-            relayID: nil,
-            relayToken: nil,
-            localSocketPath: nil,
-            managedCloudVMID: "nncop8f8h6w9blhns6sy",
-            terminalStartupCommand: "old raw ssh attach",
-            preserveAfterTerminalExit: true,
-            persistentDaemonSlot: "cmux-default-freestyle-sshd-v1",
-            skipDaemonBootstrap: true
-        )
-        remoteWorkspace.configureRemoteConnection(configuration, autoConnect: false)
-        let originalPanelId = try XCTUnwrap(remoteWorkspace.focusedPanelId)
-
-        var legacySnapshot = manager.sessionSnapshot(includeScrollback: false)
-        let workspaceIndex = try XCTUnwrap(
-            legacySnapshot.workspaces.firstIndex { $0.customTitle == "sshd" }
-        )
-        let panelIndex = try XCTUnwrap(
-            legacySnapshot.workspaces[workspaceIndex].panels.firstIndex { $0.id == originalPanelId }
-        )
-        legacySnapshot.workspaces[workspaceIndex].panels[panelIndex].terminal?.remotePTYSessionID = "ssh-stale-session"
-        legacySnapshot.workspaces[workspaceIndex].panels[panelIndex].terminal?.isRemoteTerminal = false
-
-        let restored = TabManager()
-        restored.restoreSessionSnapshot(legacySnapshot)
-
-        let restoredWorkspace = try XCTUnwrap(restored.tabs.first { $0.customTitle == "sshd" })
-        let restoredPanelId = try XCTUnwrap(restoredWorkspace.focusedPanelId)
-        let restoredInitialCommand = try XCTUnwrap(
-            restoredWorkspace.terminalPanel(for: restoredPanelId)?.surface.debugInitialCommand()
-        )
-        XCTAssertFalse(restoredInitialCommand.contains("ssh-pty-attach"), restoredInitialCommand)
-        XCTAssertFalse(restoredInitialCommand.contains("ssh-stale-session"), restoredInitialCommand)
-        XCTAssertTrue(restoredInitialCommand.contains("vm-pty-attach"), restoredInitialCommand)
-        XCTAssertTrue(restoredInitialCommand.contains("--default-freestyle-sshd"), restoredInitialCommand)
-        XCTAssertTrue(restoredInitialCommand.contains("CMUX_CLOUD_RECONNECT_ATTEMPT"), restoredInitialCommand)
-        XCTAssertFalse(restoredInitialCommand.contains("[cmux] ssh exited with status"), restoredInitialCommand)
-        XCTAssertEqual(
-            restoredWorkspace.sessionSnapshot(includeScrollback: false)
-                .panels.first { $0.id == restoredPanelId }?.terminal?.remotePTYSessionID,
-            nil
-        )
-    }
-
-    func testLegacyDefaultFreestyleSSHDRestoreRepairsRawSSHSnapshotBeforeSpawning() throws {
-        let legacyRemote = SessionRemoteWorkspaceSnapshot(
-            transport: .ssh,
-            destination: "71smiccrg35sw9pydt8k+cmux@vm-ssh.freestyle.sh",
-            port: 22,
-            identityFile: nil,
-            sshOptions: [],
-            preserveAfterTerminalExit: nil,
-            skipDaemonBootstrap: true,
-            relayPort: nil,
-            persistentDaemonSlot: nil,
-            managedCloudVMID: nil
-        )
-        let configuration = try XCTUnwrap(legacyRemote.workspaceConfiguration())
-        let terminalStartupCommand = try XCTUnwrap(configuration.terminalStartupCommand)
-
-        XCTAssertEqual(configuration.managedCloudVMID, "71smiccrg35sw9pydt8k")
-        XCTAssertEqual(configuration.persistentDaemonSlot, "cmux-default-freestyle-sshd-v1")
-        XCTAssertEqual(configuration.preserveAfterTerminalExit, true)
-        XCTAssertTrue(terminalStartupCommand.contains("vm-pty-attach"), terminalStartupCommand)
-        XCTAssertTrue(terminalStartupCommand.contains("--id 71smiccrg35sw9pydt8k"), terminalStartupCommand)
-        XCTAssertFalse(terminalStartupCommand.contains("ssh -p 22"), terminalStartupCommand)
-
-        let manager = TabManager()
-        let workspace = try XCTUnwrap(manager.selectedWorkspace)
-        workspace.setCustomTitle("sshd")
-        workspace.configureRemoteConnection(configuration, autoConnect: false)
-        let snapshot = manager.sessionSnapshot(includeScrollback: false)
-
-        let restored = TabManager()
-        restored.restoreSessionSnapshot(snapshot)
-
-        let restoredWorkspace = try XCTUnwrap(restored.tabs.first { $0.customTitle == "sshd" })
-        let restoredPanelId = try XCTUnwrap(restoredWorkspace.focusedPanelId)
-        let restoredInitialCommand = try XCTUnwrap(
-            restoredWorkspace.terminalPanel(for: restoredPanelId)?.surface.debugInitialCommand()
-        )
-        XCTAssertTrue(restoredInitialCommand.contains("vm-pty-attach"), restoredInitialCommand)
-        XCTAssertTrue(restoredInitialCommand.contains("--default-freestyle-sshd"), restoredInitialCommand)
-        XCTAssertFalse(restoredInitialCommand.contains("ssh -p 22"), restoredInitialCommand)
     }
 
     func testSessionRemoteWorkspaceSnapshotRequiresPersistentDaemonSlotForPTYRestore() throws {

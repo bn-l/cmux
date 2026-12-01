@@ -19,7 +19,7 @@ import time
 from typing import Optional
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from cmux import cmux
+from cmux import LOCAL_PAGE_MARKER, cmux, local_page_url
 
 def focused_pane_id(client: cmux) -> Optional[str]:
     for _idx, pane_id, _count, is_focused in client.list_panes():
@@ -69,14 +69,14 @@ def test_cmd_ctrl_h_goto_split_left_from_webview(client: cmux) -> tuple[bool, st
 
     try:
         # Create a browser pane to the right, loading a real page.
-        browser_id = client.new_pane(direction="right", panel_type="browser", url="https://example.com")
-        wait_url_contains(client, browser_id, "example.com", timeout_s=15.0)
+        browser_id = client.new_pane(direction="right", panel_type="browser", url=local_page_url())
+        wait_url_contains(client, browser_id, LOCAL_PAGE_MARKER, timeout_s=15.0)
 
         panes = client.list_panes()
         if len(panes) != 2:
             return False, f"Expected 2 panes, got {len(panes)}: {panes}"
 
-        browser_pane_id = focused_pane_id(client)
+        browser_pane_id = client.pane_of_surface(browser_id)
         terminal_pane_id = next((pid for _i, pid, _n, _f in panes if pid != browser_pane_id), None)
         if not browser_pane_id or not terminal_pane_id:
             return False, f"Could not identify terminal/browser pane IDs: {panes}"
@@ -116,14 +116,14 @@ def test_cmd_opt_left_arrow_goto_split_left_from_webview(client: cmux) -> tuple[
     # Ensure we use the default arrow shortcut.
     client.set_shortcut("focus_left", "clear")
 
-    browser_id = client.new_pane(direction="right", panel_type="browser", url="https://example.com")
-    wait_url_contains(client, browser_id, "example.com", timeout_s=15.0)
+    browser_id = client.new_pane(direction="right", panel_type="browser", url=local_page_url())
+    wait_url_contains(client, browser_id, LOCAL_PAGE_MARKER, timeout_s=15.0)
 
     panes = client.list_panes()
     if len(panes) != 2:
         return False, f"Expected 2 panes, got {len(panes)}: {panes}"
 
-    browser_pane_id = focused_pane_id(client)
+    browser_pane_id = client.pane_of_surface(browser_id)
     terminal_pane_id = next((pid for _i, pid, _n, _f in panes if pid != browser_pane_id), None)
     if not browser_pane_id or not terminal_pane_id:
         return False, f"Could not identify terminal/browser pane IDs: {panes}"

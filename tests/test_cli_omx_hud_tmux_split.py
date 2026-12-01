@@ -6,20 +6,37 @@ Regression tests for OMX HUD panes through cmux's tmux compatibility shim.
 from __future__ import annotations
 
 import json
-import os
 import socketserver
 import subprocess
 import tempfile
 import threading
 from pathlib import Path
 
-from claude_teams_test_utils import resolve_cmux_cli
+from claude_teams_test_utils import resolve_cmux_cli, stable_tmux_numeric_id
+from fake_socket_env import cli_environment, unwrap_capability
 
 WORKSPACE_ID = "11111111-1111-4111-8111-111111111111"
 PANE_ID = "33333333-3333-4333-8333-333333333333"
 SURFACE_ID = "44444444-4444-4444-8444-444444444444"
 HUD_PANE_ID = "66666666-6666-4666-8666-666666666666"
+# The tmux shim prints tmux-style numeric pane ids derived from the cmux UUID (#4468).
+HUD_PANE_TOKEN = f"%{stable_tmux_numeric_id(HUD_PANE_ID)}"
 HUD_SURFACE_ID = "77777777-7777-4777-8777-777777777777"
+
+
+def pane_list_row(pane_id: str, ref: str, index: int, *, rows: int, y: int) -> dict:
+    return {
+        "id": pane_id,
+        "ref": ref,
+        "index": index,
+        "rows": rows,
+        "columns": 120,
+        "cell_height_px": 18,
+        "cell_width_px": 9,
+        "cell_height_points": 18,
+        "cell_width_points": 9,
+        "pixel_frame": {"x": 0, "y": y, "width": 120 * 9, "height": rows * 18},
+    }
 
 
 class FakeCmuxState:
@@ -78,30 +95,16 @@ class FakeCmuxState:
                 "surface_ref": "surface:1",
             }
         if method == "pane.list":
-            panes = [
-                {
-                    "id": PANE_ID,
-                    "ref": "pane:1",
-                    "index": 1,
-                    "rows": 32,
-                    "columns": 120,
-                    "cell_height_px": 18,
-                    "cell_width_px": 9,
-                }
-            ]
+            # Same keys the app's pane.list reports (ControlCommandCoordinator+Pane):
+            # the tmux shim sizes absolute resizes from the point cell size and
+            # the pane's pixel frame.
+            panes = [pane_list_row(PANE_ID, "pane:1", 1, rows=32, y=0)]
             if self.split_created:
-                panes.append(
-                    {
-                        "id": HUD_PANE_ID,
-                        "ref": "pane:2",
-                        "index": 2,
-                        "rows": self.hud_rows,
-                        "columns": 120,
-                        "cell_height_px": 18,
-                        "cell_width_px": 9,
-                    }
-                )
-            return {"panes": panes}
+                panes.append(pane_list_row(HUD_PANE_ID, "pane:2", 2, rows=self.hud_rows, y=32 * 18))
+            return {
+                "panes": panes,
+                "container_frame": {"width": 120 * 9, "height": (32 + self.hud_rows) * 18},
+            }
         if method == "pane.surfaces":
             pane_id = str(params.get("pane_id") or "")
             if pane_id == PANE_ID:
@@ -151,7 +154,7 @@ class FakeCmuxHandler(socketserver.StreamRequestHandler):
             if not line:
                 return
 
-            request = json.loads(line.decode("utf-8"))
+            request = json.loads(unwrap_capability(line.decode("utf-8")))
             try:
                 result = self.server.state.handle(  # type: ignore[attr-defined]
                     request["method"],
@@ -183,12 +186,10 @@ def run_cli(
     fake_home: Path,
     args: list[str],
 ) -> subprocess.CompletedProcess[str]:
-    env = os.environ.copy()
-    env["CMUX_SOCKET_PATH"] = str(socket_path)
+    env = cli_environment(socket_path, home=fake_home)
     env["CMUX_WORKSPACE_ID"] = "workspace:1"
     env["CMUX_SURFACE_ID"] = "surface:1"
     env["TMUX_PANE"] = f"%{PANE_ID}"
-    env["HOME"] = str(fake_home)
     env["CMUX_OMX_CMUX_BIN"] = cli_path
     return subprocess.run(
         [cli_path, "--socket", str(socket_path), *args],
@@ -231,9 +232,9 @@ def assert_omx_hud_splits_down_with_compact_size(
             f"stdout={proc.stdout.strip()}\n"
             f"stderr={proc.stderr.strip()}"
         )
-    if proc.stdout.strip() != f"%{HUD_PANE_ID}":
+    if proc.stdout.strip() != HUD_PANE_TOKEN:
         raise AssertionError(
-            f"expected split-window to print %{HUD_PANE_ID}, got {proc.stdout.strip()!r}"
+            f"expected split-window to print {HUD_PANE_TOKEN}, got {proc.stdout.strip()!r}"
         )
     if len(state.split_params) != 1:
         raise AssertionError(f"expected one surface.split call, got {state.split_params!r}")
@@ -295,7 +296,7 @@ def assert_omx_hud_is_visible_to_tmux_pane_formats(
         )
 
     lines = [line for line in proc.stdout.splitlines() if line.strip()]
-    hud_lines = [line for line in lines if line.startswith(f"%{HUD_PANE_ID}\t")]
+    hud_lines = [line for line in lines if line.startswith(f"{HUD_PANE_TOKEN}\t")]
     if len(hud_lines) != 1:
         raise AssertionError(f"expected one formatted HUD pane line, got {lines!r}")
     fields = hud_lines[0].split("\t")
@@ -333,7 +334,7 @@ def assert_omx_hud_start_command_visible_to_legacy_tmux_pane_format(
         )
 
     lines = [line for line in proc.stdout.splitlines() if line.strip()]
-    hud_lines = [line for line in lines if line.startswith(f"%{HUD_PANE_ID}\t")]
+    hud_lines = [line for line in lines if line.startswith(f"{HUD_PANE_TOKEN}\t")]
     if len(hud_lines) != 1:
         raise AssertionError(f"expected one formatted HUD pane line, got {lines!r}")
     fields = hud_lines[0].split("\t")
@@ -371,6 +372,8 @@ def assert_absolute_height_resize_uses_row_cell_size(
         raise AssertionError(f"absolute height resize targeted wrong pane: {params!r}")
     if params.get("absolute_axis") != "vertical" or params.get("target_pixels") != 20 * 18:
         raise AssertionError(f"absolute height resize did not use row cell size: {params!r}")
+    if params.get("tmux_compat") is not True or params.get("target_cells") != 20:
+        raise AssertionError(f"absolute height resize did not send the tmux cell target: {params!r}")
 
 
 def assert_omx_hud_absolute_width_resize_still_applies(
@@ -401,6 +404,8 @@ def assert_omx_hud_absolute_width_resize_still_applies(
         raise AssertionError(f"HUD absolute width resize targeted wrong pane: {params!r}")
     if params.get("absolute_axis") != "horizontal" or params.get("target_pixels") != 80 * 9:
         raise AssertionError(f"HUD absolute width resize did not use column cell size: {params!r}")
+    if params.get("tmux_compat") is not True or params.get("target_cells") != 80:
+        raise AssertionError(f"HUD absolute width resize did not send the tmux cell target: {params!r}")
 
 
 def assert_omx_hud_absolute_height_resize_does_not_override_user_layout(

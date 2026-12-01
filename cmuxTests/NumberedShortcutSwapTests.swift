@@ -6,6 +6,7 @@ import Testing
 @testable import cmux
 #endif
 
+@MainActor
 @Suite("Numbered shortcut swap", .serialized)
 struct NumberedShortcutSwapTests {
     @MainActor

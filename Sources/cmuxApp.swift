@@ -35,6 +35,10 @@ enum CmuxMain {
             runSidebarInterpreterWorker()
             exit(0)
         }
+        if UnitTestHostActivation.isUnitTestHost {
+            // Before anything reads the home directory or preferences.
+            UnitTestHostHome.install()
+        }
         if UnitTestHostActivation.isBlocked {
             // Before SwiftUI starts the app, so the launch itself does not
             // bring the test host to the front.
@@ -57,12 +61,53 @@ enum CmuxMain {
 /// with `TEST_RUNNER_CMUX_TEST_HOST_ALLOW_ACTIVATION=1 ./scripts/test-unit.sh …`
 /// (xcodebuild strips the prefix and passes the variable to the test host).
 enum UnitTestHostActivation {
-    static let isBlocked: Bool = {
+    /// The app is hosting the injected cmuxTests bundle.
+    static let isUnitTestHost: Bool = {
         let environment = ProcessInfo.processInfo.environment
         return environment["XCInjectBundleInto"] != nil
             && environment["XCTestConfigurationFilePath"] != nil
-            && environment["CMUX_TEST_HOST_ALLOW_ACTIVATION"] != "1"
     }()
+
+    static let isBlocked: Bool = isUnitTestHost
+        && ProcessInfo.processInfo.environment["CMUX_TEST_HOST_ALLOW_ACTIVATION"] != "1"
+}
+
+/// When the app hosts the cmuxTests unit tests, it runs against a throwaway
+/// home so no test reads or writes the developer's real files (cmux config and
+/// state, Ghostty config, Application Support, preferences, Ghostty's crash
+/// dumps). Foundation's home directory follows `CFFIXED_USER_HOME` (it ignores
+/// `HOME`); Ghostty and cmux look for config under `XDG_CONFIG_HOME` and Ghostty
+/// writes state (crash dumps) under `XDG_STATE_HOME`. `HOME` moves too, so the
+/// shells tests spawn load no personal zsh/bash startup files and append no
+/// history to the developer's real home; git gets a fixed test identity in
+/// place of ~/.gitconfig. Tests that exercise these paths still point them at
+/// their own temp directories.
+enum UnitTestHostHome {
+    static func install() {
+        // As short as a real home (/Users/<name>): cmux derives Unix socket paths
+        // (104-byte limit) from it, so a long $TMPDIR-based home would overflow them.
+        let home = URL(fileURLWithPath: "/tmp", isDirectory: true)
+            .appendingPathComponent(
+                "cmux-uth-\(ProcessInfo.processInfo.processIdentifier)",
+                isDirectory: true
+            )
+        let config = home.appendingPathComponent(".config", isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        } catch {
+            fatalError("Could not create the unit-test host home at \(home.path): \(error)")
+        }
+        setenv("CFFIXED_USER_HOME", home.path, 1)
+        setenv("XDG_CONFIG_HOME", config.path, 1)
+        setenv("XDG_STATE_HOME", home.appendingPathComponent(".local/state", isDirectory: true).path, 1)
+        setenv("HOME", home.path, 1)
+        for (key, value) in [
+            ("GIT_AUTHOR_NAME", "cmux tests"), ("GIT_AUTHOR_EMAIL", "cmux-tests@example.invalid"),
+            ("GIT_COMMITTER_NAME", "cmux tests"), ("GIT_COMMITTER_EMAIL", "cmux-tests@example.invalid"),
+        ] where getenv(key) == nil {
+            setenv(key, value, 1)
+        }
+    }
 }
 
 struct cmuxApp: App {
@@ -232,17 +277,6 @@ struct cmuxApp: App {
         } else if let legacy = defaults.object(forKey: SocketControlSettings.legacyEnabledKey) as? Bool {
             defaults.set(legacy ? SocketControlMode.cmuxOnly.rawValue : SocketControlMode.off.rawValue,
                          forKey: SocketControlSettings.appStorageKey)
-        }
-        // Skip keychain migration for DEV/staging builds. Each tagged build gets a
-        // unique bundle ID with its own UserDefaults domain, so migration would run
-        // on every launch and trigger a macOS keychain access prompt (the legacy
-        // keychain item was created by a differently-signed app).
-        let bundleID = Bundle.main.bundleIdentifier
-        if !SocketControlSettings.isDebugLikeBundleIdentifier(bundleID)
-            && !SocketControlSettings.isStagingBundleIdentifier(bundleID) {
-            StartupBreadcrumbLog.append("app.init.keychainMigration.begin")
-            SocketControlPasswordStore().migrateLegacyKeychainPasswordIfNeeded(defaults: defaults)
-            StartupBreadcrumbLog.append("app.init.keychainMigration.complete")
         }
         migrateSidebarAppearanceDefaultsIfNeeded(defaults: defaults)
         MinimalModeTitlebarDebugSettings.migrateLegacyKeysIfNeeded(defaults: defaults)

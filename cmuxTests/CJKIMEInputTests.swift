@@ -776,6 +776,7 @@ final class CJKIMEFirstRectTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let content = NSView(frame: frame)
         window.contentView = content
         content.addSubview(view)
@@ -809,6 +810,7 @@ final class CJKIMEFirstRectTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let content = NSView(frame: frame)
         window.contentView = content
         content.addSubview(view)
@@ -836,6 +838,7 @@ final class CJKIMEFirstRectTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let content = NSView(frame: frame)
         window.contentView = content
         content.addSubview(view)
@@ -868,6 +871,7 @@ final class CJKIMEFirstRectTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let content = NSView(frame: frame)
         window.contentView = content
         content.addSubview(view)
@@ -1056,6 +1060,7 @@ final class GhosttySpaceReleaseRegressionTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             GhosttyNSView.debugGhosttySurfaceKeyEventObserver = nil
             window.orderOut(nil)
@@ -1123,6 +1128,7 @@ final class KoreanIMEReturnCommitRegressionTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             GhosttyNSView.debugGhosttySurfaceKeyEventObserver = nil
             window.orderOut(nil)
@@ -1216,6 +1222,7 @@ final class VietnameseIMEBackspaceRegressionTests: XCTestCase {
                 backing: .buffered,
                 defer: false
             )
+            window.isReleasedWhenClosed = false
             defer {
                 GhosttyNSView.debugGhosttySurfaceKeyEventObserver = nil
                 window.orderOut(nil)
@@ -1237,8 +1244,14 @@ final class VietnameseIMEBackspaceRegressionTests: XCTestCase {
             hostedView.setActive(true)
             // Pump the run loop until the native surface exists (upstream uses an
             // AppKitTestEventPump helper this fork does not have).
+            // This async test runs as a main-actor job, where a RunLoop spin never
+            // lets the main-actor hop that creates the surface run; yield through
+            // the main queue between checks.
             let surfaceDeadline = Date().addingTimeInterval(5)
             while surface.surface == nil, Date() < surfaceDeadline {
+                await withCheckedContinuation { continuation in
+                    DispatchQueue.main.async { continuation.resume() }
+                }
                 RunLoop.current.run(until: Date().addingTimeInterval(0.02))
             }
             XCTAssertNotNil(surface.surface, "Expected native surface before dispatching composed input")
@@ -1311,6 +1324,7 @@ final class KoreanIMEMarkedTextLeakRegressionTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             GhosttyNSView.debugGhosttySurfaceKeyEventObserver = nil
             KeyboardLayout.debugInputSourceIdOverride = nil
@@ -1409,6 +1423,7 @@ final class AccessibilityInsertTextRegressionTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             GhosttyNSView.debugGhosttySurfaceKeyEventObserver = nil
             window.orderOut(nil)
@@ -1469,6 +1484,7 @@ final class AccessibilityInsertTextRegressionTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             GhosttyNSView.debugGhosttySurfaceKeyEventObserver = nil
             window.orderOut(nil)
@@ -1529,6 +1545,7 @@ final class AccessibilityInsertTextRegressionTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             GhosttyNSView.debugGhosttySurfaceKeyEventObserver = nil
             window.orderOut(nil)
@@ -1592,7 +1609,10 @@ final class GhosttyBackquoteRegressionTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
+        let previousTextInputEventHandler = GhosttyNSView.debugTextInputEventHandler
         defer {
+            GhosttyNSView.debugTextInputEventHandler = previousTextInputEventHandler
             GhosttyNSView.debugGhosttySurfaceKeyEventObserver = nil
             window.orderOut(nil)
         }
@@ -1610,7 +1630,19 @@ final class GhosttyBackquoteRegressionTests: XCTestCase {
         contentView.layoutSubtreeIfNeeded()
         hostedView.setVisibleInUI(true)
         hostedView.setActive(true)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        // The native surface is created after a detached task and a main-actor hop;
+        // the key path under test only exists once it does.
+        let surfaceDeadline = Date().addingTimeInterval(5)
+        while surface.surface == nil, Date() < surfaceDeadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        XCTAssertNotNil(surface.surface, "Expected native surface before synthetic key dispatch")
+
+        // In a host without an active input context, interpretKeyEvents consumes the
+        // synthetic ESC as insertText("\u{1B}"); the lone control byte fills the key
+        // accumulator and the textForKeyEvent tilde fallback under test never runs.
+        // Route around AppKit interpretation, as upstream's version does.
+        GhosttyNSView.debugTextInputEventHandler = { _, _ in true }
 
         var pressText: String?
         var pressUnshiftedCodepoint: UInt32?
@@ -1667,6 +1699,7 @@ final class GhosttyKeyEquivalentRegressionTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
 
         let contentView = try XCTUnwrap(window.contentView)
         hostedView.frame = contentView.bounds
@@ -2375,6 +2408,7 @@ final class DeadKeyCompositionRegressionTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         let previousInterpretHook = cjkIMEInterpretKeyEventsHook
         defer {
             GhosttyNSView.debugGhosttySurfaceKeyEventObserver = nil
@@ -2500,6 +2534,7 @@ final class GhosttyOptionDeleteRegressionTests: XCTestCase {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
         defer {
             GhosttyNSView.debugGhosttySurfaceKeyEventObserver = nil
             window.orderOut(nil)

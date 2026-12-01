@@ -27,58 +27,52 @@ final class CloseWorkspaceCmdDUITests: XCTestCase {
         )
     }
 
-    func testCmdWClosingLastTabKeepsWorkspaceWindowOpen() {
+    func testCmdWClosingLastTabClosesWindowAndQuitsApp() {
+        // Arrange
         let app = XCUIApplication()
         let keyequivPath = "/tmp/cmux-ui-test-keyequiv-\(UUID().uuidString).json"
         try? FileManager.default.removeItem(atPath: keyequivPath)
         app.launchEnvironment["CMUX_UI_TEST_KEYEQUIV_PATH"] = keyequivPath
         app.launch()
         app.activate()
-
+        XCTAssertTrue(waitForWindowCount(app: app, atLeast: 1, timeout: 6.0), "Expected the main window before Cmd+W (windows=\(app.windows.count))")
         let baseline = loadJSON(atPath: keyequivPath)?["closePanelInvocations"].flatMap(Int.init) ?? 0
+
+        // Act
         app.typeKey("w", modifierFlags: [.command])
+
+        // Assert: Cmd+W on the last tab of the last workspace closes the window, and the
+        // app quits rather than staying alive with no windows.
         XCTAssertTrue(
             waitForKeyequivInt("closePanelInvocations", toBeAtLeast: baseline + 1, atPath: keyequivPath, timeout: 5.0),
             "Expected Cmd+W to route through the close-current-tab action"
         )
-
-        if waitForCloseTabAlert(app: app, timeout: 5.0) {
+        if waitForCloseTabAlert(app: app, timeout: 2.0) {
             clickCloseOnCloseTabAlert(app: app)
-            XCTAssertFalse(
-                isCloseTabAlertPresent(app: app),
-                "Expected close tab confirmation to dismiss after confirming the close"
-            )
         }
-
         XCTAssertTrue(
-            waitForWindowCount(app: app, atLeast: 1, timeout: 6.0),
-            "Expected Cmd+W on the last tab to keep the workspace window open"
+            app.wait(for: .notRunning, timeout: 10.0),
+            "Expected Cmd+W on the last tab to close the window and quit the app (state=\(app.state.rawValue))"
         )
     }
 
-    func testCmdNOpensNewWindowWhenNoWindowsOpen() {
+    func testConfirmedCloseOfLastWorkspaceQuitsApp() {
+        // Arrange
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_UI_TEST_FORCE_CONFIRM_CLOSE_WORKSPACE"] = "1"
         app.launch()
         app.activate()
+        XCTAssertTrue(waitForWindowCount(app: app, atLeast: 1, timeout: 6.0), "Expected the main window before closing the workspace (windows=\(app.windows.count))")
 
-        // Close the only window.
+        // Act: close the only workspace (and so the only window) and confirm with Cmd+D.
         app.typeKey("w", modifierFlags: [.command, .shift])
         XCTAssertTrue(waitForCloseWorkspaceAlert(app: app, timeout: 5.0))
         app.typeKey("d", modifierFlags: [.command])
 
+        // Assert: closing the last window quits the app; it never stays running windowless.
         XCTAssertTrue(
-            waitForWindowCount(app: app, toBe: 0, timeout: 6.0),
-            "Expected last window to close"
-        )
-
-        // Cmd+N should create a new window when there are no windows.
-        app.activate()
-        app.typeKey("n", modifierFlags: [.command])
-
-        XCTAssertTrue(
-            waitForWindowCount(app: app, atLeast: 1, timeout: 6.0),
-            "Expected Cmd+N to open a new window when no windows are open"
+            app.wait(for: .notRunning, timeout: 10.0),
+            "Expected closing the last window to quit the app (state=\(app.state.rawValue), windows=\(app.state == .notRunning ? 0 : app.windows.count))"
         )
     }
 
@@ -606,6 +600,7 @@ final class CloseWorkspaceCmdDUITests: XCTestCase {
     private func waitForCloseWorkspaceAlert(app: XCUIApplication, timeout: TimeInterval) -> Bool {
         let expectation = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in
+                app.sheets.containing(.staticText, identifier: "Close workspace?").firstMatch.exists ||
                 app.dialogs.containing(.staticText, identifier: "Close workspace?").firstMatch.exists ||
                 app.alerts.containing(.staticText, identifier: "Close workspace?").firstMatch.exists ||
                 app.staticTexts["Close workspace?"].exists
@@ -627,6 +622,7 @@ final class CloseWorkspaceCmdDUITests: XCTestCase {
 
     // Must match the defaultValue for dialog.closeTab.title in TabManager.
     private func isCloseTabAlertPresent(app: XCUIApplication) -> Bool {
+        if app.sheets.containing(.staticText, identifier: "Close tab?").firstMatch.exists { return true }
         if app.dialogs.containing(.staticText, identifier: "Close tab?").firstMatch.exists { return true }
         if app.alerts.containing(.staticText, identifier: "Close tab?").firstMatch.exists { return true }
         return app.staticTexts["Close tab?"].exists
@@ -634,6 +630,11 @@ final class CloseWorkspaceCmdDUITests: XCTestCase {
 
     // Must match the defaultValue for dialog.closeTab.title in TabManager.
     private func clickCloseOnCloseTabAlert(app: XCUIApplication) {
+        let sheet = app.sheets.containing(.staticText, identifier: "Close tab?").firstMatch
+        if sheet.exists {
+            sheet.buttons["Close"].firstMatch.click()
+            return
+        }
         let dialog = app.dialogs.containing(.staticText, identifier: "Close tab?").firstMatch
         if dialog.exists {
             dialog.buttons["Close"].firstMatch.click()
@@ -649,7 +650,9 @@ final class CloseWorkspaceCmdDUITests: XCTestCase {
         let anyDialog = app.dialogs.firstMatch
         if anyDialog.exists, anyDialog.buttons["Close"].exists {
             anyDialog.buttons["Close"].firstMatch.click()
+            return
         }
+        XCTFail("No Close button found on the close tab alert (sheet, dialog or alert)")
     }
 
     private func waitForWindowCount(app: XCUIApplication, toBe count: Int, timeout: TimeInterval) -> Bool {

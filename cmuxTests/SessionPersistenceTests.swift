@@ -603,6 +603,33 @@ final class SessionPersistenceTests: XCTestCase {
         XCTAssertEqual(contents, "line one\nline two\n")
     }
 
+    // cmux saves a terminal while it sits at its prompt, so the saved text
+    // ends on that prompt with no newline. Replaying it left the new shell's
+    // cursor mid-line: zsh marked the partial line with a reverse-video "%"
+    // and printed the new prompt after a stale copy of the old one.
+    func testScrollbackReplayEndsAtTheLastCompleteLine() throws {
+        // Arrange
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-scrollback-replay-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        // Act
+        let environment = SessionScrollbackReplayStore.replayEnvironment(
+            for: "~ % make\nbuild ok\n~ % ",
+            tempDirectory: tempDir
+        )
+        let promptOnly = SessionScrollbackReplayStore.replayEnvironment(
+            for: "~ % ",
+            tempDirectory: tempDir
+        )
+
+        // Assert
+        let path = try XCTUnwrap(environment[SessionScrollbackReplayStore.environmentKey])
+        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "~ % make\nbuild ok\n")
+        XCTAssertTrue(promptOnly.isEmpty, "A saved prompt with no output has nothing to replay")
+    }
+
     func testScrollbackReplayEnvironmentSkipsWhitespaceOnlyContent() {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("cmux-scrollback-replay-\(UUID().uuidString)", isDirectory: true)
@@ -2061,7 +2088,7 @@ final class SocketListenerAcceptPolicyTests: XCTestCase {
     /// `--settings`), proving wrapper resolution at the shell layer, not just the argv.
     func testClaudeResumeCommandExecutesThroughWrapperInsideLoginShellLauncher() throws {
         let zshURL = URL(fileURLWithPath: "/bin/zsh")
-        try XCTSkipUnless(
+        try requireTestPrecondition(
             FileManager.default.isExecutableFile(atPath: zshURL.path),
             "/bin/zsh is required to exercise the $SHELL -lic restore launcher"
         )
@@ -2186,7 +2213,7 @@ final class SocketListenerAcceptPolicyTests: XCTestCase {
     /// under `zsh -lic`. https://github.com/manaflow-ai/cmux/issues/5639
     func testClaudeResumeCommandExecutesThroughWrapperInsideTcshLauncher() throws {
         let tcshURL = URL(fileURLWithPath: "/bin/tcsh")
-        try XCTSkipUnless(
+        try requireTestPrecondition(
             FileManager.default.isExecutableFile(atPath: tcshURL.path),
             "/bin/tcsh is required to exercise the csh|tcsh restore-launcher dispatch"
         )
@@ -2236,7 +2263,7 @@ final class SocketListenerAcceptPolicyTests: XCTestCase {
             .map { URL(fileURLWithPath: $0) }
             .first { FileManager.default.isExecutableFile(atPath: $0.path) }
         guard let fishURL else {
-            throw XCTSkip("fish is not installed; install fish to exercise the fish restore-launcher dispatch")
+            throw TestRequirementFailure("fish is not installed; install fish to exercise the fish restore-launcher dispatch")
         }
 
         let sandbox = try makeClaudeResumeWrapperShimSandbox()
@@ -2276,7 +2303,7 @@ final class SocketListenerAcceptPolicyTests: XCTestCase {
     /// wrapper token must keep that graceful degradation: hooks are lost, resume works.
     func testClaudeResumeCommandFallsBackToPathClaudeWhenShimFileIsStale() throws {
         let zshURL = URL(fileURLWithPath: "/bin/zsh")
-        try XCTSkipUnless(
+        try requireTestPrecondition(
             FileManager.default.isExecutableFile(atPath: zshURL.path),
             "/bin/zsh is required to exercise the $SHELL -lic restore launcher"
         )
@@ -3089,9 +3116,11 @@ final class SocketListenerAcceptPolicyTests: XCTestCase {
             codexWithImage.forkCommand,
             "cd -- '/Users/example/repo' 2>/dev/null || [ ! -d '/Users/example/repo' ] && 'env' 'CODEX_HOME=/tmp/codex home' '/Users/example/.bun/bin/codex' 'fork' '019image-session' '--model' 'gpt-5.4'"
         )
+        // Fork replay drops the old `fork <session>` pair but keeps the positionals after it
+        // (preservedCodexForkArguments(preservePromptTags: true), upstream #7633).
         XCTAssertEqual(
             codexFork.forkCommand,
-            "cd -- '/Users/example/repo' 2>/dev/null || [ ! -d '/Users/example/repo' ] && 'env' 'CODEX_HOME=/tmp/codex home' '/Users/example/.bun/bin/codex' 'fork' '019e1eca-ee32-7001-ab30-edcae57430bb' '--model' 'gpt-5.4' '--sandbox' 'danger-full-access' '--search'"
+            "cd -- '/Users/example/repo' 2>/dev/null || [ ! -d '/Users/example/repo' ] && 'env' 'CODEX_HOME=/tmp/codex home' '/Users/example/.bun/bin/codex' 'fork' '019e1eca-ee32-7001-ab30-edcae57430bb' '--model' 'gpt-5.4' '--sandbox' 'danger-full-access' 'stale fork prompt' '--search'"
         )
         XCTAssertEqual(
             codexTeams.forkCommand,
@@ -6524,5 +6553,118 @@ extension SessionPersistenceTests {
         XCTAssertNil(MarkdownPanelFileLinkResolver.resolve(rawPath: "missing.md", relativeToMarkdownFile: openedFile.path))
         XCTAssertNil(MarkdownPanelFileLinkResolver.resolve(rawPath: "notes.txt", relativeToMarkdownFile: openedFile.path))
         XCTAssertNil(MarkdownPanelFileLinkResolver.resolve(rawPath: "https://example.com/notes.md", relativeToMarkdownFile: openedFile.path))
+    }
+
+
+    // MARK: - Terminal output survives any exit (main9 Plan 3)
+
+    // The session file is rewritten right after a restore. That save must keep
+    // the output it just restored: otherwise any exit other than a normal quit
+    // (crash, force quit, power loss) brings the terminals back empty.
+    @MainActor
+    func testSaveAfterRestoreKeepsRestoredTerminalOutput() throws {
+        // Arrange
+        let source = Workspace()
+        var snapshot = source.sessionSnapshot(includeScrollback: false)
+        let panelIndex = try XCTUnwrap(snapshot.panels.indices.first)
+        let savedOutput = "$ ls\nREADME.md  Sources\n"
+        snapshot.panels[panelIndex].terminal?.scrollback = savedOutput
+
+        // Act
+        let restored = Workspace()
+        restored.restoreSessionSnapshot(snapshot)
+        let autosave = restored.sessionSnapshot(includeScrollback: false)
+
+        // Assert
+        XCTAssertEqual(
+            autosave.panels.first?.terminal?.scrollback,
+            savedOutput,
+            "The save after a restore dropped the restored output"
+        )
+    }
+
+    // Output captured while cmux runs is written by the 8-second autosave, so
+    // it survives an exit that never reaches the quit-time save.
+    @MainActor
+    func testIdleTerminalCaptureIsInAutosaveSnapshot() throws {
+        // Arrange
+        let workspace = Workspace()
+        let panelId = try XCTUnwrap(workspace.focusedPanelId)
+        workspace.sessionScrollbackReader = { _ in "$ make test\nall 12 tests passed\n" }
+        workspace.updatePanelShellActivityState(panelId: panelId, state: .promptIdle)
+
+        // Act
+        let stored = workspace.captureSessionScrollbackNow(panelId: panelId)
+        let autosave = workspace.sessionSnapshot(includeScrollback: false)
+
+        // Assert
+        XCTAssertTrue(stored, "A prompt-idle terminal with output must be captured")
+        XCTAssertEqual(
+            autosave.panels.first?.terminal?.scrollback,
+            "$ make test\nall 12 tests passed\n"
+        )
+    }
+
+    // Returning to the prompt schedules the capture; nothing else has to run.
+    @MainActor
+    func testReturningToPromptCapturesTerminalOutput() async throws {
+        // Arrange
+        let workspace = Workspace()
+        let panelId = try XCTUnwrap(workspace.focusedPanelId)
+        workspace.sessionScrollbackCaptureDelay = .milliseconds(10)
+        workspace.sessionScrollbackReader = { _ in "$ git status\nnothing to commit\n" }
+        workspace.updatePanelShellActivityState(panelId: panelId, state: .commandRunning)
+
+        // Act
+        workspace.updatePanelShellActivityState(panelId: panelId, state: .promptIdle)
+        let deadline = Date().addingTimeInterval(5)
+        while workspace.liveSessionScrollbackByPanelId[panelId] == nil, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        // Assert
+        XCTAssertEqual(
+            workspace.sessionSnapshot(includeScrollback: false).panels.first?.terminal?.scrollback,
+            "$ git status\nnothing to commit\n",
+            "Returning to the prompt never captured the terminal's output"
+        )
+    }
+
+    // A terminal running a command (a dev server, an agent) is not captured:
+    // its screen is the program's, not output to replay into a new shell.
+    @MainActor
+    func testTerminalRunningACommandIsNotCaptured() throws {
+        // Arrange
+        let workspace = Workspace()
+        let panelId = try XCTUnwrap(workspace.focusedPanelId)
+        workspace.sessionScrollbackReader = { _ in "vite dev server running\n" }
+        workspace.updatePanelShellActivityState(panelId: panelId, state: .commandRunning)
+
+        // Act
+        let stored = workspace.captureSessionScrollbackNow(panelId: panelId)
+
+        // Assert
+        XCTAssertFalse(stored)
+        XCTAssertNil(workspace.sessionSnapshot(includeScrollback: false).panels.first?.terminal?.scrollback)
+    }
+
+    // The autosave timer skips writes whose fingerprint is unchanged, so a new
+    // capture must change the fingerprint or it would only reach disk later.
+    @MainActor
+    func testCaptureChangesAutosaveFingerprint() throws {
+        // Arrange
+        let manager = TabManager()
+        let workspace = try XCTUnwrap(manager.selectedWorkspace)
+        let panelId = try XCTUnwrap(workspace.focusedPanelId)
+        workspace.sessionScrollbackReader = { _ in "$ date\nSat Nov 28\n" }
+        workspace.updatePanelShellActivityState(panelId: panelId, state: .promptIdle)
+        let before = manager.sessionAutosaveFingerprint()
+
+        // Act
+        let stored = workspace.captureSessionScrollbackNow(panelId: panelId)
+
+        // Assert
+        XCTAssertTrue(stored)
+        XCTAssertNotEqual(manager.sessionAutosaveFingerprint(), before)
     }
 }

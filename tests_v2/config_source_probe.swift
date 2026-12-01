@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import CmuxFoundation
 
 private struct SnapshotPayload: Encodable {
     let path: String

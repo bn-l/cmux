@@ -61,7 +61,7 @@ def _run_cli_json(cli: str, args: list[str]) -> dict:
     env.pop("CMUX_SURFACE_ID", None)
     env.pop("CMUX_TAB_ID", None)
 
-    proc = _run([cli, "--socket", SOCKET_PATH, "--json", *args], env=env)
+    proc = _run([cli, "--socket", SOCKET_PATH, "--json", "--id-format", "both", *args], env=env)
     try:
         return json.loads(proc.stdout or "{}")
     except Exception as exc:  # noqa: BLE001
@@ -190,8 +190,8 @@ def _session_row(cli: str, workspace_id: str, session_id: str) -> dict | None:
 
 def main() -> int:
     if not SSH_HOST:
-        print("SKIP: set CMUX_SSH_TEST_HOST to run ssh detachable PTY regression")
-        return 0
+        print("FAIL: set CMUX_SSH_TEST_HOST to run ssh detachable PTY regression")
+        return 1
 
     cli = _find_cli_binary()
     workspace_id = ""

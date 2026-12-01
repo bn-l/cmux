@@ -135,7 +135,7 @@ extension CLINotifyProcessIntegrationRegressionTests {
 
     func startBridgeErrorServer(listenerFD: Int32, message: String) -> XCTestExpectation {
         let handled = expectation(description: "pty bridge error server handled")
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             defer { handled.fulfill() }
 
             var clientAddr = sockaddr_in()
@@ -183,9 +183,16 @@ extension CLINotifyProcessIntegrationRegressionTests {
         return handled
     }
 
-    func startBridgeReadyThenCloseServer(listenerFD: Int32) -> XCTestExpectation {
+    /// Sends the bridge `ready` frame, then closes the bridge. `waitBeforeClose`
+    /// holds the close (bounded) until each semaphore is signalled, so a test can
+    /// observe RPCs the CLI issues on side connections after `ready` (for example
+    /// the initial `workspace.remote.pty_resize`) before the EOF path runs.
+    func startBridgeReadyThenCloseServer(
+        listenerFD: Int32,
+        waitBeforeClose: [DispatchSemaphore] = []
+    ) -> XCTestExpectation {
         let handled = expectation(description: "pty bridge ready close server handled")
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             defer { handled.fulfill() }
 
             var clientAddr = sockaddr_in()
@@ -228,14 +235,22 @@ extension CLINotifyProcessIntegrationRegressionTests {
                         return
                     }
                 }
+            }
+            for semaphore in waitBeforeClose {
+                _ = semaphore.wait(timeout: .now() + 3)
             }
         }
         return handled
     }
 
-    func startBridgeReadyThenResetAfterClientEOFServer(listenerFD: Int32) -> XCTestExpectation {
+    /// Like ``startBridgeReadyThenCloseServer(listenerFD:waitBeforeClose:)``, but
+    /// waits for the client's EOF and then resets the connection.
+    func startBridgeReadyThenResetAfterClientEOFServer(
+        listenerFD: Int32,
+        waitBeforeClientEOF: [DispatchSemaphore] = []
+    ) -> XCTestExpectation {
         let handled = expectation(description: "pty bridge ready reset server handled")
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             defer { handled.fulfill() }
 
             var clientAddr = sockaddr_in()
@@ -278,6 +293,10 @@ extension CLINotifyProcessIntegrationRegressionTests {
                         return
                     }
                 }
+            }
+
+            for semaphore in waitBeforeClientEOF {
+                _ = semaphore.wait(timeout: .now() + 3)
             }
 
             while true {
@@ -370,7 +389,7 @@ extension CLINotifyProcessIntegrationRegressionTests {
         let stdinPipe = standardInput == nil ? nil : Pipe()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = arguments
-        process.environment = environment
+        process.environment = cliTestIsolatedEnvironment(environment)
         process.standardInput = stdinPipe ?? FileHandle.nullDevice
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
@@ -391,7 +410,7 @@ extension CLINotifyProcessIntegrationRegressionTests {
         let outputGroup = DispatchGroup()
 
         outputGroup.enter()
-        DispatchQueue.global(qos: .utility).async {
+        cliTestRunBlocking {
             let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
             outputLock.lock()
             stdoutData = data
@@ -400,7 +419,7 @@ extension CLINotifyProcessIntegrationRegressionTests {
         }
 
         outputGroup.enter()
-        DispatchQueue.global(qos: .utility).async {
+        cliTestRunBlocking {
             let data = stderrPipe.fileHandleForReading.readDataToEndOfFile()
             outputLock.lock()
             stderrData = data
@@ -409,7 +428,7 @@ extension CLINotifyProcessIntegrationRegressionTests {
         }
 
         let exitSignal = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             process.waitUntilExit()
             exitSignal.signal()
         }

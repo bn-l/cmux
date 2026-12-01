@@ -329,7 +329,10 @@ import Testing
             Text(items.reduce(0.0) { $0 + $1.cost }.formatted(.currency(code: "USD")))
         }
         """, state: ["items": items])
-        #expect(node?.children.first?.text == "$4.00")
+        // Currency formatting follows the user's locale, as it does in SwiftUI
+        // (USD is "$4.00" in en_US but "USD 4.00" in en_AU), so compare against
+        // Foundation's own rendering of the reduced total.
+        #expect(node?.children.first?.text == 4.0.formatted(.currency(code: "USD")))
     }
 
     @Test func inclusiveRangeIterates() {

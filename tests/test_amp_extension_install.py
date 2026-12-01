@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 from claude_teams_test_utils import resolve_cmux_cli
+from fake_socket_env import cli_environment
 
 
 def make_executable(path: Path, content: str) -> None:
@@ -31,16 +32,16 @@ def main() -> int:
     # (default in Node 24).
     node = shutil.which("node")
     if node is None:
-        print("SKIP: node not found")
-        return 0
+        print("FAIL: node not found (needed to import the generated Amp plugin)")
+        return 1
     try:
         raw_version = subprocess.check_output([node, "--version"], text=True).strip()
         version_parts = tuple(int(part) for part in raw_version.lstrip("v").split(".")[:3])
     except Exception:
         version_parts = (0, 0, 0)
     if version_parts < (22, 6, 0):
-        print("SKIP: node >= 22.6.0 required")
-        return 0
+        print(f"FAIL: node >= 22.6.0 required for --experimental-strip-types, found {raw_version if version_parts else 'unknown'}")
+        return 1
 
     try:
         cli_path = resolve_cmux_cli()
@@ -53,8 +54,7 @@ def main() -> int:
         # `amp` has no documented config-dir override, so install resolves
         # the plugin path against $HOME. Point HOME at the temp dir for the
         # install step so we don't touch the user's real ~/.config/amp.
-        env = os.environ.copy()
-        env["HOME"] = str(root)
+        env = cli_environment(home=root)
 
         install = subprocess.run(
             [cli_path, "hooks", "amp", "install", "--yes"],
@@ -83,7 +83,13 @@ def main() -> int:
         fake_cmux = root / "fake-cmux"
         fake_args_log = root / "fake-cmux-args.log"
         fake_stdin_log = root / "fake-cmux-stdin.log"
-        fake_env_log = root / "fake-cmux-env.log"
+        # The plugin also spawns status calls (set-status, log, ...) through the
+        # same binary, concurrently with the hooks. Each invocation writes its
+        # own record, terminated by `end=1`, so the hooks' launch metadata is
+        # read from the hook invocations themselves rather than from whichever
+        # process happened to write first.
+        fake_env_dir = root / "fake-cmux-env"
+        fake_env_dir.mkdir()
         fake_bin = root / "bin"
         fake_bin.mkdir()
         fake_amp = fake_bin / "amp"
@@ -95,12 +101,13 @@ set -euo pipefail
 printf '%s\n' "$*" >> "$FAKE_CMUX_ARGS_LOG"
 cat >> "$FAKE_CMUX_STDIN_LOG"
 printf '\n---\n' >> "$FAKE_CMUX_STDIN_LOG"
-{
-  printf 'kind=%s\n' "${CMUX_AGENT_LAUNCH_KIND-}"
-  printf 'cwd=%s\n' "${CMUX_AGENT_LAUNCH_CWD-}"
-  printf 'argv=%s\n' "${CMUX_AGENT_LAUNCH_ARGV_B64-}"
-  printf 'amp_api_key=%s\n' "${AMP_API_KEY-}"
-} >> "$FAKE_CMUX_ENV_LOG"
+printf 'args=%s\nkind=%s\ncwd=%s\nargv=%s\namp_api_key=%s\nend=1\n' \
+  "$*" \
+  "${CMUX_AGENT_LAUNCH_KIND-}" \
+  "${CMUX_AGENT_LAUNCH_CWD-}" \
+  "${CMUX_AGENT_LAUNCH_ARGV_B64-}" \
+  "${AMP_API_KEY-}" \
+  > "$FAKE_CMUX_ENV_DIR/$$.env"
 """,
         )
 
@@ -111,7 +118,7 @@ printf '\n---\n' >> "$FAKE_CMUX_STDIN_LOG"
         check_env["AMP_API_KEY"] = "secret-should-not-propagate"
         check_env["FAKE_CMUX_ARGS_LOG"] = str(fake_args_log)
         check_env["FAKE_CMUX_STDIN_LOG"] = str(fake_stdin_log)
-        check_env["FAKE_CMUX_ENV_LOG"] = str(fake_env_log)
+        check_env["FAKE_CMUX_ENV_DIR"] = str(fake_env_dir)
         check_env["PWD"] = "/tmp/amp-project"
         check_env["PATH"] = f"{fake_bin}{os.pathsep}{env.get('PATH', '')}"
         check_source = """
@@ -159,59 +166,75 @@ await handlers.get("agent.end")({ thread, message: "hello amp", id: "msg-user-1"
             print(f"stderr={check.stderr.strip()}")
             return 1
 
-        deadline = time.monotonic() + 5
+        hook_subcommands = ["session-start", "prompt-submit", "stop"]
+
+        def env_records() -> list[dict[str, str]]:
+            records = []
+            for record_path in sorted(fake_env_dir.glob("*.env")):
+                text = read_text(record_path)
+                if not text.endswith("end=1\n"):
+                    continue  # still being written
+                records.append(dict(line.split("=", 1) for line in text.splitlines() if "=" in line))
+            return records
+
+        def hook_records() -> dict[str, dict[str, str]]:
+            return {
+                record["args"].removeprefix("hooks amp "): record
+                for record in env_records()
+                if record.get("args", "").startswith("hooks amp ")
+            }
+
+        deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
-            args_log = read_text(fake_args_log)
-            stdin_log = read_text(fake_stdin_log)
-            env_log = read_text(fake_env_log)
             if (
-                "hooks amp session-start" in args_log
-                and "hooks amp prompt-submit" in args_log
-                and "hooks amp stop" in args_log
-                and '"session_id":"T-amp-session-test"' in stdin_log
-                and "argv=" in env_log
+                all(sub in hook_records() for sub in hook_subcommands)
+                and '"session_id":"T-amp-session-test"' in read_text(fake_stdin_log)
             ):
                 break
             time.sleep(0.05)
         args_log = read_text(fake_args_log)
         stdin_log = read_text(fake_stdin_log)
-        env_log = read_text(fake_env_log)
-        for expected in [
-            "hooks amp session-start",
-            "hooks amp prompt-submit",
-            "hooks amp stop",
-        ]:
-            if expected not in args_log:
-                print(f"FAIL: plugin did not invoke {expected}, got {args_log!r}")
+        records = env_records()
+        hooks = hook_records()
+        for sub in hook_subcommands:
+            if f"hooks amp {sub}" not in args_log:
+                print(f"FAIL: plugin did not invoke hooks amp {sub}, got {args_log!r}")
+                return 1
+            if sub not in hooks:
+                print(f"FAIL: no complete environment record for hooks amp {sub}, got {records!r}")
                 return 1
         if '"session_id":"T-amp-session-test"' not in stdin_log:
             print(f"FAIL: plugin did not pass session id, got {stdin_log!r}")
             return 1
-        if "kind=amp" not in env_log or "cwd=/tmp/amp-project" not in env_log or "argv=" not in env_log:
-            print(f"FAIL: plugin did not pass launch metadata environment, got {env_log!r}")
-            return 1
-        if "amp_api_key=secret-should-not-propagate" in env_log:
-            print(f"FAIL: plugin propagated AMP_API_KEY into hook subprocess, got {env_log!r}")
-            return 1
-        argv_line = next((line for line in env_log.splitlines() if line.startswith("argv=")), "")
-        try:
-            argv_value = argv_line[len("argv="):] if argv_line.startswith("argv=") else argv_line
-            decoded_argv = [
-                value
-                for value in base64.b64decode(argv_value).decode("utf-8").split("\0")
-                if value
-            ]
-        except Exception as exc:
-            print(f"FAIL: plugin launch argv was not valid base64 NUL data: {exc}; env={env_log!r}")
+        leaked = [record for record in records if record.get("amp_api_key")]
+        if leaked:
+            print(f"FAIL: plugin propagated AMP_API_KEY into a cmux subprocess, got {leaked!r}")
             return 1
         expected_argv = [
             str(fake_amp),
             "--mode",
             "geppetto",
         ]
-        if decoded_argv != expected_argv:
-            print(f"FAIL: plugin captured wrong Amp launch argv; expected {expected_argv!r}, got {decoded_argv!r}")
-            return 1
+        for sub in hook_subcommands:
+            record = hooks[sub]
+            if record.get("kind") != "amp" or record.get("cwd") != "/tmp/amp-project":
+                print(f"FAIL: hooks amp {sub} did not get launch metadata environment, got {record!r}")
+                return 1
+            try:
+                decoded_argv = [
+                    value
+                    for value in base64.b64decode(record.get("argv", "")).decode("utf-8").split("\0")
+                    if value
+                ]
+            except Exception as exc:
+                print(f"FAIL: hooks amp {sub} launch argv was not valid base64 NUL data: {exc}; record={record!r}")
+                return 1
+            if decoded_argv != expected_argv:
+                print(
+                    f"FAIL: hooks amp {sub} captured wrong Amp launch argv; "
+                    f"expected {expected_argv!r}, got {decoded_argv!r}"
+                )
+                return 1
 
     print("PASS: generated Amp plugin installs and emits cmux hooks")
     return 0

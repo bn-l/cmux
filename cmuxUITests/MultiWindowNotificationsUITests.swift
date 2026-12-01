@@ -47,8 +47,8 @@ final class MultiWindowNotificationsUITests: XCTestCase {
                 "tabId2",
                 "notifId1",
                 "notifId2",
-                "expectedLatestWindowId",
-                "expectedLatestTabId",
+                "expectedJumpWindowId",
+                "expectedJumpTabId",
             ], timeout: 15.0),
             "Expected multi-window notification setup data"
         )
@@ -58,15 +58,15 @@ final class MultiWindowNotificationsUITests: XCTestCase {
             return
         }
 
-        let expectedLatestWindowId = setup["expectedLatestWindowId"] ?? ""
-        let expectedLatestTabId = setup["expectedLatestTabId"] ?? ""
+        let expectedJumpWindowId = setup["expectedJumpWindowId"] ?? ""
+        let expectedJumpTabId = setup["expectedJumpTabId"] ?? ""
         let window2Id = setup["window2Id"] ?? ""
         let window2InitialSidebarSelection = setup["window2InitialSidebarSelection"] ?? ""
         let tabId2 = setup["tabId2"] ?? ""
         let notifId2 = setup["notifId2"] ?? ""
 
-        XCTAssertFalse(expectedLatestWindowId.isEmpty)
-        XCTAssertFalse(expectedLatestTabId.isEmpty)
+        XCTAssertFalse(expectedJumpWindowId.isEmpty)
+        XCTAssertFalse(expectedJumpTabId.isEmpty)
         XCTAssertFalse(window2Id.isEmpty)
         XCTAssertEqual(window2InitialSidebarSelection, "notifications")
         XCTAssertFalse(tabId2.isEmpty)
@@ -79,7 +79,7 @@ final class MultiWindowNotificationsUITests: XCTestCase {
             "Expected cmux to be foreground before sending notification shortcut. state=\(app.state.rawValue)"
         )
 
-        // Jump to latest unread (Cmd+Shift+U). This should bring the owning window forward.
+        // Jump to the next unread (Cmd+Shift+U visits the oldest first). This should bring the owning window forward.
         let beforeToken = loadData()?["focusToken"]
         app.typeKey("u", modifierFlags: [.command, .shift])
 
@@ -91,8 +91,8 @@ final class MultiWindowNotificationsUITests: XCTestCase {
             XCTFail("Missing focus data after jump")
             return
         }
-        XCTAssertEqual(afterJump["focusedWindowId"], expectedLatestWindowId)
-        XCTAssertEqual(afterJump["focusedTabId"], expectedLatestTabId)
+        XCTAssertEqual(afterJump["focusedWindowId"], expectedJumpWindowId)
+        XCTAssertEqual(afterJump["focusedTabId"], expectedJumpTabId)
 
         // Open the notifications popover (Cmd+I) and click the notification belonging to window 2.
         let beforeClickToken = afterJump["focusToken"]
@@ -204,12 +204,14 @@ final class MultiWindowNotificationsUITests: XCTestCase {
 
         XCTAssertTrue(waitForWindowCount(atLeast: 1, app: app, timeout: 8.0))
         guard let resolvedPath = resolveSocketPath(timeout: 8.0) else {
-            throw XCTSkip("Control socket unavailable in this test environment. requested=\(socketPath)")
+            XCTFail("Control socket unavailable. requested=\(socketPath)")
+            return
         }
         socketPath = resolvedPath
         let pingResponse = waitForSocketPong(timeout: 8.0)
         guard pingResponse == "PONG" else {
-            throw XCTSkip("Control socket did not respond in time. path=\(socketPath) response=\(pingResponse ?? "<nil>")")
+            XCTFail("Control socket did not respond in time. path=\(socketPath) response=\(pingResponse ?? "<nil>")")
+            return
         }
 
         _ = socketCommand("clear_notifications")
@@ -659,11 +661,7 @@ final class MultiWindowNotificationsUITests: XCTestCase {
     }
 
     func launchAllowingHeadlessBackgroundActivation(_ app: XCUIApplication) {
-        let options = XCTExpectedFailure.Options()
-        options.isStrict = false
-        XCTExpectFailure("App activation may fail on headless CI runners", options: options) {
-            app.launch()
-        }
+        app.launch()
     }
 
     func ensureAppRunningAfterLaunch(_ app: XCUIApplication, timeout: TimeInterval) -> Bool {
@@ -676,11 +674,7 @@ final class MultiWindowNotificationsUITests: XCTestCase {
         if app.state == .runningForeground {
             return true
         }
-        let options = XCTExpectedFailure.Options()
-        options.isStrict = false
-        XCTExpectFailure("App foreground activation may fail on headless CI runners", options: options) {
-            app.activate()
-        }
+        app.activate()
         return waitForCondition(timeout: timeout) {
             app.state == .runningForeground
         }

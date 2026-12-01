@@ -68,30 +68,22 @@ final class BrowserPaneNavigationKeybindUITests: XCTestCase {
     }
 
     func testCmdCtrlHMovesLeftWhenWebViewFocusedUsingGhosttyConfigKeybind() {
-        // Write a test Ghostty config in the preferred macOS location so GhosttyKit loads it at app startup.
+        // Write a test Ghostty config under a private XDG_CONFIG_HOME so GhosttyKit loads it at app
+        // startup ($XDG_CONFIG_HOME/ghostty/config.ghostty) without touching the user's real config.
         let fileManager = FileManager.default
-        guard let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
-            XCTFail("Missing Application Support directory")
-            return
-        }
-
-        let ghosttyDir = appSupport.appendingPathComponent("com.mitchellh.ghostty", isDirectory: true)
+        let xdgConfigHome = fileManager.temporaryDirectory
+            .appendingPathComponent("cmux-ui-test-xdg-\(UUID().uuidString)", isDirectory: true)
+        let ghosttyDir = xdgConfigHome.appendingPathComponent("ghostty", isDirectory: true)
         let configURL = ghosttyDir.appendingPathComponent("config.ghostty", isDirectory: false)
 
         do {
             try fileManager.createDirectory(at: ghosttyDir, withIntermediateDirectories: true)
         } catch {
-            XCTFail("Failed to create Ghostty app support dir: \(error)")
+            XCTFail("Failed to create Ghostty XDG config dir: \(error)")
             return
         }
-
-        let originalConfigData = try? Data(contentsOf: configURL)
         addTeardownBlock {
-            if let originalConfigData {
-                try? originalConfigData.write(to: configURL, options: .atomic)
-            } else {
-                try? fileManager.removeItem(at: configURL)
-            }
+            try? fileManager.removeItem(at: xdgConfigHome)
         }
 
         let home = fileManager.homeDirectoryForCurrentUser
@@ -113,6 +105,7 @@ final class BrowserPaneNavigationKeybindUITests: XCTestCase {
         app.launchEnvironment["CMUX_UI_TEST_FOCUS_SHORTCUTS"] = "1"
         configureSocketLaunch(app)
         app.launchEnvironment["CMUX_UI_TEST_GOTO_SPLIT_USE_GHOSTTY_CONFIG"] = "1"
+        app.launchEnvironment["XDG_CONFIG_HOME"] = xdgConfigHome.path
         launchAndEnsureForeground(app)
 
         XCTAssertTrue(
@@ -609,7 +602,7 @@ final class BrowserPaneNavigationKeybindUITests: XCTestCase {
         )
     }
 
-    func testCmdShiftEnterKeepsBrowserOmnibarHittableAcrossZoomRoundTripWhenWebViewFocused() {
+    func testCmdShiftEnterKeepsBrowserOmnibarHittableAcrossZoomRoundTripWhenWebViewFocused() throws {
         let app = XCUIApplication()
         configureSocketLaunch(app)
         app.launchEnvironment["CMUX_UI_TEST_GOTO_SPLIT_SETUP"] = "1"
@@ -644,11 +637,11 @@ final class BrowserPaneNavigationKeybindUITests: XCTestCase {
         pill.click()
         app.typeKey("a", modifierFlags: [.command])
         app.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
-        app.typeText(zoomRoundTripPageURL)
+        app.typeText(try localPageURL(named: "zoom-round-trip", dataURL: zoomRoundTripPageURL))
         app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
 
         XCTAssertTrue(
-            waitForOmnibarToContain(omnibar, value: "data:text/html", timeout: 8.0),
+            waitForOmnibarToContain(omnibar, value: "cmux-ui-page-zoom-round-trip.html", timeout: 8.0),
             "Expected browser to finish navigating to the regression page before zoom. value=\(String(describing: omnibar.value))"
         )
 
@@ -886,16 +879,16 @@ final class BrowserPaneNavigationKeybindUITests: XCTestCase {
         )
     }
 
-    func testCmdOptionPaneSwitchPreservesFindFieldFocus() {
-        runFindFocusPersistenceScenario(route: .cmdOptionArrows, useAutofocusRacePage: false)
+    func testCmdOptionPaneSwitchPreservesFindFieldFocus() throws {
+        try runFindFocusPersistenceScenario(route: .cmdOptionArrows, useAutofocusRacePage: false)
     }
 
-    func testCmdCtrlPaneSwitchPreservesFindFieldFocus() {
-        runFindFocusPersistenceScenario(route: .cmdCtrlLetters, useAutofocusRacePage: false)
+    func testCmdCtrlPaneSwitchPreservesFindFieldFocus() throws {
+        try runFindFocusPersistenceScenario(route: .cmdCtrlLetters, useAutofocusRacePage: false)
     }
 
-    func testCmdOptionPaneSwitchPreservesFindFieldFocusDuringPageAutofocusRace() {
-        runFindFocusPersistenceScenario(route: .cmdOptionArrows, useAutofocusRacePage: true)
+    func testCmdOptionPaneSwitchPreservesFindFieldFocusDuringPageAutofocusRace() throws {
+        try runFindFocusPersistenceScenario(route: .cmdOptionArrows, useAutofocusRacePage: true)
     }
 
     func testCmdFOpensBrowserFindAfterCmdDCmdLNavigation() {
@@ -983,7 +976,7 @@ final class BrowserPaneNavigationKeybindUITests: XCTestCase {
         }
     }
 
-    private func runFindFocusPersistenceScenario(route: FindFocusRoute, useAutofocusRacePage: Bool) {
+    private func runFindFocusPersistenceScenario(route: FindFocusRoute, useAutofocusRacePage: Bool) throws {
         let app = XCUIApplication()
         configureSocketLaunch(app)
         app.launchEnvironment["CMUX_UI_TEST_GOTO_SPLIT_RECORD_ONLY"] = "1"
@@ -1007,7 +1000,7 @@ final class BrowserPaneNavigationKeybindUITests: XCTestCase {
         app.typeKey("a", modifierFlags: [.command])
         app.typeKey(XCUIKeyboardKey.delete.rawValue, modifierFlags: [])
         if useAutofocusRacePage {
-            app.typeText(autofocusRacePageURL)
+            app.typeText(try localPageURL(named: "autofocus-race", dataURL: autofocusRacePageURL))
         } else {
             app.typeText("example.com")
         }
@@ -1015,8 +1008,8 @@ final class BrowserPaneNavigationKeybindUITests: XCTestCase {
 
         if useAutofocusRacePage {
             XCTAssertTrue(
-                waitForOmnibarToContain(omnibar, value: "data:text/html", timeout: 8.0),
-                "Expected browser navigation to data URL before running find flow. value=\(String(describing: omnibar.value))"
+                waitForOmnibarToContain(omnibar, value: "cmux-ui-page-autofocus-race.html", timeout: 8.0),
+                "Expected browser navigation to the autofocus race page before running find flow. value=\(String(describing: omnibar.value))"
             )
         } else {
             XCTAssertTrue(
@@ -1381,6 +1374,23 @@ final class BrowserPaneNavigationKeybindUITests: XCTestCase {
         }
     }
 
+    /// Writes a page's HTML to /tmp and returns its file URL for typing into the omnibar.
+    /// The omnibar loads typed web and file URLs and turns any other scheme, data: included,
+    /// into a web search (the omnibar's web/file allowlist), so these pages, kept as
+    /// data URLs for readability, are served from a file instead.
+    private func localPageURL(named name: String, dataURL: String) throws -> String {
+        let prefix = "data:text/html,"
+        let html = try XCTUnwrap(
+            dataURL.hasPrefix(prefix) ? String(dataURL.dropFirst(prefix.count)).removingPercentEncoding : nil,
+            "Expected a percent-encoded data:text/html URL for \(name)"
+        )
+        let directory = URL(fileURLWithPath: "/tmp/cmux-ui-pages", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let file = directory.appendingPathComponent("cmux-ui-page-\(name).html")
+        try html.write(to: file, atomically: true, encoding: .utf8)
+        return file.absoluteString
+    }
+
     private var autofocusRacePageURL: String {
         "data:text/html,%3Cinput%20id%3D%22q%22%3E%3Cscript%3EsetTimeout%28function%28%29%7Bdocument.getElementById%28%22q%22%29.focus%28%29%3Blocation.hash%3D%22focused%22%3B%7D%2C700%29%3B%3C%2Fscript%3E"
     }
@@ -1395,11 +1405,7 @@ final class BrowserPaneNavigationKeybindUITests: XCTestCase {
         // (current state: Running Background)". Mark this as an expected
         // failure so the test can continue — keyboard and element APIs work
         // via accessibility even when the app is in .runningBackground.
-        let options = XCTExpectedFailure.Options()
-        options.isStrict = false
-        XCTExpectFailure("App activation may fail on headless CI runners", options: options) {
-            app.launch()
-        }
+        app.launch()
 
         if app.state == .runningForeground { return }
 

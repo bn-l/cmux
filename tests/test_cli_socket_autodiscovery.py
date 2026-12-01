@@ -14,6 +14,8 @@ import tempfile
 import threading
 import time
 
+from fake_socket_env import cli_environment
+
 
 def resolve_cmux_cli() -> str:
     explicit = os.environ.get("CMUX_CLI_BIN") or os.environ.get("CMUX_CLI")
@@ -581,9 +583,7 @@ def test_base_debug_cli_discovers_cmux_tag(cli_path: str) -> bool:
         print(f"FAIL: socket server failed to start: {server.error}")
         return False
 
-    env = os.environ.copy()
-    env["CMUX_SOCKET_PATH"] = "/tmp/cmux.sock"
-    env["CMUX_TAG"] = tag
+    env = cli_environment(CMUX_SOCKET_PATH="/tmp/cmux.sock", CMUX_TAG=tag)
 
     try:
         with tempfile.TemporaryDirectory(prefix="cmux-cli-base-debug-app-") as apps:

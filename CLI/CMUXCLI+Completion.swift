@@ -248,7 +248,6 @@ extension CMUXCLI {
             try authenticateClientIfNeeded(
                 client,
                 explicitPassword: password,
-                socketPath: socketPath,
                 responseTimeout: timeout
             )
             let payload = try client.sendV2(method: kind.rawValue, responseTimeout: timeout)

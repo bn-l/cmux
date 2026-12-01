@@ -24,12 +24,12 @@ struct GhosttyPhysicalInputFocusReassertionTests {
     }
 
     @Test
-    func printableKeyDownReassertsGhosttyFocusWhenFirstResponderSurfaceFocusDrifted() throws {
-        let terminal = try makeHostedTerminal()
+    func printableKeyDownReassertsGhosttyFocusWhenFirstResponderSurfaceFocusDrifted() async throws {
+        let terminal = try await makeHostedTerminal()
         defer { terminal.window.orderOut(nil) }
         let hasLiveSurface = terminal.surface.hasLiveSurface
 
-        try focusTerminal(terminal)
+        try await focusTerminal(terminal)
         terminal.surface.recordExternalFocusState(false)
         #expect(
             !terminal.surface.debugDesiredFocusState(),
@@ -71,12 +71,12 @@ struct GhosttyPhysicalInputFocusReassertionTests {
     }
 
     @Test
-    func directCommittedTextReassertsGhosttyFocusWhenFirstResponderSurfaceFocusDrifted() throws {
-        let terminal = try makeHostedTerminal()
+    func directCommittedTextReassertsGhosttyFocusWhenFirstResponderSurfaceFocusDrifted() async throws {
+        let terminal = try await makeHostedTerminal()
         defer { terminal.window.orderOut(nil) }
         let hasLiveSurface = terminal.surface.hasLiveSurface
 
-        try focusTerminal(terminal)
+        try await focusTerminal(terminal)
         terminal.surface.recordExternalFocusState(false)
         #expect(
             !terminal.surface.debugDesiredFocusState(),
@@ -112,11 +112,11 @@ struct GhosttyPhysicalInputFocusReassertionTests {
     }
 
     @Test
-    func directCommittedTextDoesNotReassertGhosttyFocusWhenDescendantOverlayOwnsFirstResponder() throws {
-        let terminal = try makeHostedTerminal()
+    func directCommittedTextDoesNotReassertGhosttyFocusWhenDescendantOverlayOwnsFirstResponder() async throws {
+        let terminal = try await makeHostedTerminal()
         defer { terminal.window.orderOut(nil) }
 
-        try focusTerminal(terminal)
+        try await focusTerminal(terminal)
         terminal.surface.recordExternalFocusState(false)
 
         let overlayResponder = OverlayResponderView(frame: NSRect(x: 0, y: 0, width: 20, height: 20))
@@ -141,7 +141,7 @@ struct GhosttyPhysicalInputFocusReassertionTests {
         )
     }
 
-    private func makeHostedTerminal() throws -> HostedTerminal {
+    private func makeHostedTerminal() async throws -> HostedTerminal {
         _ = NSApplication.shared
 
         let surface = TerminalSurface(
@@ -157,6 +157,7 @@ struct GhosttyPhysicalInputFocusReassertionTests {
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
 
         let contentView = try #require(window.contentView)
         hostedView.frame = contentView.bounds
@@ -170,6 +171,18 @@ struct GhosttyPhysicalInputFocusReassertionTests {
         hostedView.setVisibleInUI(true)
         hostedView.setActive(true)
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        // Runtime creation waits on the Claude command shim install (a detached
+        // utility task plus a main-actor hop); focus only reaches Ghostty once the
+        // runtime surface exists. A RunLoop spin inside this main-actor test never
+        // lets that hop run, so the wait suspends through the main queue.
+        let deadline = ProcessInfo.processInfo.systemUptime + 5.0
+        while !surface.hasLiveSurface, ProcessInfo.processInfo.systemUptime < deadline {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        try #require(surface.hasLiveSurface, "Hosted terminal never created its runtime surface")
 
         return HostedTerminal(
             surface: surface,
@@ -179,9 +192,18 @@ struct GhosttyPhysicalInputFocusReassertionTests {
         )
     }
 
-    private func focusTerminal(_ terminal: HostedTerminal) throws {
+    private func focusTerminal(_ terminal: HostedTerminal) async throws {
         #expect(terminal.window.makeFirstResponder(terminal.surfaceView))
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        // The first-responder change hands focus to Ghostty from a main-queue hop; a
+        // RunLoop spin inside this main-actor test never lets it run, so the wait
+        // suspends through the main queue.
+        let deadline = ProcessInfo.processInfo.systemUptime + 2.0
+        while !terminal.surface.debugDesiredFocusState(), ProcessInfo.processInfo.systemUptime < deadline {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
         #expect(terminal.hostedView.isSurfaceViewFirstResponder())
         #expect(
             terminal.surface.debugDesiredFocusState(),

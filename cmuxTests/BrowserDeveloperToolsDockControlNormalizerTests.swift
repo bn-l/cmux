@@ -30,12 +30,14 @@ struct BrowserDeveloperToolsDockControlNormalizerTests {
             backing: .buffered,
             defer: false
         )
+        hostWindow.isReleasedWhenClosed = false
         let inspectorWindow = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 360, height: 240),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
+        inspectorWindow.isReleasedWhenClosed = false
         defer {
             hostWindow.orderOut(nil)
             inspectorWindow.orderOut(nil)

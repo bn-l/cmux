@@ -45,6 +45,31 @@ struct CrashDiagnosticSessionPolicyTests {
         )
     }
 
+    @Test
+    func terminalDefaultFileOpenIgnoresChainedSymlinksIntoCmuxCrashDirectory() throws {
+        // Arrange: link → link → a crash report that does not exist yet.
+        let crashReport = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".local/state/cmux/crash/not-yet-written.ghosttycrash", isDirectory: false)
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-crash-chain-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let inner = directory.appendingPathComponent("inner.ghosttycrash", isDirectory: false)
+        let outer = directory.appendingPathComponent("outer.command", isDirectory: false)
+        try FileManager.default.createSymbolicLink(at: inner, withDestinationURL: crashReport)
+        try FileManager.default.createSymbolicLink(atPath: outer.path, withDestinationPath: "inner.ghosttycrash")
+
+        // Act
+        let request = TerminalDefaultFileOpenRequest(
+            fileURL: outer,
+            contentType: .unixExecutable,
+            isExecutable: true
+        )
+
+        // Assert
+        #expect(request == nil)
+    }
+
     @MainActor
     @Test
     func appDelegateSessionSnapshotDropsCrashDiagnosticWindow() throws {

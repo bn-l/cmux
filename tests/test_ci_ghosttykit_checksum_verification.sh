@@ -7,10 +7,9 @@ SCRIPT="$ROOT_DIR/scripts/download-prebuilt-ghosttykit.sh"
 TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 
+# This fork has no GitHub workflows; `just release` (Justfile) is its release path.
 WORKFLOWS=(
-  "$ROOT_DIR/.github/workflows/ci.yml"
-  "$ROOT_DIR/.github/workflows/nightly.yml"
-  "$ROOT_DIR/.github/workflows/release.yml"
+  "$ROOT_DIR/Justfile"
 )
 
 FIXTURE_SHA="7dd589824d4c9bda8265355718800cccaf7189a0"

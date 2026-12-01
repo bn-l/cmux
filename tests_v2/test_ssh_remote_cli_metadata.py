@@ -8,6 +8,7 @@ import glob
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -75,7 +76,7 @@ def _extract_control_path(ssh_command: str) -> str:
     return match.group(1) if match else ""
 
 
-def _read_any_terminal_text(client: cmux, workspace_id: str, timeout: float = 8.0) -> str | None:
+def _read_any_terminal_text(client: cmux, workspace_id: str, timeout: float = 8.0) -> str:
     deadline = time.time() + timeout
     last_exc: Exception | None = None
     while time.time() < deadline:
@@ -90,8 +91,7 @@ def _read_any_terminal_text(client: cmux, workspace_id: str, timeout: float = 8.
                     continue
                 raise
         time.sleep(0.1)
-    print(f"WARN: readable terminal surface unavailable in workspace {workspace_id}; skipping transcript assertion ({last_exc})")
-    return None
+    raise cmuxError(f"no readable terminal surface in workspace {workspace_id} within {timeout}s ({last_exc})")
 
 
 def _resolve_workspace_id_from_payload(client: cmux, payload: dict) -> str:
@@ -195,38 +195,113 @@ def main() -> int:
                 f"cmux ssh should emit a terminal command that launches the remote bootstrap over ssh: {ssh_terminal_command!r}",
             )
             ssh_startup_command = str(payload.get("ssh_startup_command") or "")
+            # The startup command is persisted in workspace metadata, so it is a self-contained
+            # `/bin/sh -c` wrapper (reusableShellStartupCommand, upstream 411130eff0d) that writes
+            # the base64-embedded script to a private mktemp file, runs it, and removes it.
             _must(
-                "cmux-ssh-startup-" in ssh_startup_command and ssh_startup_command.rstrip("'").endswith(".sh"),
+                ssh_startup_command.startswith("/bin/sh -c ")
+                and 'mktemp "${TMPDIR:-/tmp}/cmux-ssh-startup.XXXXXX"' in ssh_startup_command
+                and "trap '\"'\"'cmux_cleanup'\"'\"' EXIT HUP INT TERM" in ssh_startup_command,
                 f"cmux ssh should launch a generated startup script that preserves shell integration and cleanup: {ssh_startup_command!r}",
             )
-            _must(os.path.isfile(ssh_startup_command), f"cmux ssh startup script should exist on disk: {ssh_startup_command!r}")
-            ssh_startup_script = Path(ssh_startup_command).read_text()
+            startup_b64_match = re.search(r"printf %s '?([A-Za-z0-9+/=]+)'? \| base64 -d", ssh_startup_command)
             _must(
-                f"cmux_bootstrap_path=\"$HOME/.cmux/relay/{int(remote_relay_port)}.bootstrap.sh\"" in ssh_startup_script,
-                f"cmux ssh startup script should stage the remote bootstrap payload under ~/.cmux/relay: {ssh_startup_command!r}",
+                startup_b64_match is not None,
+                f"cmux ssh startup command should embed the startup script as base64: {ssh_startup_command!r}",
+            )
+            ssh_startup_script = base64.b64decode(startup_b64_match.group(1)).decode("utf-8")
+            _must(
+                ssh_startup_script.startswith("#!/bin/sh\n"),
+                f"cmux ssh embedded startup script should be a POSIX sh script: {ssh_startup_script[:200]!r}",
+            )
+            # Persistent SSH PTY layout: the startup script authenticates in the foreground
+            # (`ssh -T <host> true`, which also opens the ControlMaster), then execs
+            # `cmux ssh-pty-attach`, which carries the remote bootstrap as --command-b64 and
+            # runs it in a daemon-held PTY that survives reconnects.
+            startup_lines = ssh_startup_script.splitlines()
+            surfaces_in_workspace = client.list_surfaces(workspace_id)
+            _must(len(surfaces_in_workspace) == 1, f"cmux ssh workspace should start with one terminal surface: {surfaces_in_workspace}")
+            initial_surface_id = surfaces_in_workspace[0][1]
+            _must(
+                str(payload.get("ssh_pty_session_id") or "") == f"ssh-{workspace_id}-{initial_surface_id}",
+                f"cmux ssh should report the PTY session id of the workspace's initial terminal: {payload.get('ssh_pty_session_id')!r} "
+                f"workspace={workspace_id} surface={initial_surface_id}",
+            )
+            persistent_daemon_slot = str(payload.get("persistent_daemon_slot") or "")
+            _must(
+                re.fullmatch(r"ssh-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", persistent_daemon_slot) is not None
+                and str((payload.get("remote") or {}).get("persistent_daemon_slot") or "") == persistent_daemon_slot,
+                f"cmux ssh should reserve a persistent daemon slot and record it on the remote config: {payload}",
             )
             _must(
-                "cat > \"$cmux_bootstrap_path\"" in ssh_startup_script,
-                f"cmux ssh startup script should upload the remote bootstrap over stdin before opening the interactive ssh session: {ssh_startup_command!r}",
+                'CMUX_SSH_PTY_SESSION_ID="ssh-${CMUX_WORKSPACE_ID:-}-${CMUX_SURFACE_ID:-}"' in startup_lines
+                and "export CMUX_SSH_PTY_SESSION_ID CMUX_SSH_PTY_LIFECYCLE_ID" in startup_lines,
+                f"cmux ssh startup script should derive the PTY session id from the terminal's workspace and surface: {ssh_startup_script[:2000]!r}",
+            )
+            auth_lines = [line.strip() for line in startup_lines if line.strip().startswith("command ssh -n -o RemoteCommand=none ")]
+            _must(
+                len(auth_lines) == 1 and auth_lines[0].endswith(" -T 127.0.0.1 true"),
+                f"cmux ssh startup script should authenticate once in the foreground with a non-interactive `true` that does not read the terminal (-n): {auth_lines!r}",
+            )
+            auth_line = auth_lines[0]
+            _must(
+                _extract_control_path(auth_line) == _extract_control_path(ssh_command)
+                and "-o ControlMaster=auto" in auth_line
+                and "-o PermitLocalCommand=yes" in auth_line
+                and "rpc workspace.remote.foreground_auth_ready" in auth_line,
+                f"the foreground auth ssh should open the shared ControlMaster and tell the app when auth is done: {auth_line[:3000]!r}",
+            )
+            exec_lines = [line for line in startup_lines if line.startswith("exec ") and " ssh-pty-attach " in line]
+            _must(len(exec_lines) == 1, f"cmux ssh startup script should exec ssh-pty-attach exactly once: {len(exec_lines)}")
+            exec_line = exec_lines[0]
+            exec_index = startup_lines.index(exec_line)
+            auth_status_check = 'if [ "$cmux_auth_status" -ne 0 ]; then exit "$cmux_auth_status"; fi'
+            _must(
+                auth_status_check in startup_lines and startup_lines.index(auth_status_check) < exec_index,
+                f"cmux ssh startup script should stop with ssh's status before attaching when auth fails: {ssh_startup_script[:4000]!r}",
+            )
+            for missing_context_line in (
+                "if [ -z \"$cmux_ssh_pty_workspace_id\" ]; then printf '%s\\n' '[cmux] required workspace context missing for SSH PTY attach.' >&2; exit 1; fi",
+                "if [ -z \"$cmux_ssh_pty_surface_id\" ]; then printf '%s\\n' '[cmux] required terminal context missing for SSH PTY attach.' >&2; exit 1; fi",
+            ):
+                _must(
+                    missing_context_line in startup_lines and startup_lines.index(missing_context_line) < exec_index,
+                    f"cmux ssh startup script should fail loudly without terminal context: {missing_context_line!r}",
+                )
+            exec_tokens = shlex.split(exec_line)
+            _must(
+                exec_tokens[0] == "exec"
+                and exec_tokens[2] == "ssh-pty-attach"
+                and os.path.realpath(exec_tokens[1]) == os.path.realpath(cli),
+                f"cmux ssh startup script should attach through the same cmux CLI that ran `cmux ssh` ({cli}): {exec_tokens[:3]!r}",
             )
             _must(
-                "/bin/sh -c " in ssh_startup_script and "/bin/sh -lc " not in ssh_startup_script,
-                f"cmux ssh startup script should install the bootstrap through a non-login POSIX shell: {ssh_startup_command!r}",
+                exec_tokens[3:13] == [
+                    "--wait",
+                    "--workspace", "$cmux_ssh_pty_workspace_id",
+                    "--session-id", "$cmux_ssh_pty_session_id",
+                    "--lifecycle-id", "$cmux_ssh_pty_lifecycle_id",
+                    "--attachment-id", "$cmux_ssh_pty_surface_id",
+                    "--command-b64",
+                ]
+                and len(exec_tokens) == 14,
+                f"ssh-pty-attach should get the terminal's workspace, PTY session, lifecycle and attachment ids: {exec_tokens[:13]!r}",
             )
             _must(
-                f"/bin/sh \"$HOME/.cmux/relay/{int(remote_relay_port)}.bootstrap.sh\"" in ssh_startup_script,
-                f"cmux ssh startup script should execute the staged remote bootstrap file through /bin/sh: {ssh_startup_command!r}",
+                "  case \"$cmux_ssh_status\" in 254|255) ;; *) break ;; esac" in startup_lines
+                and "  export CMUX_SSH_PTY_ATTACH_WRAPPER_CAN_RETRY" in startup_lines
+                and 'cmux_ssh_reconnect_limit="${CMUX_SSH_RECONNECT_LIMIT:-20}"' in startup_lines,
+                f"cmux ssh startup script should retry a dropped attach (254/255) up to the reconnect limit: {ssh_startup_script[:4000]!r}",
             )
             _must(
-                "export CMUX_BOOTSTRAP_TTY=\"$cmux_bootstrap_tty\"" in ssh_startup_script,
-                f"cmux ssh startup script should preserve the bootstrap tty for relay warmup: {ssh_startup_command!r}",
+                f"ssh-session-end --relay-port {int(remote_relay_port)} " in ssh_startup_script,
+                "cmux ssh startup script should end the relay session for its relay port on exit",
             )
-            bootstrap_b64_match = re.search(r"^cmux_remote_bootstrap_b64=([A-Za-z0-9+/=]+)$", ssh_startup_script, re.MULTILINE)
+            remote_bootstrap = base64.b64decode(exec_tokens[13], validate=True).decode("utf-8")
             _must(
-                bootstrap_b64_match is not None,
-                f"cmux ssh startup script should embed the remote bootstrap payload: {ssh_startup_command!r}",
+                remote_bootstrap.startswith('mkdir -p "$HOME/.cmux/relay"\n'),
+                f"cmux ssh should hand ssh-pty-attach the remote bootstrap script: {remote_bootstrap[:300]!r}",
             )
-            remote_bootstrap = base64.b64decode(str(bootstrap_b64_match.group(1))).decode("utf-8")
             ssh_env_overrides = payload.get("ssh_env_overrides") or {}
             _must(
                 str(ssh_env_overrides.get("GHOSTTY_SHELL_FEATURES") or "").endswith("ssh-env,ssh-terminfo"),
@@ -334,10 +409,9 @@ def main() -> int:
             )
             # Regression: cmux ssh should launch through initial_command, not visibly type a giant command into the shell.
             terminal_text = _read_any_terminal_text(client, workspace_id)
-            if terminal_text is not None:
-                _must("ControlPersist=600" not in terminal_text, f"cmux ssh should not inject raw ssh command text: {terminal_text!r}")
-                _must("GHOSTTY_SHELL_FEATURES=" not in terminal_text, f"cmux ssh should not inject env assignment text: {terminal_text!r}")
-                _must("BASH_EXECUTION_STRING=set" not in terminal_text, f"cmux ssh should not print the remote shell environment dump on connect: {terminal_text!r}")
+            _must("ControlPersist=600" not in terminal_text, f"cmux ssh should not inject raw ssh command text: {terminal_text!r}")
+            _must("GHOSTTY_SHELL_FEATURES=" not in terminal_text, f"cmux ssh should not inject env assignment text: {terminal_text!r}")
+            _must("BASH_EXECUTION_STRING=set" not in terminal_text, f"cmux ssh should not print the remote shell environment dump on connect: {terminal_text!r}")
 
             status = client._call("workspace.remote.status", {"workspace_id": workspace_id}) or {}
             status_remote = status.get("remote") or {}
@@ -348,40 +422,42 @@ def main() -> int:
                 f"workspace.remote.status should include daemon state metadata: {status_remote}",
             )
             # Fail-fast regression: unreachable SSH target should not stay stuck connecting forever.
-            # Current main can either keep the failed remote config around long enough to expose
-            # a daemon bootstrap error, or drop back to a disconnected local workspace once the
-            # failed terminal session has fully torn down.
-            deadline_daemon = time.time() + 12.0
+            # Persistent SSH PTY workspaces defer the app's connection until the terminal's foreground
+            # `ssh ... true` authenticates (auto_connect is off), and they keep their remote config after
+            # the terminal exits (preserve_after_terminal_exit; see
+            # WorkspaceRemoteConnectionTests.testRemoteTerminalSessionEndPreservesPersistentPTYWorkspace).
+            # So an unreachable host must never enter "connecting"/"connected" or start a daemon
+            # bootstrap, and the terminal itself must show ssh's error and the reconnect attempt.
+            deadline_fail_fast = time.time() + 12.0
             last_status = status
-            saw_bootstrap_error = False
-            while time.time() < deadline_daemon:
+            seen_states: set[tuple[str, str]] = set()
+            failure_text = ""
+            while time.time() < deadline_fail_fast:
                 last_status = client._call("workspace.remote.status", {"workspace_id": workspace_id}) or {}
                 last_remote = last_status.get("remote") or {}
-                last_daemon = last_remote.get("daemon") or {}
-                if str(last_daemon.get("state") or "") == "error":
-                    saw_bootstrap_error = True
-                    break
-                if bool(last_remote.get("enabled")) is False and str(last_remote.get("state") or "") == "disconnected":
+                seen_states.add((str(last_remote.get("state") or ""), str((last_remote.get("daemon") or {}).get("state") or "")))
+                failure_text = client.read_terminal_text(initial_surface_id)
+                if (
+                    "port 1: Connection refused" in failure_text
+                    and "[cmux] ssh exited with status 255; reconnecting (attempt 1/" in failure_text
+                ):
                     break
                 time.sleep(0.2)
             else:
-                raise cmuxError(f"unreachable host should fail fast instead of hanging in connecting: {last_status}")
-
+                raise cmuxError(
+                    f"unreachable host should fail visibly in the terminal within 12s: states={sorted(seen_states)} "
+                    f"status={last_status} terminal={failure_text[-2000:]!r}"
+                )
+            _must(
+                seen_states == {("disconnected", "unavailable")},
+                f"unreachable host must stay disconnected with no daemon bootstrap while foreground auth fails: {sorted(seen_states)} {last_status}",
+            )
             last_remote = last_status.get("remote") or {}
-            last_daemon = last_remote.get("daemon") or {}
-            if saw_bootstrap_error:
-                detail = str(last_daemon.get("detail") or "")
-                _must("bootstrap failed" in detail.lower(), f"daemon error should mention bootstrap failure: {last_status}")
-                _must(re.search(r"retry\s+\d+", detail.lower()) is not None, f"daemon error should include retry count: {last_status}")
-            else:
-                _must(
-                    str(last_remote.get("state") or "") == "disconnected",
-                    f"unreachable host should eventually disconnect if it clears remote config: {last_status}",
-                )
-                _must(
-                    str(last_daemon.get("state") or "") == "unavailable",
-                    f"daemon state should reset when the failed remote session tears down: {last_status}",
-                )
+            _must(
+                bool(last_remote.get("enabled")) is True
+                and str(last_remote.get("persistent_daemon_slot") or "") == persistent_daemon_slot,
+                f"the persistent SSH workspace should keep its remote config while the terminal retries: {last_status}",
+            )
 
             # Lifecycle regression: disconnect with clear should reset remote/daemon metadata.
             disconnected = client._call(

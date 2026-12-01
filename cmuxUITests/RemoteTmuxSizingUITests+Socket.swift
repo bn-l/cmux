@@ -42,11 +42,7 @@ extension RemoteTmuxSizingUITests {
         // the sizing oracle follows view LAYOUT (which advances for
         // background apps), not visible painting — so treat activation as
         // best-effort, exactly like the browser-fixture suites.
-        let activationOptions = XCTExpectedFailure.Options()
-        activationOptions.isStrict = false
-        XCTExpectFailure("App activation may fail on headless/locked sessions", options: activationOptions) {
-            app.launch()
-        }
+        app.launch()
         _ = app.wait(for: .runningForeground, timeout: 10)
         XCTAssertTrue(
             waitForSocket(timeout: 12),

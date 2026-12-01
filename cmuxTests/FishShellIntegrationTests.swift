@@ -70,7 +70,7 @@ struct FishShellIntegrationTests {
         expectFalse(command.hasPrefix("exec "))
     }
 
-    @Test(.enabled(if: fishExecutablePath != nil))
+    @Test
     func testFishIntegrationConfigParsesWhenFishIsAvailable() throws {
         let fishExecutable = try requireFishExecutable()
         let repoRoot = URL(fileURLWithPath: #filePath)
@@ -81,7 +81,7 @@ struct FishShellIntegrationTests {
         let result = runProcess(
             executablePath: fishExecutable,
             arguments: ["-n", integrationPath.path],
-            environment: ProcessInfo.processInfo.environment,
+            environment: cliTestIsolatedEnvironment(ProcessInfo.processInfo.environment),
             timeout: 5
         )
 
@@ -89,7 +89,7 @@ struct FishShellIntegrationTests {
         expectEqual(result.status, 0, result.stderr)
     }
 
-    @Test(.enabled(if: fishExecutablePath != nil))
+    @Test
     func testFishIntegrationSourcesUserConfigAndReportsShellState() throws {
         _ = try requireFishExecutable()
         let fileManager = FileManager.default
@@ -162,7 +162,7 @@ struct FishShellIntegrationTests {
         )
     }
 
-    @Test(.enabled(if: fishExecutablePath != nil))
+    @Test
     func testFishIntegrationRelayPromptReportsPWD() throws {
         _ = try requireFishExecutable()
         let fileManager = FileManager.default
@@ -387,7 +387,7 @@ struct FishShellIntegrationTests {
     private func runProcess(
         executablePath: String,
         arguments: [String],
-        environment: [String: String] = ProcessInfo.processInfo.environment,
+        environment: [String: String] = cliTestIsolatedEnvironment(ProcessInfo.processInfo.environment),
         timeout: TimeInterval
     ) -> ProcessRunResult {
         let process = Process()
@@ -407,7 +407,7 @@ struct FishShellIntegrationTests {
         }
 
         let exitSignal = DispatchSemaphore(value: 0)
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             process.waitUntilExit()
             exitSignal.signal()
         }

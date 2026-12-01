@@ -110,11 +110,22 @@ unsafe extern "C" fn bell_trampoline(_terminal: sys::GhosttyTerminal, userdata: 
 impl Terminal {
     pub fn new(cols: u16, rows: u16, max_scrollback: usize, callbacks: Callbacks) -> Result<Self> {
         let mut raw: sys::GhosttyTerminal = ptr::null_mut();
-        let opts =
-            sys::GhosttyTerminalOptions { cols: cols.max(1), rows: rows.max(1), max_scrollback };
-        check(unsafe { sys::ghostty_terminal_new(ptr::null(), &mut raw, opts) })?;
+        check(unsafe {
+            sys::ghostty_terminal_new(ptr::null(), &mut raw, cols.max(1), rows.max(1))
+        })?;
 
         let mut term = Terminal { raw, callbacks: Box::new(callbacks) };
+        // libghostty-vt (Ghostty 1.4) dropped the options struct; the scrollback
+        // line limit is a terminal option now. Set after `term` owns `raw` so an
+        // error drops (and frees) the terminal.
+        let max_scrollback_lines = max_scrollback;
+        check(unsafe {
+            sys::ghostty_terminal_set(
+                raw,
+                sys::GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES,
+                &max_scrollback_lines as *const usize as *const c_void,
+            )
+        })?;
         let userdata = &mut *term.callbacks as *mut Callbacks as *mut c_void;
         unsafe {
             sys::ghostty_terminal_set(raw, sys::GHOSTTY_TERMINAL_OPT_USERDATA, userdata);
@@ -246,11 +257,18 @@ impl Terminal {
 
     /// Query a terminal mode (DEC private when `ansi` is false).
     pub fn mode(&self, mode: u16, ansi: bool) -> bool {
-        let mut out = false;
-        let result = unsafe {
-            sys::ghostty_terminal_mode_get(self.raw, sys::ghostty_mode_new(mode, ansi), &mut out)
+        let mut query = sys::GhosttyTerminalModeConfig {
+            mode: sys::ghostty_mode_new(mode, ansi),
+            value: false,
         };
-        result == sys::GHOSTTY_SUCCESS && out
+        let result = unsafe {
+            sys::ghostty_terminal_get(
+                self.raw,
+                sys::GHOSTTY_TERMINAL_DATA_MODE,
+                &mut query as *mut sys::GhosttyTerminalModeConfig as *mut c_void,
+            )
+        };
+        result == sys::GHOSTTY_SUCCESS && query.value
     }
 
     pub fn scroll_delta(&mut self, delta: isize) {

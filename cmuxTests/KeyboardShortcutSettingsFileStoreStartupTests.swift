@@ -23,6 +23,8 @@ final class KeyboardShortcutSettingsFileStoreStartupTests: XCTestCase {
     override func setUp() {
         super.setUp()
         originalSettingsFileStore = KeyboardShortcutSettings.settingsFileStore
+        // The suite asserts the store never live-applies appearance, so the global observer's own reaction to the defaults writes the store legitimately makes must not be recorded.
+        AppearanceSettingsUserDefaultsObserver.shared.stopObserving()
         KeyboardShortcutSettings.resetAll()
     }
 
@@ -30,6 +32,7 @@ final class KeyboardShortcutSettingsFileStoreStartupTests: XCTestCase {
         KeyboardShortcutSettings.settingsFileStore = originalSettingsFileStore
         AppIconSettings.resetLiveEnvironmentProviderForTesting()
         AppearanceSettings.resetLiveEnvironmentProviderForTesting()
+        AppearanceSettingsUserDefaultsObserver.shared.startObserving()
         KeyboardShortcutSettings.resetAll()
         super.tearDown()
     }
@@ -1046,6 +1049,49 @@ final class KeyboardShortcutSettingsFileStoreStartupTests: XCTestCase {
         )
 
         XCTAssertEqual(defaults.object(forKey: key) as? Bool, false)
+    }
+
+    func testSettingsFileStoreAppliesAskBeforeResumingAgentSessionsSetting() throws {
+        let defaults = UserDefaults.standard
+        let autoResumeKey = AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey
+        let askKey = AgentSessionAutoResumeSettings.askBeforeResumingAgentSessionsKey
+        try preservingDefaults(keys: [
+            autoResumeKey,
+            askKey,
+            settingsFileBackupsDefaultsKey,
+            importedManagedDefaultsKey,
+        ]) {
+            // Arrange
+            defaults.removeObject(forKey: autoResumeKey)
+            defaults.removeObject(forKey: askKey)
+            defaults.removeObject(forKey: settingsFileBackupsDefaultsKey)
+            defaults.removeObject(forKey: importedManagedDefaultsKey)
+            let directoryURL = try makeTemporaryDirectory()
+            defer { try? FileManager.default.removeItem(at: directoryURL) }
+            let settingsFileURL = directoryURL.appendingPathComponent("cmux.json", isDirectory: false)
+            try writeSettingsFile(
+                """
+                {
+                  "terminal": {
+                    "autoResumeAgentSessions": true,
+                    "askBeforeResumingAgentSessions": true
+                  }
+                }
+                """,
+                to: settingsFileURL
+            )
+
+            // Act
+            _ = KeyboardShortcutSettingsFileStore(
+                primaryPath: settingsFileURL.path,
+                fallbackPath: nil,
+                startWatching: false
+            )
+
+            // Assert
+            XCTAssertEqual(defaults.object(forKey: askKey) as? Bool, true)
+            XCTAssertTrue(AgentSessionAutoResumeSettings.asksBeforeResuming(defaults: defaults))
+        }
     }
 
     func testSettingsFileStoreAppliesTerminalTextBoxMaxLinesSetting() throws {

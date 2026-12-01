@@ -39,6 +39,9 @@ final class SidebarResizeUITests: XCTestCase {
 
     func testSidebarResizerAllowsSmallerMinimumWidth() {
         let app = XCUIApplication()
+        // The sidebar's minimum width is a setting (sidebarMinimumWidth, 120...260,
+        // default 240); this test sets a narrow one and drags down to it.
+        app.launchArguments += ["-sidebarMinimumWidth", "150"]
         app.launch()
 
         let window = app.windows.firstMatch
@@ -57,7 +60,7 @@ final class SidebarResizeUITests: XCTestCase {
         XCTAssertLessThanOrEqual(
             sidebarWidth,
             185,
-            "Expected sidebar minimum width to allow a narrower sidebar than the previous 186 px floor. width=\(sidebarWidth)"
+            "Expected a 150 px minimum-width setting to allow a narrower sidebar than the previous 186 px floor. width=\(sidebarWidth)"
         )
     }
 

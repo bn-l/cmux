@@ -73,6 +73,21 @@ test("catalog validation, provider merges, persistence, and ETag", async () => {
   expect(remoteOnly.defaultEffort).toBe("xhigh");
   expect(remoteOnly.serviceTiers[0]?.name).toBe("Priority");
 
+  // The catalog default is unusable when the binary's per-account model/list
+  // does not offer it (ChatGPT login): the binary's own default must win.
+  const accountLimited = mergeCodexModels([
+    { value: "gpt-account-default", label: "Account Default", efforts: [{ value: "medium", label: "medium" }], defaultEffort: "medium", serviceTiers: [], defaultServiceTier: null, isDefault: true },
+    { value: "gpt-other", label: "Other", efforts: [{ value: "medium", label: "medium" }], defaultEffort: "medium", serviceTiers: [], defaultServiceTier: null },
+  ], remoteCodex);
+  expect(accountLimited.filter((model) => model.isDefault).map((model) => model.value)).toEqual(["gpt-account-default"]);
+  expect(accountLimited.find((model) => model.value === "gpt-new")?.isDefault).toBe(false);
+  // When the binary does offer the catalog default, the catalog default stays the only default.
+  const catalogDefaultOffered = mergeCodexModels([
+    { value: "gpt-new", label: "Binary", efforts: [{ value: "medium", label: "medium" }], defaultEffort: "medium", serviceTiers: [], defaultServiceTier: null },
+    { value: "gpt-account-default", label: "Account Default", efforts: [{ value: "medium", label: "medium" }], defaultEffort: "medium", serviceTiers: [], defaultServiceTier: null, isDefault: true },
+  ], remoteCodex);
+  expect(catalogDefaultOffered.filter((model) => model.isDefault).map((model) => model.value)).toEqual(["gpt-new"]);
+
   const catchOptions = mergeRemoteModelOptionsForTest("codex", [
     { id: "model", label: "Model", kind: "select", value: "", choices: [] },
     { id: "effort", label: "Effort", kind: "select", value: "medium", choices: [{ value: "medium", label: "medium" }] },

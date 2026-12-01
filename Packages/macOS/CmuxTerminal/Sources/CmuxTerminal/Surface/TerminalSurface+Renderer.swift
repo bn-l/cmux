@@ -27,7 +27,7 @@ extension TerminalSurface {
         desiredFocusState = focused
         // Track desired state even before the C surface exists (e.g. during
         // layout restoration). createSurface syncs the state once created.
-        guard let surface = surface else { return }
+        guard let surface = liveSurfaceForGhosttyAccess(reason: "setFocus") else { return }
         ghostty_surface_set_focus(surface, focused)
 
         // If we focus a surface while it is being rapidly reparented (closing splits, etc),
@@ -44,8 +44,12 @@ extension TerminalSurface {
     }
 
     /// Applies the occlusion state to the runtime surface.
+    @MainActor
     public func setOcclusion(_ visible: Bool) {
-        guard let surface = surface else { return }
+        // A freed runtime surface here crashed the host in ghostty_surface_set_occlusion
+        // (GhosttySurfaceScrollView.setVisibleInUI during teardown); validate like
+        // inheritedTerminalConfig does.
+        guard let surface = liveSurfaceForGhosttyAccess(reason: "setOcclusion") else { return }
         ghostty_surface_set_occlusion(surface, visible)
     }
 

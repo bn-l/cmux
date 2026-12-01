@@ -111,23 +111,28 @@ def _heartbeat_count(status: dict) -> int:
         return 0
 
 
-def _wait_for_heartbeat_advance(client: cmux, workspace_id: str, minimum_count: int, timeout: float = 20.0) -> dict:
-    deadline = time.time() + timeout
+def _wait_for_stable_connection(client: cmux, workspace_id: str, minimum_heartbeat: int, duration: float) -> dict:
+    """Poll for `duration` seconds; fail as soon as the remote leaves connected/ready or its heartbeat resets."""
+    deadline = time.time() + duration
     last_status: dict = {}
     while time.time() < deadline:
         last_status = client._call("workspace.remote.status", {"workspace_id": workspace_id}) or {}
-        if _heartbeat_count(last_status) >= minimum_count:
-            return last_status
+        remote = last_status.get("remote") or {}
+        daemon = remote.get("daemon") or {}
+        _must(
+            str(remote.get("state") or "") == "connected"
+            and str(daemon.get("state") or "") == "ready"
+            and _heartbeat_count(last_status) >= minimum_heartbeat,
+            f"remote should stay connected/ready with its heartbeat intact (>= {minimum_heartbeat}): {last_status}",
+        )
         time.sleep(0.5)
-    raise cmuxError(
-        f"Remote heartbeat did not advance to >= {minimum_count} within {timeout:.1f}s: {last_status}"
-    )
+    return last_status
 
 
 def main() -> int:
     if not _docker_available():
-        print("SKIP: docker is not available")
-        return 0
+        print("FAIL: docker is not available")
+        return 1
 
     repo_root = Path(__file__).resolve().parents[1]
     fixture_dir = repo_root / "tests" / "fixtures" / "ssh-remote"
@@ -182,7 +187,11 @@ chmod 0644 "$HOME/.profile"
         )
 
         with cmux(SOCKET_PATH) as client:
-            created = client._call("workspace.create", {"initial_command": "echo ssh-bootstrap-nonlogin"})
+            # The terminal must outlive the test: since #4513 a remote workspace whose only terminal's
+            # process exits is demoted ("Remote terminal session disconnected"), and an `echo`
+            # initial command exits at once. One plain command: Ghostty runs it as `exec -l <command>`,
+            # so anything after a `;` never runs.
+            created = client._call("workspace.create", {"initial_command": "sleep 600"})
             workspace_id = str((created or {}).get("workspace_id") or "")
             _must(bool(workspace_id), f"workspace.create did not return workspace_id: {created}")
 
@@ -204,24 +213,22 @@ chmod 0644 "$HOME/.profile"
             detail = str(remote.get("detail") or "").lower()
             _must("timed out" not in detail, f"remote detail should not report bootstrap timeout: {status}")
 
-            baseline_heartbeat = _heartbeat_count(status)
-            status = _wait_for_heartbeat_advance(
-                client,
-                workspace_id,
-                minimum_count=max(1, baseline_heartbeat + 1),
-                timeout=15.0,
-            )
+            # The remote heartbeat counts connection activity (daemon ready, relay start, proxy
+            # connected); the 3 s periodic tick this test used to wait on was removed upstream in
+            # 832426af564. So: bootstrap must have recorded a heartbeat, and the connection must
+            # stay connected/ready (heartbeat never reset) for 15 s and through a blank browser tab.
+            _must(_heartbeat_count(status) >= 1, f"bootstrap should record heartbeat activity: {status}")
+            status = _wait_for_stable_connection(client, workspace_id, minimum_heartbeat=_heartbeat_count(status), duration=15.0)
 
             opened = client._call("browser.open_split", {"workspace_id": workspace_id}) or {}
             browser_surface_id = str(opened.get("surface_id") or "")
             _must(bool(browser_surface_id), f"browser.open_split returned no surface_id: {opened}")
 
-            after_open_heartbeat = _heartbeat_count(status)
-            status_after_blank_tab = _wait_for_heartbeat_advance(
+            status_after_blank_tab = _wait_for_stable_connection(
                 client,
                 workspace_id,
-                minimum_count=after_open_heartbeat + 2,
-                timeout=20.0,
+                minimum_heartbeat=_heartbeat_count(status),
+                duration=10.0,
             )
             remote_after_blank_tab = status_after_blank_tab.get("remote") or {}
             _must(

@@ -1,6 +1,7 @@
 import CmuxAppKitSupportUI
 import CmuxFoundation
 import Foundation
+import os
 import CmuxCore
 import CmuxRemoteDaemon
 import CmuxRemoteSession
@@ -100,10 +101,7 @@ extension Workspace {
                     timestamp: entry.timestamp.timeIntervalSince1970
                 )
             }
-        let logEntriesForSnapshot = isDefaultFreestyleSSHDRemoteWorkspace
-            ? logEntries.filter { !Self.isProxyOnlyRemoteLogEntry($0) }
-            : logEntries
-        let logSnapshots = logEntriesForSnapshot.map { entry in
+        let logSnapshots = logEntries.map { entry in
             SessionLogEntrySnapshot(
                 message: entry.message,
                 level: entry.level.rawValue,
@@ -166,6 +164,7 @@ extension Workspace {
         }
 
         restoredTerminalScrollbackByPanelId.removeAll(keepingCapacity: false)
+        discardAllSessionScrollbackCaptures()
 #if DEBUG
         debugSessionSnapshotScrollbackFallbackPanelIds.removeAll(keepingCapacity: false)
         debugSessionSnapshotSyntheticScrollbackByPanelId.removeAll(keepingCapacity: false)
@@ -204,9 +203,6 @@ extension Workspace {
         workspaceEnvironment = Self.sanitizedWorkspaceEnvironment(snapshot.environment ?? [:])
 
         let panelSnapshotsById = Dictionary(uniqueKeysWithValues: snapshot.panels.map { ($0.id, $0) })
-        let shouldRestoreSingleDefaultCloudTerminal =
-            isDefaultFreestyleSSHDRemoteWorkspace &&
-            snapshot.panels.filter { $0.type == .terminal }.count == 1
         let leafEntries: [SessionPaneRestoreEntry] = {
             let previousValue = suppressRemoteTerminalStartupForSessionRestoreScaffold
             suppressRemoteTerminalStartupForSessionRestoreScaffold = true
@@ -221,7 +217,6 @@ extension Workspace {
                 snapshot: entry.snapshot,
                 panelSnapshotsById: panelSnapshotsById,
                 snapshotWorkspaceId: snapshot.workspaceId,
-                shouldRestoreSingleDefaultCloudTerminal: shouldRestoreSingleDefaultCloudTerminal,
                 oldToNewPanelIds: &oldToNewPanelIds
             )
         }
@@ -250,9 +245,6 @@ extension Workspace {
                 source: entry.source,
                 timestamp: Date(timeIntervalSince1970: entry.timestamp)
             )
-        }
-        if isDefaultFreestyleSSHDRemoteWorkspace {
-            clearProxyOnlyRemoteSidebarArtifacts()
         }
         progress = snapshot.progress.map { SidebarProgressState(value: $0.value, label: $0.label) }
         gitBranch = snapshot.gitBranch.map { SidebarGitBranchState(branch: $0.branch, isDirty: $0.isDirty) }
@@ -519,6 +511,11 @@ extension Workspace {
                 : nil
             let agentWasRunning: Bool? = {
                 guard effectiveRestorableAgent != nil else { return nil }
+                // An unanswered Resume offer stays an agent the user has not
+                // given up on, whatever the idle shell under it reports.
+                if terminalPanel.agentResumeOffer != nil || terminalPanel.hibernationAwaitsExplicitResume {
+                    return true
+                }
                 switch panelShellActivityStates[panelId] {
                 case .some(.commandRunning):
                     return true
@@ -544,13 +541,17 @@ extension Workspace {
                 // surface renderer mutex (#6381).
                 fallbackNeedsConfirmClose: terminalPanel.surface.snapshotNeedsConfirmClose()
             )
-            let shouldPersistScrollback = sessionRestorePolicy.shouldPersistSessionScrollback(
-                closeConfirmationRequired: closeConfirmationRequired
-            ) && sessionRestorePolicy.shouldReplaySessionScrollback(
+            let replaysSessionScrollback = sessionRestorePolicy.shouldReplaySessionScrollback(
                 hasRestorableAgent: effectiveRestorableAgent != nil,
                 tmuxStartCommand: restorableTmuxStartCommand,
                 hasResumeStartupWork: resumeStartupInput != nil
             )
+            let shouldPersistScrollback = sessionRestorePolicy.shouldPersistSessionScrollback(
+                closeConfirmationRequired: closeConfirmationRequired
+            ) && replaysSessionScrollback
+            // Output captured while this terminal sat at its prompt; agent and
+            // tmux terminals are never replayed, so their captures are not saved.
+            let liveCapture = replaysSessionScrollback ? liveSessionScrollbackByPanelId[panelId] : nil
 #if DEBUG
             let allowDebugFallbackScrollback = debugSessionSnapshotScrollbackFallbackPanelIds.contains(panelId)
 #else
@@ -568,7 +569,9 @@ extension Workspace {
                 panelId: panelId,
                 capturedScrollback: capturedScrollback,
                 includeScrollback: includeScrollback,
-                allowFallbackScrollback: shouldPersistScrollback || allowDebugFallbackScrollback || hasRestoredScrollbackFallback
+                allowFallbackScrollback: shouldPersistScrollback || allowDebugFallbackScrollback ||
+                    hasRestoredScrollbackFallback || liveCapture != nil,
+                liveCapture: liveCapture
             )
             terminalSnapshot = SessionTerminalPanelSnapshot(
                 workingDirectory: directory,
@@ -815,8 +818,7 @@ extension Workspace {
         guard let panelId = createPanel(
             from: entry.snapshot,
             inPane: pane,
-            snapshotWorkspaceId: nil,
-            shouldRestoreSingleDefaultCloudTerminal: false
+            snapshotWorkspaceId: nil
         ) else { return nil }
 
         let maxIndex = max(0, bonsplitController.tabs(inPane: pane).count - 1)
@@ -854,8 +856,7 @@ extension Workspace {
         guard let panelId = createPanel(
             from: entry.snapshot,
             inPane: pane,
-            snapshotWorkspaceId: nil,
-            shouldRestoreSingleDefaultCloudTerminal: false
+            snapshotWorkspaceId: nil
         ) else {
             _ = closePanel(placeholderPanel.id, force: true)
             return nil
@@ -1048,13 +1049,71 @@ extension Workspace {
         )
     }
 
+    /// Captures a prompt-idle terminal's output into
+    /// `liveSessionScrollbackByPanelId`. Returns whether a capture was stored.
+    @discardableResult
+    func captureSessionScrollbackNow(panelId: UUID) -> Bool {
+        pendingSessionScrollbackCaptures.removeValue(forKey: panelId)?.cancel()
+        guard panelShellActivityStates[panelId] == .promptIdle,
+              let terminalPanel = terminalPanel(for: panelId),
+              !terminalPanel.isAgentHibernated else {
+            return false
+        }
+        guard let output = SessionPersistencePolicy.truncatedScrollback(sessionScrollbackReader(terminalPanel)) else {
+            sessionScrollbackLogger.notice(
+                "capture.empty workspace=\(self.id.uuidString.prefix(5), privacy: .public) panel=\(panelId.uuidString.prefix(5), privacy: .public)"
+            )
+            return false
+        }
+        guard liveSessionScrollbackByPanelId[panelId] != output else { return true }
+        liveSessionScrollbackByPanelId[panelId] = output
+        sessionScrollbackCaptureGeneration &+= 1
+        return true
+    }
+
+    /// Captures the terminal's output once it has sat at its prompt for
+    /// `sessionScrollbackCaptureDelay`; a newer prompt or a new command
+    /// replaces or cancels the pending capture.
+    func scheduleSessionScrollbackCapture(panelId: UUID) {
+        pendingSessionScrollbackCaptures.removeValue(forKey: panelId)?.cancel()
+        let delay = sessionScrollbackCaptureDelay
+        pendingSessionScrollbackCaptures[panelId] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            self.pendingSessionScrollbackCaptures.removeValue(forKey: panelId)
+            self.captureSessionScrollbackNow(panelId: panelId)
+        }
+    }
+
+    func discardSessionScrollbackCapture(panelId: UUID) {
+        pendingSessionScrollbackCaptures.removeValue(forKey: panelId)?.cancel()
+        liveSessionScrollbackByPanelId.removeValue(forKey: panelId)
+    }
+
+    func discardAllSessionScrollbackCaptures() {
+        pendingSessionScrollbackCaptures.values.forEach { $0.cancel() }
+        pendingSessionScrollbackCaptures.removeAll(keepingCapacity: false)
+        liveSessionScrollbackByPanelId.removeAll(keepingCapacity: false)
+    }
+
     private func terminalSnapshotScrollback(
         panelId: UUID,
         capturedScrollback: String?,
         includeScrollback: Bool,
-        allowFallbackScrollback: Bool = true
+        allowFallbackScrollback: Bool = true,
+        liveCapture: String? = nil
     ) -> String? {
-        guard includeScrollback else { return nil }
+        // Saves without a fresh read (the 8-second autosave, the save right
+        // after a restore) still write the latest output cmux knows: the last
+        // prompt-idle capture, else what this terminal was restored with.
+        // Writing nil here meant any exit but a normal quit lost all output.
+        guard includeScrollback else {
+            return sessionRestorePolicy.resolvedSnapshotTerminalScrollback(
+                capturedScrollback: nil,
+                fallbackScrollback: liveCapture ?? restoredTerminalScrollbackByPanelId[panelId],
+                allowFallbackScrollback: allowFallbackScrollback
+            )
+        }
 #if DEBUG
         let debugFallback = debugSessionSnapshotScrollbackFallbackPanelIds.contains(panelId)
             ? debugSessionSnapshotSyntheticScrollbackByPanelId[panelId]
@@ -1063,7 +1122,7 @@ extension Workspace {
         let debugFallback: String? = nil
 #endif
         let fallback = allowFallbackScrollback
-            ? (debugFallback ?? restoredTerminalScrollbackByPanelId[panelId])
+            ? (debugFallback ?? liveCapture ?? restoredTerminalScrollbackByPanelId[panelId])
             : nil
         let resolved = sessionRestorePolicy.resolvedSnapshotTerminalScrollback(
             capturedScrollback: capturedScrollback,
@@ -1170,7 +1229,6 @@ extension Workspace {
         snapshot: SessionPaneLayoutSnapshot,
         panelSnapshotsById: [UUID: SessionPanelSnapshot],
         snapshotWorkspaceId: UUID?,
-        shouldRestoreSingleDefaultCloudTerminal: Bool,
         oldToNewPanelIds: inout [UUID: UUID]
     ) {
         let existingPanelIds = bonsplitController
@@ -1185,8 +1243,7 @@ extension Workspace {
             guard let createdPanelId = createPanel(
                 from: panelSnapshot,
                 inPane: paneId,
-                snapshotWorkspaceId: snapshotWorkspaceId,
-                shouldRestoreSingleDefaultCloudTerminal: shouldRestoreSingleDefaultCloudTerminal
+                snapshotWorkspaceId: snapshotWorkspaceId
             ) else { continue }
             createdPanelIds.append(createdPanelId)
             oldToNewPanelIds[oldPanelId] = createdPanelId
@@ -1273,8 +1330,7 @@ extension Workspace {
     private func createPanel(
         from snapshot: SessionPanelSnapshot,
         inPane paneId: PaneID,
-        snapshotWorkspaceId: UUID?,
-        shouldRestoreSingleDefaultCloudTerminal: Bool
+        snapshotWorkspaceId: UUID?
     ) -> UUID? {
         let restoresUntrustedSavedDirectory = snapshot.directoryIsTrustedRemoteReport != true &&
             (snapshot.directoryRequiresRemoteTrust == true ||
@@ -1310,7 +1366,10 @@ extension Workspace {
             // activity saves as an explicit fail-open true), so nil only survives in files
             // from before the field existed; those fail open too.
             let agentWasRunningAtQuit = snapshot.terminal?.wasAgentRunning ?? true
-            let shouldAutoResumeAgent = autoResumeAgentSessions && agentWasRunningAtQuit
+            let asksBeforeResumingAgent = AgentSessionAutoResumeSettings.asksBeforeResuming(
+                defaults: agentSessionAutoResumeDefaults
+            )
+            let shouldAutoResumeAgent = autoResumeAgentSessions && !asksBeforeResumingAgent && agentWasRunningAtQuit
             let resumeBindingForStartup =
                 restoredHibernation != nil ||
                 (resumeBinding?.isProcessDetected == true && resumeBinding?.autoResume != true)
@@ -1325,7 +1384,7 @@ extension Workspace {
             let remoteStartupCommand = remoteTerminalStartupCommand()
             let restoresRemoteWorkspaceTerminalSnapshot =
                 remoteStartupCommand != nil &&
-                (snapshot.terminal?.isRemoteTerminal != false || shouldRestoreSingleDefaultCloudTerminal)
+                snapshot.terminal?.isRemoteTerminal != false
             let restoredBindingLaunch: SurfaceResumeStartupLaunch? = if restoresRemoteWorkspaceTerminalSnapshot {
                 effectiveResumeBindingForStartup?.remoteStartupInputWithLauncherScript(allowLauncherScript: false)
                     .map(SurfaceResumeStartupLaunch.input)
@@ -1388,9 +1447,6 @@ extension Workspace {
                 hasResumeStartupWork: restoredBindingLaunch != nil || restoredAgentResumeLaunch != nil
             )
             let restoredRemotePTYSessionID: String? = {
-                guard !isDefaultFreestyleSSHDRemoteWorkspace else {
-                    return nil
-                }
                 guard remoteConfiguration?.preserveAfterTerminalExit == true,
                       remoteConfiguration?.persistentDaemonSlot != nil else {
                     return nil
@@ -1423,8 +1479,7 @@ extension Workspace {
             let suppressWorkspaceRemoteStartupCommand =
                 remoteConfiguration != nil &&
                 snapshot.terminal?.isRemoteTerminal == false &&
-                restoredRemotePTYAttachCommand == nil &&
-                !isDefaultFreestyleSSHDRemoteWorkspace
+                restoredRemotePTYAttachCommand == nil
             let effectiveRemoteStartupCommand = suppressWorkspaceRemoteStartupCommand ? nil : remoteStartupCommand
             let localWorkingDirectory = effectiveRemoteStartupCommand == nil &&
                 restoredRemotePTYAttachCommand == nil &&
@@ -1575,6 +1630,11 @@ extension Workspace {
                         lastActivityAt: Date(timeIntervalSince1970: restoredHibernation.lastActivityAt),
                         hibernatedAt: Date(timeIntervalSince1970: restoredHibernation.hibernatedAt)
                     )
+                    terminalPanel.hibernationAwaitsExplicitResume = asksBeforeResumingAgent
+                } else if asksBeforeResumingAgent,
+                          agentWasRunningAtQuit,
+                          restorableAgent.resumeCommand != nil {
+                    terminalPanel.agentResumeOffer = restorableAgent
                 }
             } else {
                 seedSessionRestoredAgentState(
@@ -1929,6 +1989,8 @@ extension Workspace {
 /// Lifted to `CmuxBrowser.ClosedBrowserPanelRestoreSnapshot` (Workspace
 /// decomposition, Wave 3). This typealias keeps call sites byte-identical.
 typealias ClosedBrowserPanelRestoreSnapshot = CmuxBrowser.ClosedBrowserPanelRestoreSnapshot
+
+nonisolated private let sessionScrollbackLogger = Logger(subsystem: "com.cmuxterm.app", category: "session")
 
 /// Workspace represents a sidebar tab.
 /// Each workspace contains one BonsplitController that manages split panes and nested surfaces.
@@ -2356,6 +2418,24 @@ final class Workspace: Identifiable, ObservableObject {
     let sidebarAgentRuntimeObservation = WorkspaceSidebarAgentRuntimeObservationModel()
     let sidebarProcessTitleObservation: WorkspaceSidebarProcessTitleObservationModel
     var restoredTerminalScrollbackByPanelId: [UUID: String] = [:]
+    /// Output captured from terminals sitting at a prompt while cmux runs,
+    /// so the periodic autosave keeps it and any kind of exit (crash, force
+    /// quit, power loss) can restore it. Not `@Published`: no view reads it.
+    var liveSessionScrollbackByPanelId: [UUID: String] = [:]
+    /// Bumped on every stored capture so the autosave fingerprint changes.
+    var sessionScrollbackCaptureGeneration = 0
+    var pendingSessionScrollbackCaptures: [UUID: Task<Void, Never>] = [:]
+    /// How long a terminal must stay at its prompt before its output is
+    /// captured; coalesces bursts of short commands into one read.
+    var sessionScrollbackCaptureDelay: Duration = .seconds(2)
+    /// Reads a terminal's text for a capture. Tests substitute a fake.
+    var sessionScrollbackReader: @MainActor (TerminalPanel) -> String? = { terminalPanel in
+        TerminalController.shared.readTerminalTextForSnapshot(
+            terminalPanel: terminalPanel,
+            includeScrollback: true,
+            lineLimit: SessionPersistencePolicy.maxScrollbackLinesPerTerminal
+        )
+    }
 #if DEBUG
     var debugSessionSnapshotScrollbackFallbackPanelIds: Set<UUID> = []
     var debugSessionSnapshotSyntheticScrollbackByPanelId: [UUID: String] = [:]
@@ -2446,10 +2526,6 @@ final class Workspace: Identifiable, ObservableObject {
             || lowered.contains("daemon transport")
     }
 
-    private static func isProxyOnlyRemoteLogEntry(_ entry: SidebarLogEntry) -> Bool {
-        entry.source == "remote-proxy" || isProxyOnlyRemoteError(entry.message)
-    }
-
     private var hasRemoteTerminalStartupCommand: Bool {
         remoteConfiguration?.terminalStartupCommand?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
     }
@@ -2464,23 +2540,9 @@ final class Workspace: Identifiable, ObservableObject {
             && activeRemoteTerminalSessionCount > 0
     }
 
-    private var suppressesProxyOnlySidebarErrorWhileSSHTerminalIsAlive: Bool {
-        isDefaultFreestyleSSHDRemoteWorkspace && preservesProxyFailureWhileSSHTerminalIsAlive
-    }
-
-    private var suppressesProxyOnlySidebarErrorForDefaultCloud: Bool {
-        isDefaultFreestyleSSHDRemoteWorkspace
-    }
-
     private var hasProxyOnlyRemoteSidebarError: Bool {
         guard let entry = statusEntries[Self.remoteErrorStatusKey]?.value else { return false }
         return entry.lowercased().contains("remote proxy unavailable")
-    }
-
-    private func clearProxyOnlyRemoteSidebarArtifacts() {
-        statusEntries.removeValue(forKey: Self.remoteErrorStatusKey)
-        logEntries.removeAll(where: Self.isProxyOnlyRemoteLogEntry)
-        remoteLastErrorFingerprint = nil
     }
 
     private func remoteNotificationCooldownKey(target: String) -> String? {
@@ -3542,6 +3604,14 @@ final class Workspace: Identifiable, ObservableObject {
             guard let self, let terminalPanel else { return false }
             return self.resumeAgentHibernation(panelId: terminalPanel.id, focus: focus)
         }
+        terminalPanel.onAcceptAgentResumeOffer = { [weak self, weak terminalPanel] in
+            guard let self, let terminalPanel else { return }
+            self.acceptAgentResumeOffer(panelId: terminalPanel.id)
+        }
+        terminalPanel.onDismissAgentResumeOffer = { [weak self, weak terminalPanel] in
+            guard let self, let terminalPanel else { return }
+            self.dismissAgentResumeOffer(panelId: terminalPanel.id)
+        }
     }
 
     private func configureBrowserPanel(_ browserPanel: BrowserPanel) {
@@ -4518,6 +4588,11 @@ final class Workspace: Identifiable, ObservableObject {
             updateBindingOnlyRestoredAgentResumeState(panelId: panelId, shellState: state)
         }
         if state == .promptIdle { _ = clearStaleAgentPIDs(panelId: panelId, refreshPorts: true) }
+        if state == .promptIdle {
+            scheduleSessionScrollbackCapture(panelId: panelId)
+        } else {
+            pendingSessionScrollbackCaptures.removeValue(forKey: panelId)?.cancel()
+        }
 #if DEBUG
         cmuxDebugLog(
             "surface.shellState workspace=\(id.uuidString.prefix(5)) " +
@@ -4570,13 +4645,20 @@ final class Workspace: Identifiable, ObservableObject {
         if !keys.isEmpty {
             refreshTrackedAgentPorts()
         }
+        // A terminal still offering its restored agent keeps waiting for an
+        // explicit Resume once hibernated; otherwise showing the pane would
+        // wake the card and start the agent nobody asked for.
+        let awaitsExplicitResume = terminalPanel.agentResumeOffer != nil
+        terminalPanel.agentResumeOffer = nil
         terminalPanel.enterAgentHibernation(agent: agent, lastActivityAt: lastActivityAt)
+        terminalPanel.hibernationAwaitsExplicitResume = awaitsExplicitResume
     }
 
     @discardableResult
-    func resumeAgentHibernation(panelId: UUID, focus: Bool) -> Bool {
+    func resumeAgentHibernation(panelId: UUID, focus: Bool, explicit: Bool = false) -> Bool {
         guard let terminalPanel = panels[panelId] as? TerminalPanel,
-              terminalPanel.isAgentHibernated else {
+              terminalPanel.isAgentHibernated,
+              explicit || !terminalPanel.hibernationAwaitsExplicitResume else {
             return false
         }
         let preparation = terminalPanel.prepareAgentHibernationResume()
@@ -5343,7 +5425,15 @@ final class Workspace: Identifiable, ObservableObject {
         var didRespawnTerminal = false
         let reconnectingSurfaceId: UUID?
         if let surfaceId {
-            guard panels[surfaceId] is TerminalPanel else { return false }
+            // Only a surface this workspace tracks as remote (live, disconnected
+            // placeholder, or awaiting a child-exit retry) may reconnect; an
+            // unrelated local terminal must not be turned into a remote session.
+            guard panels[surfaceId] is TerminalPanel,
+                  activeRemoteTerminalSurfaceIds.contains(surfaceId) ||
+                  remoteDisconnectPlaceholderPanelIds.contains(surfaceId) ||
+                  pendingRemoteTerminalChildExitSurfaceIds.contains(surfaceId) else {
+                return false
+            }
             reconnectingSurfaceId = surfaceId
         } else {
             reconnectingSurfaceId = remoteReconnectTerminalSurfaceId(requestedSurfaceId: nil)
@@ -5352,7 +5442,6 @@ final class Workspace: Identifiable, ObservableObject {
            !startupCommand.isEmpty,
            let reconnectingSurfaceId {
             let shouldRespawnSurface =
-                isDefaultFreestyleSSHDRemoteWorkspace ||
                 surfaceId != nil ||
                 remoteDisconnectPlaceholderPanelIds.contains(reconnectingSurfaceId) ||
                 pendingRemoteTerminalChildExitSurfaceIds.contains(reconnectingSurfaceId) ||
@@ -5517,7 +5606,7 @@ final class Workspace: Identifiable, ObservableObject {
         }
     }
 
-    private func trackRemoteTerminalSurface(_ panelId: UUID, preserveTrustedRemoteDirectory: Bool = false) {
+    func trackRemoteTerminalSurface(_ panelId: UUID, preserveTrustedRemoteDirectory: Bool = false) {
         let previousPresentedDirectory = presentedCurrentDirectory
         let existingDirectory = panelDirectories[panelId]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let removedTrustedDirectory: Bool
@@ -5542,9 +5631,6 @@ final class Workspace: Identifiable, ObservableObject {
             return
         }
         activeRemoteTerminalSessionCount = activeRemoteTerminalSurfaceIds.count
-        if suppressesProxyOnlySidebarErrorWhileSSHTerminalIsAlive {
-            clearProxyOnlyRemoteSidebarArtifacts()
-        }
         _ = applyPendingRemoteSurfacePWDIfNeeded(to: panelId)
         applyPendingRemoteSurfaceTTYIfNeeded(to: panelId)
         _ = applyPendingRemoteSurfacePortKickIfNeeded(to: panelId)
@@ -5936,10 +6022,6 @@ final class Workspace: Identifiable, ObservableObject {
         )
     }
 
-    private var isDefaultFreestyleSSHDRemoteWorkspace: Bool {
-        defaultFreestyleSSHDVMID(from: remoteConfiguration) != nil
-    }
-
     var isManagedCloudVMWorkspace: Bool {
         guard let managedCloudVMID = remoteConfiguration?.managedCloudVMID?
             .trimmingCharacters(in: .whitespacesAndNewlines) else {
@@ -5967,93 +6049,10 @@ final class Workspace: Identifiable, ObservableObject {
         }
     }
 
-    private func defaultFreestyleSSHDTerminalStartupCommand(vmID: String) -> String {
-        let lines = [
-            "cmux_freestyle_cli=\"${CMUX_BUNDLED_CLI_PATH:-}\"",
-            "if [ -z \"$cmux_freestyle_cli\" ] || [ ! -x \"$cmux_freestyle_cli\" ]; then cmux_freestyle_cli=\"$(command -v cmux 2>/dev/null || true)\"; fi",
-            "if [ -z \"$cmux_freestyle_cli\" ]; then printf '%s\\n' '[cmux] bundled CLI not found for Cloud VM SSH attach.' >&2; exit 127; fi",
-            "CMUX_SSH_RECONNECT_LIMIT=\"${CMUX_SSH_RECONNECT_LIMIT:-86400}\"",
-            "CMUX_SSH_RECONNECT_DELAY_SECONDS=\"${CMUX_SSH_RECONNECT_DELAY_SECONDS:-2}\"",
-            "CMUX_DEFAULT_FREESTYLE_ATTACH_RETRY_LIMIT=\"${CMUX_DEFAULT_FREESTYLE_ATTACH_RETRY_LIMIT:-$CMUX_SSH_RECONNECT_LIMIT}\"",
-            "CMUX_DEFAULT_FREESTYLE_ATTACH_RETRY_DELAY_SECONDS=\"${CMUX_DEFAULT_FREESTYLE_ATTACH_RETRY_DELAY_SECONDS:-$CMUX_SSH_RECONNECT_DELAY_SECONDS}\"",
-            "export CMUX_SSH_RECONNECT_LIMIT CMUX_SSH_RECONNECT_DELAY_SECONDS",
-            "export CMUX_DEFAULT_FREESTYLE_ATTACH_RETRY_LIMIT CMUX_DEFAULT_FREESTYLE_ATTACH_RETRY_DELAY_SECONDS",
-            "cmux_freestyle_attach() {",
-            "  if [ -n \"${CMUX_SOCKET_PATH:-}\" ]; then",
-            "    if [ -n \"${CMUX_REMOTE_PTY_SESSION_ID:-}\" ]; then",
-            "      \"$cmux_freestyle_cli\" --socket \"$CMUX_SOCKET_PATH\" vm-pty-attach --id \(Self.shellQuote(vmID)) --default-freestyle-sshd --session \"$CMUX_REMOTE_PTY_SESSION_ID\"",
-            "    else",
-            "      \"$cmux_freestyle_cli\" --socket \"$CMUX_SOCKET_PATH\" vm-pty-attach --id \(Self.shellQuote(vmID)) --default-freestyle-sshd",
-            "    fi",
-            "  else",
-            "    if [ -n \"${CMUX_REMOTE_PTY_SESSION_ID:-}\" ]; then",
-            "      \"$cmux_freestyle_cli\" vm-pty-attach --id \(Self.shellQuote(vmID)) --default-freestyle-sshd --session \"$CMUX_REMOTE_PTY_SESSION_ID\"",
-            "    else",
-            "      \"$cmux_freestyle_cli\" vm-pty-attach --id \(Self.shellQuote(vmID)) --default-freestyle-sshd",
-            "    fi",
-            "  fi",
-            "}",
-            "cmux_freestyle_retry=0",
-            "while :; do",
-            "  if [ \"$cmux_freestyle_retry\" -gt 0 ]; then",
-            "    export CMUX_CLOUD_RECONNECT_ATTEMPT=\"$cmux_freestyle_retry\"",
-            "  else",
-            "    unset CMUX_CLOUD_RECONNECT_ATTEMPT",
-            "  fi",
-            "  cmux_freestyle_attach",
-            "  cmux_freestyle_status=$?",
-            "  case \"$cmux_freestyle_status\" in 254|255) ;; *) exit \"$cmux_freestyle_status\" ;; esac",
-            "  if [ \"$cmux_freestyle_retry\" -ge \"$CMUX_SSH_RECONNECT_LIMIT\" ]; then exit \"$cmux_freestyle_status\"; fi",
-            "  cmux_freestyle_retry=$((cmux_freestyle_retry + 1))",
-            "  sleep \"$CMUX_SSH_RECONNECT_DELAY_SECONDS\"",
-            "done",
-        ]
-        return "/bin/sh -c \(Self.shellQuote(lines.joined(separator: "\n")))"
-    }
-
-    private static func shellQuote(_ value: String) -> String {
-        let safePattern = "^[A-Za-z0-9_@%+=:,./-]+$"
-        if value.range(of: safePattern, options: .regularExpression) != nil {
-            return value
-        }
-        return "'" + value.replacingOccurrences(of: "'", with: "'\"'\"'") + "'"
-    }
-
     private func effectiveRemoteTerminalStartupCommand(from configuration: WorkspaceRemoteConfiguration?) -> String? {
-        guard let configuration else { return nil }
-        if let vmID = defaultFreestyleSSHDVMID(from: configuration) {
-            let command = configuration.terminalStartupCommand?
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if command?.contains("vm-pty-attach") == true,
-               command?.contains("--default-freestyle-sshd") == true {
-                return command
-            }
-            return defaultFreestyleSSHDTerminalStartupCommand(vmID: vmID)
-        }
-        let command = configuration.terminalStartupCommand?
+        let command = configuration?.terminalStartupCommand?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return command?.isEmpty == false ? command : nil
-    }
-
-    private func defaultFreestyleSSHDVMID(from configuration: WorkspaceRemoteConfiguration?) -> String? {
-        guard let configuration,
-              configuration.skipDaemonBootstrap else {
-            return nil
-        }
-        if configuration.persistentDaemonSlot == "cmux-default-freestyle-sshd-v1",
-           let vmID = configuration.managedCloudVMID {
-            return vmID
-        }
-        let destination = configuration.destination.trimmingCharacters(in: .whitespacesAndNewlines)
-        let suffix = "+cmux@vm-ssh.freestyle.sh"
-        guard destination.hasSuffix(suffix) else {
-            return nil
-        }
-        let vmID = String(destination.dropLast(suffix.count))
-        guard vmID.range(of: #"^[A-Za-z0-9._-]+$"#, options: .regularExpression) != nil else {
-            return nil
-        }
-        return vmID
     }
 
     func discardRemotePTYSessionID(panelId: UUID) {
@@ -6112,7 +6111,11 @@ final class Workspace: Identifiable, ObservableObject {
             activeRemoteTerminalSessionCount = activeRemoteTerminalSurfaceIds.count
         }
         syncRemotePortScanTTYs()
-        disconnectRemoteConnectionAfterTerminalExit()
+        // A failed attach in one pane must not tear down sibling panes that still
+        // hold live remote sessions (same rule as markRemoteTerminalSessionEnded).
+        if activeRemoteTerminalSurfaceIds.isEmpty {
+            disconnectRemoteConnectionAfterTerminalExit()
+        }
         applyBrowserRemoteWorkspaceStatusToPanels()
         notifyPresentedCurrentDirectoryChanged(from: previousPresentedDirectory, force: removedTrustedDirectory)
     }
@@ -6413,15 +6416,10 @@ final class Workspace: Identifiable, ObservableObject {
         let proxyOnlyError = trimmedDetail.map(Self.isProxyOnlyRemoteError) ?? false
         let preserveConnectedStateForRetry =
             (state == .connecting || state == .reconnecting) &&
-                (suppressesProxyOnlySidebarErrorForDefaultCloud || preservesProxyFailureWhileSSHTerminalIsAlive) && // #6409 default cloud; otherwise live non-persistent SSH only (#7366/#7823)
+                preservesProxyFailureWhileSSHTerminalIsAlive && // live non-persistent SSH only (#7366/#7823)
                 hasProxyOnlyRemoteSidebarError
-        let suppressProxyOnlySidebarError =
-            suppressesProxyOnlySidebarErrorForDefaultCloud &&
-                (proxyOnlyError || hasProxyOnlyRemoteSidebarError)
         let effectiveState: WorkspaceRemoteConnectionState
-        if state == .error && proxyOnlyError && suppressesProxyOnlySidebarErrorForDefaultCloud {
-            effectiveState = .connected
-        } else if state == .error && proxyOnlyError && preservesProxyFailureWhileSSHTerminalIsAlive { // live non-persistent SSH terminal only (#6409 vs #7366/#7823)
+        if state == .error && proxyOnlyError && preservesProxyFailureWhileSSHTerminalIsAlive { // live non-persistent SSH terminal only (#7366/#7823)
             effectiveState = .connected
         } else if preserveConnectedStateForRetry {
             effectiveState = .connected
@@ -6432,13 +6430,6 @@ final class Workspace: Identifiable, ObservableObject {
         remoteConnectionState = effectiveState
         remoteConnectionDetail = detail
         applyBrowserRemoteWorkspaceStatusToPanels()
-
-        if suppressProxyOnlySidebarError {
-            clearProxyOnlyRemoteSidebarArtifacts()
-            if proxyOnlyError || state == .connecting || state == .reconnecting {
-                return
-            }
-        }
 
         if state == .suspended {
             let entryDetail = trimmedDetail ?? ""
@@ -6896,7 +6887,14 @@ final class Workspace: Identifiable, ObservableObject {
             // ghostty_surface_inherited_config or cmuxCurrentSurfaceFontSizePoints
             // is still reading through the pointer.
             let surface = terminalPanel.surface
-            guard let sourceSurface = surface.surface else { continue }
+            // `liveSurfaceForGhosttyAccess` rather than `surface.surface`: a non-nil
+            // wrapper pointer is not proof the native surface is alive, and reading
+            // through a freed one blocks forever on Ghostty's corrupted surface lock.
+            // It quarantines a pointer the registry no longer owns, so a stale
+            // candidate is skipped exactly like a torn-down one.
+            guard let sourceSurface = surface.liveSurfaceForGhosttyAccess(
+                reason: "inheritedTerminalConfig"
+            ) else { continue }
             var config = cmuxInheritedSurfaceConfig(
                 sourceSurface: sourceSurface,
                 context: GHOSTTY_SURFACE_CONTEXT_SPLIT
@@ -7948,9 +7946,13 @@ final class Workspace: Identifiable, ObservableObject {
         setPreferredBrowserProfileID(browserPanel.profileID)
 
         // Keyboard/browser-open paths want "new tab at end" regardless of global new-tab placement.
+        // `reorderTab` takes a bonsplit insertion gap, not a final position, so the end of
+        // the strip is `count`, not `count - 1`. The old value asked for the gap in front of
+        // the last tab, which left the browser one slot short. It looked correct whenever
+        // exactly one tab followed the insertion point, because then the two agree.
         if insertAtEnd {
-            let targetIndex = max(0, bonsplitController.tabs(inPane: paneId).count - 1)
-            _ = bonsplitController.reorderTab(newTabId, toIndex: targetIndex)
+            let endInsertionGap = bonsplitController.tabs(inPane: paneId).count
+            _ = bonsplitController.reorderTab(newTabId, toIndex: endInsertionGap)
         }
         publishCmuxSurfaceCreated(browserPanel.id, paneId: paneId, kind: "browser", origin: "browser_tab", focused: shouldFocusNewTab)
 
@@ -8533,6 +8535,7 @@ final class Workspace: Identifiable, ObservableObject {
         recomputeListeningPorts()
         clearRemoteConfigurationIfWorkspaceBecameLocal()
         restoredTerminalScrollbackByPanelId.removeAll(keepingCapacity: false)
+        discardAllSessionScrollbackCaptures()
 #if DEBUG
         debugSessionSnapshotScrollbackFallbackPanelIds.removeAll(keepingCapacity: false)
         debugSessionSnapshotSyntheticScrollbackByPanelId.removeAll(keepingCapacity: false)
@@ -11062,7 +11065,8 @@ final class Workspace: Identifiable, ObservableObject {
         if let forkedPanel,
            remoteStartupCommand != nil,
            let workingDirectory {
-            updatePanelDirectory(panelId: forkedPanel.id, directory: workingDirectory)
+            // The fork pane is tracked as remote, where the local OSC 7 path is rejected.
+            updateRemotePanelDirectoryWithMetadata(panelId: forkedPanel.id, directory: workingDirectory)
         }
         if forkedPanel == nil, let zoomedPaneId {
             _ = bonsplitController.togglePaneZoom(inPane: zoomedPaneId)
@@ -11408,13 +11412,18 @@ extension Workspace: BonsplitDelegate {
         }
     }
 
-    /// Hide browser portals for tabs that are no longer selected in the given pane.
+    /// Hide browser portals for tabs that are no longer selected in the given pane, and
+    /// show the selected tab's browser again if an earlier deselect in this same
+    /// main-loop turn hid it (SwiftUI would not re-render it to undo that hide).
     private func hideBrowserPortalsForDeselectedTabs(inPane pane: PaneID, selectedTabId: TabID) {
         for tab in bonsplitController.tabs(inPane: pane) {
-            guard tab.id != selectedTabId else { continue }
             guard let panelId = panelIdFromSurfaceId(tab.id),
                   let browserPanel = panels[panelId] as? BrowserPanel else { continue }
-            browserPanel.hideBrowserPortalView(source: "tabDeselected")
+            if tab.id == selectedTabId {
+                browserPanel.restoreBrowserPortalViewAfterTabReselect(source: "tabReselected")
+            } else {
+                browserPanel.hideBrowserPortalView(source: "tabDeselected", restorableOnReselect: true)
+            }
         }
     }
 

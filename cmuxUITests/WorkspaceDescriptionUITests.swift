@@ -37,12 +37,12 @@ final class WorkspaceDescriptionUITests: XCTestCase {
         prepareTerminalFocusedWorkspace(app)
 
         let description = "Cmd Shift E focus note \(String(UUID().uuidString.prefix(8)))"
-        app.typeKey("e", modifierFlags: [.command, .shift])
+        app.typeKey("e", modifierFlags: [.command, .option])
 
         let editor = requireDescriptionEditor(
             in: app,
             timeout: 5.0,
-            failureMessage: "Expected Cmd+Shift+E to open the workspace description editor while terminal is focused"
+            failureMessage: "Expected Cmd+Option+E to open the workspace description editor while terminal is focused"
         )
 
         app.typeText(description)
@@ -61,12 +61,12 @@ final class WorkspaceDescriptionUITests: XCTestCase {
         prepareTerminalFocusedWorkspace(app)
 
         let description = "Clicked description note \(String(UUID().uuidString.prefix(8)))"
-        app.typeKey("e", modifierFlags: [.command, .shift])
+        app.typeKey("e", modifierFlags: [.command, .option])
 
         let editor = requireDescriptionEditor(
             in: app,
             timeout: 5.0,
-            failureMessage: "Expected Cmd+Shift+E to open the workspace description editor while terminal is focused"
+            failureMessage: "Expected Cmd+Option+E to open the workspace description editor while terminal is focused"
         )
 
         clickDescriptionEditor(editor, in: app)
@@ -90,12 +90,12 @@ final class WorkspaceDescriptionUITests: XCTestCase {
         let secondLine = "Second line \(token)"
         let description = "\(firstLine)\n\(secondLine)"
 
-        app.typeKey("e", modifierFlags: [.command, .shift])
+        app.typeKey("e", modifierFlags: [.command, .option])
 
         let editor = requireDescriptionEditor(
             in: app,
             timeout: 5.0,
-            failureMessage: "Expected Cmd+Shift+E to open the workspace description editor before testing Shift+Enter"
+            failureMessage: "Expected Cmd+Option+E to open the workspace description editor before testing Shift+Enter"
         )
 
         app.typeText(firstLine)
@@ -127,12 +127,12 @@ final class WorkspaceDescriptionUITests: XCTestCase {
         let secondLine = "Sidebar second \(token)"
         let description = "\(firstLine)\n\(secondLine)"
 
-        app.typeKey("e", modifierFlags: [.command, .shift])
+        app.typeKey("e", modifierFlags: [.command, .option])
 
         let editor = requireDescriptionEditor(
             in: app,
             timeout: 5.0,
-            failureMessage: "Expected Cmd+Shift+E to open the workspace description editor in a simple workspace"
+            failureMessage: "Expected Cmd+Option+E to open the workspace description editor in a simple workspace"
         )
 
         app.typeText(firstLine)
@@ -218,12 +218,12 @@ final class WorkspaceDescriptionUITests: XCTestCase {
     }
 
     private func assertSavedDescription(_ description: String, in app: XCUIApplication) {
-        app.typeKey("e", modifierFlags: [.command, .shift])
+        app.typeKey("e", modifierFlags: [.command, .option])
 
         let editor = requireDescriptionEditor(
             in: app,
             timeout: 5.0,
-            failureMessage: "Expected Cmd+Shift+E to reopen the workspace description editor for verification"
+            failureMessage: "Expected Cmd+Option+E to reopen the workspace description editor for verification"
         )
 
         XCTAssertTrue(
@@ -273,11 +273,7 @@ final class WorkspaceDescriptionUITests: XCTestCase {
     }
 
     private func launchAndEnsureForeground(_ app: XCUIApplication, timeout: TimeInterval = 12.0) {
-        let options = XCTExpectedFailure.Options()
-        options.isStrict = false
-        XCTExpectFailure("App activation may fail on headless CI runners", options: options) {
-            app.launch()
-        }
+        app.launch()
 
         if app.state == .runningForeground { return }
         if app.state == .runningBackground { return }

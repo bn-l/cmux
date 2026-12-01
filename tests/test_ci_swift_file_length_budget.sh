@@ -341,8 +341,8 @@ if ! grep -Fq 'duplicate entry' "$TMP_DIR/duplicate.out"; then
 fi
 
 if ! git merge-tree --write-tree HEAD HEAD >/dev/null 2>&1; then
-  echo "Skipping speculative merge-tree budget tests: git merge-tree --write-tree is unsupported by this git."
-  exit 0
+  echo "FAIL: speculative merge-tree budget tests need git merge-tree --write-tree, which this git does not support."
+  exit 1
 fi
 
 RACE_FIXTURE="$TMP_DIR/race-repo"

@@ -7,7 +7,7 @@
 /// streams.
 ///
 /// ```swift
-/// let result = await runner.run(directory: ".", executable: "gh", arguments: ["auth", "token"], timeout: 5)
+/// let result = await runner.run(directory: ".", executable: "git", arguments: ["rev-parse", "HEAD"], timeout: 5)
 /// if result.executionError == nil, !result.timedOut, result.exitStatus == 0 {
 ///     print(result.stdout ?? "")
 /// }

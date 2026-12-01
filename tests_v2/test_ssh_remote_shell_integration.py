@@ -491,11 +491,11 @@ def _wait_readable_terminal_text(client: cmux, surface_id: str, timeout: float =
 
 def main() -> int:
     if not _docker_available():
-        print("SKIP: docker is not available")
-        return 0
+        print("FAIL: docker is not available")
+        return 1
     if shutil.which("infocmp") is None:
-        print("SKIP: local infocmp is not available (required for ssh-terminfo)")
-        return 0
+        print("FAIL: local infocmp is not available (required for ssh-terminfo)")
+        return 1
 
     cli = _find_cli_binary()
     repo_root = Path(__file__).resolve().parents[1]
@@ -593,8 +593,8 @@ def main() -> int:
                     terminal_text = _wait_readable_terminal_text(client, surface_id, timeout=10.0)
                 except cmuxError as retry_exc:
                     if _is_terminal_surface_not_found(retry_exc):
-                        print("SKIP: terminal surface unavailable for shell integration assertions")
-                        return 0
+                        print("FAIL: terminal surface unavailable for shell integration assertions")
+                        return 1
                     raise
             _must(
                 "Reconstructed via infocmp" not in terminal_text,
@@ -610,8 +610,8 @@ def main() -> int:
                 terminfo_state = _read_probe_value(client, surface_id, "infocmp xterm-ghostty >/dev/null 2>&1")
             except cmuxError as exc:
                 if _is_terminal_surface_not_found(exc):
-                    print("SKIP: terminal surface unavailable for shell integration probes")
-                    return 0
+                    print("FAIL: terminal surface unavailable for shell integration probes")
+                    return 1
                 raise
             _must(terminfo_state in {"0", "1"}, f"unexpected terminfo probe exit status: {terminfo_state!r}")
             if terminfo_state == "0":
@@ -716,28 +716,32 @@ def main() -> int:
                 "up": "down",
                 "down": "up",
             }[resize_direction]
-            expected_sign_by_direction = {
-                resize_direction: +1,
-                opposite_direction: -1,
-            }
+            # pane.resize moves the border on the named side of the given pane, so the target
+            # pane can only grow through its shared border (`resize_direction`); a pane has no
+            # border on its outer side ("Pane has no adjacent border in direction ..."). The
+            # target shrinks when the neighbouring pane grows through the same border.
+            other_pane_ids = [pid for pid in pane_ids if pid != pane_id]
+            _must(len(other_pane_ids) == 1, f"expected exactly one neighbouring pane after cmd+d: {pane_ids}")
+            neighbour_pane_id = other_pane_ids[0]
 
-            resize_sequence = [resize_direction, opposite_direction] * 8
+            # (pane to resize, direction, expected sign of the target pane's extent change)
+            resize_sequence = [(pane_id, resize_direction, +1), (neighbour_pane_id, opposite_direction, -1)] * 8
             current_extent = _pane_extent(client, pane_id, resize_axis)
-            for index, direction in enumerate(resize_sequence, start=1):
+            for index, (resized_pane_id, direction, expected_sign) in enumerate(resize_sequence, start=1):
                 resize_result = client._call(
                     "pane.resize",
                     {
                         "workspace_id": workspace_id,
-                        "pane_id": pane_id,
+                        "pane_id": resized_pane_id,
                         "direction": direction,
                         "amount": 80,
                     },
                 ) or {}
                 _must(
-                    str(resize_result.get("pane_id") or "") == pane_id,
+                    str(resize_result.get("pane_id") or "") == resized_pane_id,
                     f"pane.resize response missing expected pane_id: {resize_result}",
                 )
-                if expected_sign_by_direction[direction] > 0:
+                if expected_sign > 0:
                     _wait_for(lambda: _pane_extent(client, pane_id, resize_axis) > current_extent + 1.0, timeout_s=5.0)
                 else:
                     _wait_for(lambda: _pane_extent(client, pane_id, resize_axis) < current_extent - 1.0, timeout_s=5.0)

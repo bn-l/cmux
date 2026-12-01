@@ -35,7 +35,6 @@ import time
 import errno
 import json
 import base64
-import glob
 import re
 from typing import Optional, List, Tuple, Union
 
@@ -45,13 +44,12 @@ class cmuxError(Exception):
     pass
 
 
-# The control socket, markers, and password live in the non-TCC cmux state
-# directory (~/.local/state/cmux), not Application Support, so the separately
-# signed cmux CLI can touch them without the macOS "access data from other apps"
-# prompt (https://github.com/manaflow-ai/cmux/issues/5146).
-_STATE_DIR = os.path.expanduser("~/.local/state/cmux")
-_STABLE_SOCKET_PATH = os.path.join(_STATE_DIR, "cmux.sock")
-_LEGACY_STABLE_SOCKET_PATH = "/tmp/cmux.sock"
+# Live-app tests only ever drive a tagged Debug instance ("cmux DEV <tag>.app",
+# built with ./scripts/reload.sh --tag <tag>), whose socket is
+# /tmp/cmux-debug-<tag>.sock. The client never falls back to the stable socket,
+# the ~/.local/state/cmux/*last-socket-path markers, or a scan of running sockets:
+# those resolve to the developer's own cmux, which a test must never drive.
+_TAGGED_DEBUG_SOCKET_RE = re.compile(r"/tmp/cmux-debug-[a-z0-9]+(?:-[a-z0-9]+)*\.sock")
 _STABLE_BUNDLE_ID = "com.cmuxterm.app"
 _NIGHTLY_BUNDLE_ID = "com.cmuxterm.app.nightly"
 _STAGING_BUNDLE_ID = "com.cmuxterm.app.staging"
@@ -103,131 +101,23 @@ def _default_bundle_id() -> str:
     return _DEFAULT_DEBUG_BUNDLE_ID
 
 
-def _socket_variant() -> Tuple[str, Optional[str]]:
-    bundle_id = _default_bundle_id()
-    if bundle_id == _NIGHTLY_BUNDLE_ID:
-        return ("nightly", None)
-    if bundle_id.startswith(f"{_NIGHTLY_BUNDLE_ID}."):
-        suffix = bundle_id.removeprefix(f"{_NIGHTLY_BUNDLE_ID}.")
-        return ("nightly", _sanitize_marker_slug(suffix))
-    if bundle_id == _STAGING_BUNDLE_ID:
-        return ("staging", None)
-    if bundle_id.startswith(f"{_STAGING_BUNDLE_ID}."):
-        suffix = bundle_id.removeprefix(f"{_STAGING_BUNDLE_ID}.")
-        return ("staging", _sanitize_marker_slug(suffix))
-    if bundle_id == _DEFAULT_DEBUG_BUNDLE_ID:
-        tag = os.environ.get("CMUX_TAG", "").strip()
-        return ("dev", _sanitize_marker_slug(tag) if tag else None)
-    if bundle_id.startswith(f"{_DEFAULT_DEBUG_BUNDLE_ID}."):
-        suffix = bundle_id.removeprefix(f"{_DEFAULT_DEBUG_BUNDLE_ID}.")
-        return ("dev", _sanitize_marker_slug(suffix))
-    return ("stable", None)
+def _is_tagged_debug_socket(path: Optional[str]) -> bool:
+    return bool(path) and _TAGGED_DEBUG_SOCKET_RE.fullmatch(path) is not None
 
 
-def _last_socket_path_files() -> List[str]:
-    variant, slug = _socket_variant()
-    marker = "last-socket-path"
-    tmp_marker = "/tmp/cmux-last-socket-path"
+def _default_socket_path() -> Optional[str]:
+    """The tagged Debug socket named by CMUX_SOCKET_PATH, else the one CMUX_TAG implies.
 
-    if variant == "nightly":
-        marker = f"nightly-{slug}-last-socket-path" if slug else "nightly-last-socket-path"
-        tmp_marker = f"/tmp/cmux-nightly-{slug}-last-socket-path" if slug else "/tmp/cmux-nightly-last-socket-path"
-    elif variant == "staging":
-        marker = f"staging-{slug}-last-socket-path" if slug else "staging-last-socket-path"
-        tmp_marker = f"/tmp/cmux-staging-{slug}-last-socket-path" if slug else "/tmp/cmux-staging-last-socket-path"
-    elif variant == "dev":
-        marker = f"dev-{slug}-last-socket-path" if slug else "dev-last-socket-path"
-        tmp_marker = f"/tmp/cmux-dev-{slug}-last-socket-path" if slug else "/tmp/cmux-dev-last-socket-path"
-
-    return [
-        os.path.join(_STATE_DIR, marker),
-        tmp_marker,
-    ]
-
-
-def _variant_socket_candidates() -> List[str]:
-    variant, slug = _socket_variant()
-    if variant == "nightly":
-        return [f"/tmp/cmux-nightly-{slug}.sock"] if slug else ["/tmp/cmux-nightly.sock"]
-    if variant == "staging":
-        return [f"/tmp/cmux-staging-{slug}.sock"] if slug else ["/tmp/cmux-staging.sock"]
-    if variant == "dev":
-        if slug:
-            return [f"/tmp/cmux-debug-{slug}.sock"]
-        return ["/tmp/cmux-debug.sock"]
-    return [_STABLE_SOCKET_PATH, _LEGACY_STABLE_SOCKET_PATH]
-
-
-def _read_last_socket_path() -> Optional[str]:
-    for marker_path in _last_socket_path_files():
-        try:
-            with open(marker_path, "r", encoding="utf-8") as f:
-                path = f.read().strip()
-            if path:
-                return path
-        except OSError:
-            continue
+    Any other CMUX_SOCKET_PATH (a cmux terminal exports the user's own socket) is
+    ignored, and with neither variable there is no default at all.
+    """
+    override = (os.environ.get("CMUX_SOCKET_PATH") or "").strip()
+    if _is_tagged_debug_socket(override):
+        return override
+    slug = _sanitize_marker_slug(os.environ.get("CMUX_TAG", ""))
+    if slug:
+        return f"/tmp/cmux-debug-{slug}.sock"
     return None
-
-
-def _can_connect(path: str, timeout: float = 0.15, retries: int = 4) -> bool:
-    # Best-effort check to avoid getting stuck on stale socket files.
-    for _ in range(max(1, retries)):
-        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        try:
-            s.settimeout(timeout)
-            s.connect(path)
-            return True
-        except OSError:
-            time.sleep(0.05)
-        finally:
-            try:
-                s.close()
-            except Exception:
-                pass
-    return False
-
-
-def _default_socket_path() -> str:
-    bundle_id = _default_bundle_id()
-
-    override = os.environ.get("CMUX_SOCKET_PATH")
-    if override:
-        variant, _ = _socket_variant()
-        stable_defaults = {_STABLE_SOCKET_PATH, _LEGACY_STABLE_SOCKET_PATH}
-        is_stale_stable_default = variant != "stable" and override in stable_defaults
-        # Treat stable defaults as implicit so old env values still migrate cleanly.
-        if not is_stale_stable_default:
-            if os.path.exists(override) and _can_connect(override):
-                return override
-            if not os.path.exists(override):
-                return override
-
-    last_socket = _read_last_socket_path()
-    if last_socket:
-        if os.path.exists(last_socket) and _can_connect(last_socket):
-            return last_socket
-
-    candidates = _variant_socket_candidates()
-    for path in candidates:
-        if os.path.exists(path) and _can_connect(path):
-            return path
-
-    if bundle_id == _DEFAULT_DEBUG_BUNDLE_ID:
-        tagged = glob.glob("/tmp/cmux-debug-*.sock")
-        tagged.extend(glob.glob(os.path.join(_STATE_DIR, "cmux*.sock")))
-        tagged = [
-            p for p in tagged
-            if os.path.exists(p)
-            and os.path.basename(p).startswith("cmux-debug-")
-        ]
-        if tagged:
-            tagged.sort(key=lambda p: os.path.getmtime(p), reverse=True)
-            for p in tagged:
-                if _can_connect(p, timeout=0.1, retries=2):
-                    return p
-
-    return candidates[0]
 
 
 class cmux:
@@ -237,7 +127,7 @@ class cmux:
     DEFAULT_BUNDLE_ID = _default_bundle_id()
 
     @staticmethod
-    def default_socket_path() -> str:
+    def default_socket_path() -> Optional[str]:
         return _default_socket_path()
 
     @staticmethod
@@ -246,7 +136,14 @@ class cmux:
 
     def __init__(self, socket_path: str = None):
         # Resolve at init time so imports don't "lock in" a stale path.
-        self.socket_path = socket_path or _default_socket_path()
+        resolved = socket_path or _default_socket_path()
+        if not _is_tagged_debug_socket(resolved):
+            raise cmuxError(
+                f"refusing to drive socket {resolved!r}: live-app tests only drive a tagged "
+                "Debug instance; set CMUX_SOCKET_PATH=/tmp/cmux-debug-<tag>.sock "
+                "(./scripts/reload.sh --tag <tag>)"
+            )
+        self.socket_path = resolved
         self._socket: Optional[socket.socket] = None
         self._recv_buffer: str = ""
 

@@ -40,9 +40,33 @@ class SettingsUITestCase: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += settingsLaunchArguments
         app.launchEnvironment["CMUX_UI_TEST_MODE"] = "1"
+        useIsolatedHome(for: app)
         launchAndActivate(app)
         XCTAssertTrue(waitForWindowCount(atLeast: 1, app: app, timeout: 8.0), "main window did not appear")
         return app
+    }
+
+    /// The throwaway home the launched app uses (see `useIsolatedHome(for:)`).
+    private(set) var isolatedHome: URL?
+
+    /// Points the app at a throwaway home so Settings reads and writes a
+    /// private `~/.config/cmux/cmux.json` (shortcut bindings, Reset All
+    /// Settings), `~/.local/state/cmux` (socket password) and Ghostty config
+    /// instead of the user's real files. `CFFIXED_USER_HOME` is what moves
+    /// `FileManager.homeDirectoryForCurrentUser`; `HOME` alone does not.
+    func useIsolatedHome(for app: XCUIApplication) {
+        let fileManager = FileManager.default
+        let home = fileManager.temporaryDirectory
+            .appendingPathComponent("cmux-ui-test-settings-home-\(UUID().uuidString)", isDirectory: true)
+        XCTAssertNoThrow(
+            try fileManager.createDirectory(at: home, withIntermediateDirectories: true),
+            "Failed to create the isolated home at \(home.path)"
+        )
+        addTeardownBlock { try? fileManager.removeItem(at: home) }
+        isolatedHome = home
+        app.launchEnvironment["HOME"] = home.path
+        app.launchEnvironment["CFFIXED_USER_HOME"] = home.path
+        app.launchEnvironment["XDG_CONFIG_HOME"] = home.appendingPathComponent(".config", isDirectory: true).path
     }
 
     /// Opens the Settings window via ⌘, and returns it.
@@ -120,11 +144,7 @@ class SettingsUITestCase: XCTestCase {
     // MARK: - Launch implementation
 
     func launchAndActivate(_ app: XCUIApplication, activateTimeout: TimeInterval = 2.0) {
-        let options = XCTExpectedFailure.Options()
-        options.isStrict = false
-        XCTExpectFailure("Headless CI may launch the app without foreground activation", options: options) {
-            app.launch()
-        }
+        app.launch()
         XCTAssertTrue(
             poll(timeout: 10.0) { app.state == .runningForeground || app.state == .runningBackground },
             "App failed to launch. state=\(app.state.rawValue)"

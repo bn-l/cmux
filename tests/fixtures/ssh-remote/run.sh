@@ -12,9 +12,12 @@ REMOTE_WS_PORT="${REMOTE_WS_PORT:-43174}"
 mkdir -p /home/dev/.ssh /root/.ssh /run/sshd
 printf '%s\n' "$AUTHORIZED_KEY" > /home/dev/.ssh/authorized_keys
 printf '%s\n' "$AUTHORIZED_KEY" > /root/.ssh/authorized_keys
+printf '%s\n' "$AUTHORIZED_KEY" > /home/cmux/.ssh/authorized_keys
 chown -R dev:dev /home/dev/.ssh
 chmod 700 /home/dev/.ssh
 chmod 600 /home/dev/.ssh/authorized_keys
+chown -R cmux:cmux /home/cmux/.ssh
+chmod 600 /home/cmux/.ssh/authorized_keys
 chmod 700 /root/.ssh
 chmod 600 /root/.ssh/authorized_keys
 

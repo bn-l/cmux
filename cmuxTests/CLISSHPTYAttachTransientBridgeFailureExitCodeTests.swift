@@ -189,6 +189,10 @@ extension CLINotifyProcessIntegrationRegressionTests {
                         "attachment_id": surfaceId,
                     ]
                 )
+            case "workspace.remote.pty_sessions":
+                // Pre-ready retryable failures reconcile the lifecycle before
+                // surfacing the original error (#7741).
+                return self.v2Response(id: id, ok: true, result: ["sessions": []])
             case "workspace.remote.pty_detach":
                 return self.v2Response(id: id, ok: true, result: ["detached": true])
             case "workspace.remote.pty_attach_end":
@@ -239,7 +243,7 @@ extension CLINotifyProcessIntegrationRegressionTests {
     /// writes a status line, so the CLI's bounded ready wait must fire.
     private func startSilentBridgeServer(listenerFD: Int32) -> XCTestExpectation {
         let handled = expectation(description: "silent pty bridge server handled")
-        DispatchQueue.global(qos: .userInitiated).async {
+        cliTestRunBlocking {
             defer { handled.fulfill() }
 
             var clientAddr = sockaddr_in()

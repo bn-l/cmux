@@ -138,11 +138,22 @@ final class SettingsTerminalBehaviorUITests: SettingsUITestCase {
         return window
     }
 
-    /// Returns true once a descendant static text whose value contains
-    /// `fragment` exists in `root`.
+    /// A descendant static text whose text contains `fragment`. SwiftUI
+    /// `Text` can surface its string as the label or the value, so match
+    /// either. (`containing(_:)` would look for a matching *descendant* of
+    /// the static text, which a leaf text never has.)
     private func staticTextContaining(_ root: XCUIElement, _ fragment: String) -> XCUIElement {
-        let predicate = NSPredicate(format: "label CONTAINS[c] %@", fragment)
-        return root.staticTexts.containing(predicate).firstMatch
+        let predicate = NSPredicate(format: "label CONTAINS[c] %@ OR value CONTAINS[c] %@", fragment, fragment)
+        return root.staticTexts.matching(predicate).firstMatch
+    }
+
+    /// Returns true once a static text reading exactly `value` (a stepper's
+    /// numeric value label) exists in `root`. Exact, so "5" cannot match
+    /// "65" or any other number on the page.
+    private func waitForValueLabel(_ root: XCUIElement, _ value: String, timeout: TimeInterval = 4.0) -> Bool {
+        let predicate = NSPredicate(format: "label == %@ OR value == %@", value, value)
+        let element = root.staticTexts.matching(predicate).firstMatch
+        return poll(timeout: timeout) { element.exists }
     }
 
     private func waitForStaticText(_ root: XCUIElement, _ fragment: String, timeout: TimeInterval = 4.0) -> Bool {
@@ -151,8 +162,8 @@ final class SettingsTerminalBehaviorUITests: SettingsUITestCase {
     }
 
     // Distinctive substrings of the on/off description sentences. These
-    // mirror the localized defaultValue strings in the live Terminal
-    // section and are stable enough to disambiguate the two states.
+    // mirror the English strings the live Terminal section displays (the
+    // `en` values in Localizable.xcstrings) and disambiguate the two states.
     private enum Subtitle {
         static let scrollBarOn = "Shows the right-edge terminal scroll bar"
         static let scrollBarOff = "Hides the right-edge terminal scroll bar"
@@ -160,7 +171,7 @@ final class SettingsTerminalBehaviorUITests: SettingsUITestCase {
         static let copyOff = "cmux does not add system-clipboard copy on selection"
         static let resumeOn = "automatically run their resume command"
         static let resumeOff = "stay idle until you resume them manually"
-        static let hibernateOn = "Idle background agent terminals can be suspended"
+        static let hibernateOn = "Idle background agent terminals can be hibernated"
         static let hibernateOff = "Agent terminals stay live until you close them"
         static let showTextBoxOn = "open with the TextBox visible"
         static let showTextBoxOff = "start with the TextBox hidden"
@@ -351,7 +362,7 @@ final class SettingsTerminalBehaviorUITests: SettingsUITestCase {
 
         // Default value 10 should be visible somewhere in the section.
         XCTAssertTrue(
-            waitForStaticText(window, "10"),
+            waitForValueLabel(window, "10"),
             "TextBox Max Lines should display its default value of 10"
         )
 
@@ -360,13 +371,13 @@ final class SettingsTerminalBehaviorUITests: SettingsUITestCase {
 
         stepper.incrementArrows.firstMatch.click()
         XCTAssertTrue(
-            waitForStaticText(window, "11"),
+            waitForValueLabel(window, "11"),
             "Incrementing TextBox Max Lines should display 11"
         )
 
         stepper.decrementArrows.firstMatch.click()
         XCTAssertTrue(
-            waitForStaticText(window, "10"),
+            waitForValueLabel(window, "10"),
             "Decrementing should return the displayed value to 10"
         )
 
@@ -381,7 +392,7 @@ final class SettingsTerminalBehaviorUITests: SettingsUITestCase {
         let window = openTerminalSettings(app)
 
         XCTAssertTrue(
-            waitForStaticText(window, "12"),
+            waitForValueLabel(window, "12"),
             "Max Live Agent Terminals should display its default value of 12"
         )
 
@@ -390,20 +401,22 @@ final class SettingsTerminalBehaviorUITests: SettingsUITestCase {
 
         stepper.incrementArrows.firstMatch.click()
         XCTAssertTrue(
-            waitForStaticText(window, "13"),
+            waitForValueLabel(window, "13"),
             "Incrementing Max Live Agent Terminals should display 13"
         )
 
         stepper.decrementArrows.firstMatch.click()
         XCTAssertTrue(
-            waitForStaticText(window, "12"),
+            waitForValueLabel(window, "12"),
             "Decrementing should return the displayed value to 12"
         )
 
         closeSettings(app, window)
     }
 
-    /// Hibernate After Idle Seconds defaults to 3600 and steps by 60. The
+    /// Hibernate After Idle Seconds defaults to 5 (opt-in hibernation reclaims
+    /// idle agents quickly, `AgentHibernationSettings.defaultIdleSeconds`)
+    /// and steps by 60. The
     /// value label must track the stepper. (When idle-seconds actually
     /// drives a suspend is TIER 2 — see file header.)
     func testIdleSecondsStepperUpdatesValueLabel() {
@@ -411,8 +424,8 @@ final class SettingsTerminalBehaviorUITests: SettingsUITestCase {
         let window = openTerminalSettings(app)
 
         XCTAssertTrue(
-            waitForStaticText(window, "3600"),
-            "Hibernate After Idle Seconds should display its default value of 3600"
+            waitForValueLabel(window, "5"),
+            "Hibernate After Idle Seconds should display its default value of 5"
         )
 
         let stepper = window.steppers["SettingsTerminalAgentHibernationIdleSecondsStepper"]
@@ -420,14 +433,14 @@ final class SettingsTerminalBehaviorUITests: SettingsUITestCase {
 
         stepper.incrementArrows.firstMatch.click()
         XCTAssertTrue(
-            waitForStaticText(window, "3660"),
-            "Incrementing Idle Seconds by one step (60) should display 3660"
+            waitForValueLabel(window, "65"),
+            "Incrementing Idle Seconds by one step (60) should display 65"
         )
 
         stepper.decrementArrows.firstMatch.click()
         XCTAssertTrue(
-            waitForStaticText(window, "3600"),
-            "Decrementing should return the displayed value to 3600"
+            waitForValueLabel(window, "5"),
+            "Decrementing should return the displayed value to 5"
         )
 
         closeSettings(app, window)

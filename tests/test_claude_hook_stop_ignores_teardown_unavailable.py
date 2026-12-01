@@ -17,6 +17,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from fake_socket_env import cli_environment
 
 
 def resolve_cmux_cli() -> str:
@@ -137,8 +138,7 @@ def main() -> int:
             print(f"FAIL: teardown socket server failed to start: {server.error}")
             return 1
 
-        env = os.environ.copy()
-        env["CMUX_SOCKET_PATH"] = socket_path
+        env = cli_environment(socket_path)
         env["CMUX_WORKSPACE_ID"] = str(uuid.uuid4())
         env["CMUX_SURFACE_ID"] = str(uuid.uuid4())
         env["CMUX_CLAUDE_HOOK_STATE_PATH"] = str(state_path)

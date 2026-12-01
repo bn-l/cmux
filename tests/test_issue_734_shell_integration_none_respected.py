@@ -2,7 +2,10 @@
 """
 Regression for issue #734:
 cmux wrapper .zshenv should only source Ghostty zsh integration when Ghostty
-actually enabled shell integration (signaled by GHOSTTY_ZSH_ZDOTDIR being set).
+actually enabled shell integration. Since #1142 the app signals that with
+CMUX_LOAD_GHOSTTY_ZSH_INTEGRATION=1 (set unless the user's Ghostty
+shell-integration is "none"), because Ghostty's own zsh bootstrap unsets
+GHOSTTY_ZSH_ZDOTDIR before chaining into the cmux wrapper.
 """
 
 from __future__ import annotations
@@ -21,6 +24,7 @@ def _run_case(
     ghostty_resources: Path,
     out_path: Path,
     ghostty_enabled: bool,
+    ghostty_zdotdir_without_flag: bool = False,
 ) -> tuple[int, str]:
     env = dict(os.environ)
     env["HOME"] = str(home)
@@ -33,6 +37,8 @@ def _run_case(
     for key in (
         "GHOSTTY_ZSH_ZDOTDIR",
         "CMUX_ZSH_ZDOTDIR",
+        "CMUX_LOAD_GHOSTTY_ZSH_INTEGRATION",
+        "CMUX_SHELL_INTEGRATION_DIR",
         "CMUX_ORIGINAL_ZDOTDIR",
         "GHOSTTY_SHELL_FEATURES",
         "GHOSTTY_BIN_DIR",
@@ -40,6 +46,10 @@ def _run_case(
         env.pop(key, None)
 
     if ghostty_enabled:
+        env["GHOSTTY_ZSH_ZDOTDIR"] = str(orig_zdotdir)
+        env["CMUX_LOAD_GHOSTTY_ZSH_INTEGRATION"] = "1"
+    elif ghostty_zdotdir_without_flag:
+        # The pre-#1142 signal alone must no longer load Ghostty's integration.
         env["GHOSTTY_ZSH_ZDOTDIR"] = str(orig_zdotdir)
     else:
         env["CMUX_ZSH_ZDOTDIR"] = str(orig_zdotdir)
@@ -58,8 +68,8 @@ def main() -> int:
     root = Path(__file__).resolve().parents[1]
     wrapper_dir = root / "Resources" / "shell-integration"
     if not (wrapper_dir / ".zshenv").exists():
-        print(f"SKIP: missing wrapper .zshenv at {wrapper_dir}")
-        return 0
+        print(f"FAIL: missing wrapper .zshenv at {wrapper_dir}")
+        return 1
 
     base = Path("/tmp") / f"cmux_issue_734_{os.getpid()}"
     try:
@@ -106,6 +116,24 @@ def main() -> int:
             orig_zdotdir=orig,
             ghostty_resources=resources,
             out_path=marker,
+            ghostty_enabled=False,
+            ghostty_zdotdir_without_flag=True,
+        )
+        if rc != 0:
+            print(f"FAIL: zsh exited non-zero with GHOSTTY_ZSH_ZDOTDIR but no load flag rc={rc}")
+            if out.strip():
+                print(out.strip())
+            return 1
+        if marker.exists():
+            print("FAIL: ghostty integration sourced without CMUX_LOAD_GHOSTTY_ZSH_INTEGRATION=1")
+            return 1
+
+        rc, out = _run_case(
+            wrapper_dir=wrapper_dir,
+            home=home,
+            orig_zdotdir=orig,
+            ghostty_resources=resources,
+            out_path=marker,
             ghostty_enabled=True,
         )
         if rc != 0:
@@ -122,7 +150,7 @@ def main() -> int:
             print("FAIL: expected marker output missing after enabled run")
             return 1
 
-        print("PASS: wrapper respects Ghostty shell-integration=none via GHOSTTY_ZSH_ZDOTDIR gate")
+        print("PASS: wrapper respects Ghostty shell-integration=none via the CMUX_LOAD_GHOSTTY_ZSH_INTEGRATION gate")
         return 0
     finally:
         shutil.rmtree(base, ignore_errors=True)

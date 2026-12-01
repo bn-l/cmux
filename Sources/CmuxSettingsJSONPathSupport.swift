@@ -219,6 +219,11 @@ enum TerminalSettingsFileMapping {
             defaultsKey: AgentSessionAutoResumeSettings.autoResumeAgentSessionsKey,
             invalidPath: "terminal.autoResumeAgentSessions"
         ),
+        .init(
+            jsonKey: "askBeforeResumingAgentSessions",
+            defaultsKey: AgentSessionAutoResumeSettings.askBeforeResumingAgentSessionsKey,
+            invalidPath: "terminal.askBeforeResumingAgentSessions"
+        ),
     ]
 }
 
@@ -412,6 +417,7 @@ extension CmuxSettingsFileStore {
         "terminal.scrollSpeed",
         "terminal.copyOnSelect",
         "terminal.autoResumeAgentSessions",
+        "terminal.askBeforeResumingAgentSessions",
         "terminal.showTextBoxOnNewTerminals",
         "terminal.focusTextBoxOnNewTerminals",
         "terminal.textBoxDefaultSubmitAction",

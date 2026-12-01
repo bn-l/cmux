@@ -8,6 +8,7 @@ import Testing
 @testable import cmux
 #endif
 
+@MainActor
 @Suite("Keyboard shortcut modifier-hold settings file", .serialized)
 struct KeyboardShortcutModifierHoldHintsSettingsFileTests {
     private let settingsFileBackupsDefaultsKey = "cmux.settingsFile.backups.v1"

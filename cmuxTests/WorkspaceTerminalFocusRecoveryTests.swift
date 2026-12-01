@@ -13,7 +13,7 @@ import CmuxTerminal
 struct WorkspaceTerminalFocusRecoverySwiftTests {
 #if DEBUG
     @Test
-    func hiddenTinyFirstResponderReappliesGhosttyFocusAfterGeometrySettles() throws {
+    func hiddenTinyFirstResponderReappliesGhosttyFocusAfterGeometrySettles() async throws {
         let originalAppDelegate = AppDelegate.shared
         let appDelegate = originalAppDelegate ?? AppDelegate()
         let manager = TabManager(autoWelcomeIfNeeded: false)
@@ -45,7 +45,7 @@ struct WorkspaceTerminalFocusRecoverySwiftTests {
         window.displayIfNeeded()
         contentView.layoutSubtreeIfNeeded()
         panel.hostedView.layoutSubtreeIfNeeded()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        await drainMainQueue(for: 0.05)
 
         let surfaceView = try #require(findSurfaceView(in: panel.hostedView), "Expected terminal surface view")
 
@@ -62,7 +62,7 @@ struct WorkspaceTerminalFocusRecoverySwiftTests {
             "Hidden/tiny first-responder handoff should defer Ghostty focus until geometry is usable"
         )
 
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        await drainMainQueue(for: 0.05)
         #expect(
             !panel.surface.debugDesiredFocusState(),
             "The first deferred apply can fire while geometry is still unusable"
@@ -70,7 +70,7 @@ struct WorkspaceTerminalFocusRecoverySwiftTests {
 
         surfaceView.frame = NSRect(x: 0, y: 0, width: 180, height: 220)
         surfaceView.layoutSubtreeIfNeeded()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        await drainMainQueue(for: 0.05)
 
         #expect(
             panel.surface.debugDesiredFocusState(),
@@ -79,7 +79,7 @@ struct WorkspaceTerminalFocusRecoverySwiftTests {
     }
 
     @Test
-    func forcedReparentFocusClearRetriesWhenSurfaceGeometryIsStillTiny() throws {
+    func forcedReparentFocusClearRetriesWhenSurfaceGeometryIsStillTiny() async throws {
         let originalAppDelegate = AppDelegate.shared
         let appDelegate = originalAppDelegate ?? AppDelegate()
         let manager = TabManager(autoWelcomeIfNeeded: false)
@@ -111,7 +111,7 @@ struct WorkspaceTerminalFocusRecoverySwiftTests {
         window.displayIfNeeded()
         contentView.layoutSubtreeIfNeeded()
         panel.hostedView.layoutSubtreeIfNeeded()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        await drainMainQueue(for: 0.05)
 
         let surfaceView = try #require(findSurfaceView(in: panel.hostedView), "Expected terminal surface view")
 
@@ -121,7 +121,7 @@ struct WorkspaceTerminalFocusRecoverySwiftTests {
         panel.hostedView.suppressReparentFocus()
         #expect(panel.hostedView.debugIsSuppressingReparentFocusForTesting())
         #expect(window.makeFirstResponder(surfaceView))
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        await drainMainQueue(for: 0.05)
         #expect(!panel.hostedView.debugHasPendingAutomaticFirstResponderApplyForTesting())
         #expect(!panel.surface.debugDesiredFocusState())
 
@@ -134,7 +134,7 @@ struct WorkspaceTerminalFocusRecoverySwiftTests {
         #expect(!panel.surface.debugDesiredFocusState())
 
         surfaceView.frame = NSRect(x: 0, y: 0, width: 180, height: 220)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        await drainMainQueue(for: 0.05)
 
         #expect(
             panel.surface.debugDesiredFocusState(),
@@ -143,7 +143,7 @@ struct WorkspaceTerminalFocusRecoverySwiftTests {
     }
 
     @Test
-    func alreadyFirstResponderReparentFocusClearWaitsForSurfaceGeometry() throws {
+    func alreadyFirstResponderReparentFocusClearWaitsForSurfaceGeometry() async throws {
         let originalAppDelegate = AppDelegate.shared
         let appDelegate = originalAppDelegate ?? AppDelegate()
         let manager = TabManager(autoWelcomeIfNeeded: false)
@@ -175,7 +175,7 @@ struct WorkspaceTerminalFocusRecoverySwiftTests {
         window.displayIfNeeded()
         contentView.layoutSubtreeIfNeeded()
         panel.hostedView.layoutSubtreeIfNeeded()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        await drainMainQueue(for: 0.05)
 
         let surfaceView = try #require(findSurfaceView(in: panel.hostedView), "Expected terminal surface view")
 
@@ -195,7 +195,7 @@ struct WorkspaceTerminalFocusRecoverySwiftTests {
         #expect(!panel.surface.debugDesiredFocusState())
 
         surfaceView.frame = NSRect(x: 0, y: 0, width: 180, height: 220)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        await drainMainQueue(for: 0.05)
 
         #expect(
             panel.surface.debugDesiredFocusState(),
@@ -204,7 +204,7 @@ struct WorkspaceTerminalFocusRecoverySwiftTests {
     }
 
     @Test
-    func automaticApplyDoesNotBypassHiddenTinyFirstResponderDeferral() throws {
+    func automaticApplyDoesNotBypassHiddenTinyFirstResponderDeferral() async throws {
         let originalAppDelegate = AppDelegate.shared
         let appDelegate = originalAppDelegate ?? AppDelegate()
         let manager = TabManager(autoWelcomeIfNeeded: false)
@@ -236,7 +236,7 @@ struct WorkspaceTerminalFocusRecoverySwiftTests {
         window.displayIfNeeded()
         contentView.layoutSubtreeIfNeeded()
         panel.hostedView.layoutSubtreeIfNeeded()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        await drainMainQueue(for: 0.05)
 
         let surfaceView = try #require(findSurfaceView(in: panel.hostedView), "Expected terminal surface view")
 
@@ -245,7 +245,7 @@ struct WorkspaceTerminalFocusRecoverySwiftTests {
         surfaceView.frame = NSRect(x: 0, y: 0, width: 0, height: 0)
 
         panel.hostedView.setVisibleInUI(true)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        await drainMainQueue(for: 0.05)
 
         #expect(panel.hostedView.isSurfaceViewFirstResponder())
         #expect(panel.hostedView.debugRenderStats().desiredFocus)
@@ -257,7 +257,7 @@ struct WorkspaceTerminalFocusRecoverySwiftTests {
         surfaceView.frame = NSRect(x: 0, y: 0, width: 180, height: 220)
         surfaceView.layoutSubtreeIfNeeded()
         panel.hostedView.layoutSubtreeIfNeeded()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        await drainMainQueue(for: 0.05)
 
         #expect(
             panel.surface.debugDesiredFocusState(),
@@ -266,7 +266,7 @@ struct WorkspaceTerminalFocusRecoverySwiftTests {
     }
 
     @Test
-    func findTerminalRestorePreservesHiddenTinyFirstResponderDeferral() throws {
+    func findTerminalRestorePreservesHiddenTinyFirstResponderDeferral() async throws {
         let originalAppDelegate = AppDelegate.shared
         let appDelegate = originalAppDelegate ?? AppDelegate()
         let manager = TabManager(autoWelcomeIfNeeded: false)
@@ -303,7 +303,7 @@ struct WorkspaceTerminalFocusRecoverySwiftTests {
         window.displayIfNeeded()
         contentView.layoutSubtreeIfNeeded()
         panel.hostedView.layoutSubtreeIfNeeded()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        await drainMainQueue(for: 0.05)
 
         let surfaceView = try #require(findSurfaceView(in: panel.hostedView), "Expected terminal surface view")
 
@@ -312,7 +312,7 @@ struct WorkspaceTerminalFocusRecoverySwiftTests {
         surfaceView.frame = NSRect(x: 0, y: 0, width: 0, height: 0)
 
         panel.hostedView.setVisibleInUI(true)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        await drainMainQueue(for: 0.05)
 
         #expect(panel.hostedView.isSurfaceViewFirstResponder())
         #expect(
@@ -323,7 +323,7 @@ struct WorkspaceTerminalFocusRecoverySwiftTests {
         surfaceView.frame = NSRect(x: 0, y: 0, width: 180, height: 220)
         surfaceView.layoutSubtreeIfNeeded()
         panel.hostedView.layoutSubtreeIfNeeded()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        await drainMainQueue(for: 0.05)
 
         #expect(
             panel.surface.debugDesiredFocusState(),
@@ -333,12 +333,14 @@ struct WorkspaceTerminalFocusRecoverySwiftTests {
 #endif
 
     private func makeWindow() -> NSWindow {
-        NSWindow(
+        let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 360, height: 220),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
+        return window
     }
 
     private func findSurfaceView(in hostedView: GhosttySurfaceScrollView) -> GhosttyNSView? {
@@ -351,4 +353,18 @@ struct WorkspaceTerminalFocusRecoverySwiftTests {
         }
         return nil
     }
+}
+
+/// Lets main-queue and main-actor work run for `seconds`. These suites run on the
+/// main actor, where a nested RunLoop spin does not drain the main queue, so the
+/// deferred focus work under test would never land.
+@MainActor
+private func drainMainQueue(for seconds: TimeInterval) async {
+    let deadline = Date().addingTimeInterval(seconds)
+    repeat {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.005))
+    } while Date() < deadline
 }
