@@ -182,6 +182,7 @@ extension CMUXCLI {
         "simulate-sidebar-drag",
         "sidebar",
         "sidebar-state",
+        "skills",
         "split-off",
         "ssh",
         "ssh-pty-attach",

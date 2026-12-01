@@ -133,6 +133,9 @@ public protocol ControlProjectContext: AnyObject {
     ///   - directionRaw: The raw direction token (default `"right"`).
     ///   - fontSize: The parsed `font_size`, if numeric (the app clamps it).
     ///   - fontSizeInvalid: Whether `font_size` was present but non-numeric.
+    ///   - themeID: The `theme` param, if any: a Markdown theme id the app
+    ///     checks against its loaded themes.
+    ///   - modeRaw: The `mode` param, if any (`auto`, `light` or `dark`).
     ///   - requestedFocus: The requested `focus` flag (the app applies the
     ///     focus-allowance policy).
     /// - Returns: The open resolution.
@@ -143,6 +146,8 @@ public protocol ControlProjectContext: AnyObject {
         directionRaw: String,
         fontSize: Double?,
         fontSizeInvalid: Bool,
+        themeID: String?,
+        modeRaw: String?,
         requestedFocus: Bool
     ) -> ControlMarkdownOpenResolution
 

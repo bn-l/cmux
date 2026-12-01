@@ -6,12 +6,7 @@
 <style>
 {{githubMarkdownCSS}}
 </style>
-<style id="hljs-light">
-{{highlightLightCSS}}
-</style>
-<style id="hljs-dark" disabled>
-{{highlightDarkCSS}}
-</style>
+<style id="cmux-syntax"></style>
 <style>
 :root { color-scheme: light dark; }
 html, body {
@@ -236,6 +231,9 @@ html { scroll-behavior: smooth; }
   height: 1px;
 }
 </style>
+<style>
+{{markdownThemeCSS}}
+</style>
 </head>
 <body>
 <article id="content" class="markdown-body"></article>
@@ -252,10 +250,11 @@ html { scroll-behavior: smooth; }
 {{markdownSanitizerJS}}
 </script>
 <script>
+{{markdownThemeJS}}
+</script>
+<script>
 (function() {
   var contentEl = document.getElementById('content');
-  var lightSheet = document.getElementById('hljs-light');
-  var darkSheet  = document.getElementById('hljs-dark');
   function showBootError(message) {
     if (!contentEl) { return; }
     contentEl.textContent = '';
@@ -1466,12 +1465,14 @@ html { scroll-behavior: smooth; }
     if (typeof mermaid === 'undefined') { renderLibError('mermaid', 'library missing'); return; }
     try {
       if (!mermaidInitialized) {
-        mermaid.initialize({
+        // The theme supplies `theme` (and `themeVariables`); the shell's
+        // security and font settings are applied last so a theme cannot
+        // change them.
+        mermaid.initialize(Object.assign({}, window.__cmuxMarkdownTheme.mermaid, {
           startOnLoad: false,
-          theme: darkMql.matches ? 'dark' : 'default',
           securityLevel: 'strict',
           fontFamily: 'ui-sans-serif, -apple-system, BlinkMacSystemFont, sans-serif'
-        });
+        }));
         mermaidInitialized = true;
       }
     } catch (e) { /* ignore reinit failure */ }
@@ -1574,7 +1575,6 @@ html { scroll-behavior: smooth; }
 
   function renderVegaBlocks() {
     if (typeof vegaEmbed === 'undefined') { renderLibError('vega-lite', 'library missing'); return; }
-    var isDark = darkMql.matches;
     var blocks = contentEl.querySelectorAll('.cmux-vega:not([data-rendered])');
     Array.prototype.forEach.call(blocks, function(el) {
       el.setAttribute('data-rendered', '1');
@@ -1587,8 +1587,8 @@ html { scroll-behavior: smooth; }
         if (externalRef) {
           throw new Error('external resource references are not allowed at ' + externalRef);
         }
-        var opts = { mode: mode, actions: false, renderer: 'svg' };
-        if (isDark) { opts.theme = 'dark'; }
+        // The theme supplies `theme` and/or `config`.
+        var opts = Object.assign({}, window.__cmuxMarkdownTheme.vega, { mode: mode, actions: false, renderer: 'svg' });
         // Render off-document, export static SVG, and insert only the
         // sanitized result.
         var host = document.createElement('div');
@@ -1888,11 +1888,6 @@ html { scroll-behavior: smooth; }
 
   var darkMql = window.matchMedia('(prefers-color-scheme: dark)');
   window.__cmuxApplyTheme = function() {
-    var isDark = darkMql.matches;
-    if (lightSheet && darkSheet) {
-      lightSheet.disabled = !!isDark;
-      darkSheet.disabled  = !isDark;
-    }
     // Mermaid caches its theme; force re-init on next render so
     // freshly added diagrams pick up the new palette.
     mermaidInitialized = false;

@@ -1,7 +1,9 @@
+import CmuxFoundation
 import SwiftUI
 
 /// Header popover control for the markdown viewer's typography: a native font
-/// picker, size field, max-width field, plus reset and set-as-default. Drives
+/// picker, size field, max-width field, theme picker, plus reset and
+/// set-as-default. Drives
 /// the same `MarkdownPanel` model methods as the other markdown controls so
 /// every entrypoint shares one path.
 @MainActor
@@ -29,6 +31,10 @@ struct MarkdownTypographyControl: View {
 
     private var maxWidthBinding: Binding<Double> {
         Binding(get: { panel.maxContentWidth }, set: { _ = panel.setMaxContentWidth($0) })
+    }
+
+    private var themeBinding: Binding<String> {
+        Binding(get: { panel.themeID }, set: { _ = panel.setThemeID($0) })
     }
 
     /// The current selection is always tag-able, even before the full list loads.
@@ -116,6 +122,17 @@ struct MarkdownTypographyControl: View {
                         .labelsHidden()
                     }
                 }
+                HStack(alignment: .firstTextBaseline, spacing: 14) {
+                    fieldLabel(String(localized: "markdown.typography.theme", defaultValue: "Theme"))
+                    themePicker
+                }
+                if let problem = MarkdownThemeStore.shared.lookup(panel.themeID).problem {
+                    Text(problem)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("MarkdownThemeProblem")
+                }
             }
 
             Divider()
@@ -131,7 +148,8 @@ struct MarkdownTypographyControl: View {
                     MarkdownTypographyDefaults.setDefault(
                         fontSize: panel.fontSize,
                         fontFamily: panel.fontFamily,
-                        maxContentWidth: panel.maxContentWidth
+                        maxContentWidth: panel.maxContentWidth,
+                        themeID: panel.themeID
                     )
                 }
             }
@@ -220,6 +238,26 @@ struct MarkdownTypographyControl: View {
 
     private func integerText(_ value: Double) -> String {
         String(Int(value.rounded()))
+    }
+
+    /// Every theme that loaded, plus the viewer's current id even when it did
+    /// not load, so the selection stays visible next to its error.
+    private var themePicker: some View {
+        let store = MarkdownThemeStore.shared
+        let usable = store.entries.filter { $0.theme != nil }
+        let currentIsListed = usable.contains { $0.id == panel.themeID }
+        return Picker(selection: themeBinding) {
+            ForEach(usable, id: \.id) { entry in
+                Text(entry.localizedDisplayName).tag(entry.id)
+            }
+            if !currentIsListed {
+                Text(panel.themeID).tag(panel.themeID)
+            }
+        } label: { EmptyView() }
+        .labelsHidden()
+        .pickerStyle(.menu)
+        .frame(width: 150, alignment: .leading)
+        .accessibilityIdentifier("MarkdownThemePicker")
     }
 
     private var fontPicker: some View {

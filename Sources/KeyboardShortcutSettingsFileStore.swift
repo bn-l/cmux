@@ -74,6 +74,8 @@ final class CmuxSettingsFileStore {
     }
 
     private let primaryPath: String
+    /// The cmux.json this store reads. Markdown themes live next to it.
+    var primarySettingsFilePath: String { primaryPath }
     private let fallbackPaths: [String]
     private let fileManager: FileManager
     private let notificationCenter: NotificationCenter
@@ -669,6 +671,18 @@ final class CmuxSettingsFileStore {
             snapshot.managedUserDefaults[MarkdownFontFamily.key] = .string(MarkdownFontFamily.normalized(value))
         } else if section.keys.contains("fontFamily") {
             logInvalid("markdown.fontFamily", sourcePath: sourcePath)
+        }
+
+        if let value = jsonString(section["theme"]) {
+            // The theme file may not exist yet; viewers fall back to the
+            // default theme and say so until it does.
+            if MarkdownThemeParser.isValidID(value) {
+                snapshot.managedUserDefaults[MarkdownThemeSettings.key] = .string(value)
+            } else {
+                logInvalid("markdown.theme", sourcePath: sourcePath)
+            }
+        } else if section.keys.contains("theme") {
+            logInvalid("markdown.theme", sourcePath: sourcePath)
         }
 
         if let value = jsonDouble(section["maxWidth"]) {

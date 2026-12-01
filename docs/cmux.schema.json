@@ -1802,6 +1802,12 @@
           "maximum": 2400,
           "default": 980,
           "description": "Default maximum reading column width, in CSS pixels, for newly opened markdown viewers."
+        },
+        "theme": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+          "default": "default",
+          "description": "Default colour theme for newly opened markdown viewers: the built-in \"default\", or the id (file name without .json) of a theme in ~/.config/cmux/markdown-themes/. Each theme has a light and a dark version; viewers show the one matching the terminal background. Make a theme with `cmux skills show markdown-themes`."
         }
       }
     },

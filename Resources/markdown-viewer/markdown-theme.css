@@ -1,0 +1,12 @@
+/* cmux Markdown viewer themes: rules for the two theme colours that
+   github-markdown.css has no variable for. markdown-theme.js sets the
+   variables on #content; the fallbacks are the viewer's original look. This
+   sheet comes after the shell's own styles, so its ::selection rule wins. */
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4,
+.markdown-body h5 {
+  color: var(--cmux-heading, inherit);
+}
+::selection { background: var(--cmux-selection, rgba(56, 139, 253, 0.4)); }

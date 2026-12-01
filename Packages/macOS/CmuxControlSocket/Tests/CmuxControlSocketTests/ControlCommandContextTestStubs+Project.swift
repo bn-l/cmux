@@ -55,6 +55,8 @@ extension ControlProjectContext {
         directionRaw: String,
         fontSize: Double?,
         fontSizeInvalid: Bool,
+        themeID: String?,
+        modeRaw: String?,
         requestedFocus: Bool
     ) -> ControlMarkdownOpenResolution { .workspaceNotFound }
     func controlFileOpen(params: [String: JSONValue]) -> ControlCallResult {

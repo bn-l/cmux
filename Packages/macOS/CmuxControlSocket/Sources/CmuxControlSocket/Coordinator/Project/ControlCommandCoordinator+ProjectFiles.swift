@@ -32,6 +32,8 @@ extension ControlCommandCoordinator {
             directionRaw: directionRaw,
             fontSize: double(params, "font_size"),
             fontSizeInvalid: fontSizeInvalid,
+            themeID: string(params, "theme"),
+            modeRaw: string(params, "mode"),
             requestedFocus: bool(params, "focus") ?? false
         ) ?? .createFailed
         switch resolution {
@@ -53,6 +55,10 @@ extension ControlCommandCoordinator {
             )
         case .invalidFontSize:
             return .err(code: "invalid_params", message: "Invalid 'font_size' (expected a number)", data: nil)
+        case .invalidTheme(let reason):
+            return .err(code: "invalid_params", message: reason, data: nil)
+        case .invalidMode:
+            return .err(code: "invalid_params", message: "Invalid 'mode' (auto|light|dark)", data: nil)
         case .createFailed:
             return .err(code: "internal_error", message: "Failed to create markdown panel", data: nil)
         case .opened(let created):

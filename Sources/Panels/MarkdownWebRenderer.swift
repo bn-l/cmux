@@ -325,10 +325,10 @@ struct MarkdownWebRenderer: NSViewRepresentable {
             if themeChanged {
                 lastTheme = theme
                 // The WKWebView's NSAppearance change (handled in the
-                // representable's update path) flips `prefers-color-scheme`
-                // automatically. We still nudge the page so highlight.js
-                // swaps stylesheets even if the matchMedia listener is
-                // slow to fire.
+                // representable's update path) flips `prefers-color-scheme`.
+                // The page's colours, syntax stylesheet and diagram options
+                // come from the theme payload, and the re-push re-renders
+                // diagrams with them.
                 if isLoaded {
                     applyTheme(theme)
                     if !contentChanged {
@@ -377,29 +377,11 @@ struct MarkdownWebRenderer: NSViewRepresentable {
         }
 
         private func applyTheme(_ theme: MarkdownWebTheme) {
-            guard let webView else { return }
-            let payload = [
-                "--bgColor-default": theme.background,
-                "--bgColor-muted": theme.mutedBackground,
-                "--bgColor-neutral-muted": theme.neutralMutedBackground,
-                "--borderColor-default": theme.border,
-                "--borderColor-muted": theme.mutedBorder,
-                "--borderColor-neutral-muted": theme.mutedBorder
-            ]
-            guard let data = try? JSONSerialization.data(withJSONObject: payload),
-                  let json = String(data: data, encoding: .utf8) else { return }
-            let js = """
-            (function(vars) {
-              var content = document.getElementById('content');
-              if (!content) { return; }
-              Object.keys(vars).forEach(function(name) {
-                content.style.setProperty(name, vars[name]);
-              });
-              content.style.background = 'transparent';
-              if (window.__cmuxApplyTheme) { window.__cmuxApplyTheme(); }
-            })(\(json));
-            """
-            webView.evaluateJavaScript(js, completionHandler: nil)
+            guard let webView, let payload = theme.pagePayloadJSON else { return }
+            webView.evaluateJavaScript(
+                "window.__cmuxSetMarkdownTheme && window.__cmuxSetMarkdownTheme(\(payload));",
+                completionHandler: nil
+            )
         }
 
         // MARK: Bridge

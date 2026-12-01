@@ -11,12 +11,12 @@ function asset(name: string): string {
 export function shellHTML(): string {
   const replacements: Record<string, string> = {
     "{{githubMarkdownCSS}}": asset("github-markdown.css"),
-    "{{highlightLightCSS}}": asset("highlight-github.css"),
-    "{{highlightDarkCSS}}": asset("highlight-github-dark.css"),
+    "{{markdownThemeCSS}}": asset("markdown-theme.css"),
     "{{markedJS}}": asset("marked.min.js"),
     "{{highlightJS}}": asset("highlight.min.js"),
     "{{viewerNavigationJS}}": asset("viewer-navigation.js"),
     "{{markdownSanitizerJS}}": safeAsset("markdown-sanitizer.js"),
+    "{{markdownThemeJS}}": asset("markdown-theme.js"),
     "{{localizedStringsJSON}}": "{}",
   };
   let html = asset("shell.html");

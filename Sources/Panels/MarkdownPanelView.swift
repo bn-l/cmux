@@ -81,8 +81,8 @@ struct MarkdownPanelView: View {
         ZStack {
             MarkdownWebRenderer(
                 markdown: panel.content,
-                theme: MarkdownWebTheme.resolve(backgroundColor: themeBackgroundColor),
-                backgroundColor: appearance.contentBackgroundColor,
+                theme: webTheme,
+                backgroundColor: webTheme.panelBackground(terminalContentBackground: appearance.contentBackgroundColor),
                 isVisibleInUI: isVisibleInUI && panel.displayMode == .preview,
                 panelId: panel.id,
                 workspaceId: panel.workspaceId,
@@ -106,7 +106,7 @@ struct MarkdownPanelView: View {
                     panel: panel,
                     isVisibleInUI: isVisibleInUI,
                     themeBackgroundColor: appearance.contentBackgroundColor,
-                    themeForegroundColor: themeForegroundColor,
+                    themeForegroundColor: appearance.foregroundColor,
                     drawsBackground: appearance.drawsContentBackground,
                     wordWrap: fileEditorWordWrap
                 )
@@ -208,8 +208,24 @@ struct MarkdownPanelView: View {
 
     // MARK: - Theme
 
+    /// The theme this viewer shows, resolved for its mode on the terminal
+    /// background. Reading the store here re-renders when theme files change.
+    private var webTheme: MarkdownWebTheme {
+        MarkdownWebTheme.resolve(
+            theme: MarkdownThemeStore.shared.lookup(panel.themeID).theme,
+            appearance: panel.themeAppearance,
+            backgroundColor: themeBackgroundColor
+        )
+    }
+
+    /// Text-edit mode keeps the terminal's colours; the preview uses the theme.
+    private var showsThemeColors: Bool {
+        panel.displayMode == .preview && !panel.isFileUnavailable
+    }
+
     private var contentBackgroundColor: Color {
-        Color(nsColor: appearance.contentBackgroundColor)
+        guard showsThemeColors else { return Color(nsColor: appearance.contentBackgroundColor) }
+        return Color(nsColor: webTheme.panelBackground(terminalContentBackground: appearance.contentBackgroundColor))
     }
 
     private var themeBackgroundColor: NSColor {
@@ -217,11 +233,13 @@ struct MarkdownPanelView: View {
     }
 
     private var themeForegroundColor: NSColor {
-        appearance.foregroundColor
+        guard showsThemeColors else { return appearance.foregroundColor }
+        return webTheme.panelForeground(terminalForeground: appearance.foregroundColor)
     }
 
     private var themeColorScheme: ColorScheme {
-        themeBackgroundColor.isLightColor ? .light : .dark
+        guard showsThemeColors else { return themeBackgroundColor.isLightColor ? .light : .dark }
+        return webTheme.isDark ? .dark : .light
     }
 
     // MARK: - Copy actions

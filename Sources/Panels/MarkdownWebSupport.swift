@@ -383,38 +383,78 @@ final class MarkdownWebView: WKWebView {
     }
 }
 
+/// The colours one Markdown viewer shows: a theme's light or dark version,
+/// resolved against the terminal background.
 struct MarkdownWebTheme: Equatable {
-    let isDark: Bool
-    let background: String
-    let mutedBackground: String
-    let neutralMutedBackground: String
-    let border: String
-    let mutedBorder: String
+    let resolution: MarkdownThemeResolution
 
+    var isDark: Bool { resolution.isDark }
+    /// The page background variable; `transparent` while the theme follows the
+    /// terminal background.
+    var background: String { variable("--bgColor-default") }
+    var mutedBackground: String { variable(MarkdownThemeColorRole.mutedBackground.cssVariable) }
+    var neutralMutedBackground: String { variable(MarkdownThemeColorRole.inlineCodeBackground.cssVariable) }
+    var border: String { variable(MarkdownThemeColorRole.border.cssVariable) }
+    var mutedBorder: String { variable(MarkdownThemeColorRole.mutedBorder.cssVariable) }
+
+    private func variable(_ name: String) -> String {
+        resolution.cssVariables[name] ?? ""
+    }
+
+    /// The panel and web view background: the theme's own, or the terminal's
+    /// content background while the theme follows it.
+    func panelBackground(terminalContentBackground: NSColor) -> NSColor {
+        guard let color = resolution.panelBackground else { return terminalContentBackground }
+        return NSColor(
+            srgbRed: CGFloat(color.red) / 255,
+            green: CGFloat(color.green) / 255,
+            blue: CGFloat(color.blue) / 255,
+            alpha: 1
+        )
+    }
+
+    /// The header text colour: the theme's text colour on a theme background,
+    /// otherwise the terminal's.
+    func panelForeground(terminalForeground: NSColor) -> NSColor {
+        guard resolution.panelBackground != nil,
+              let hex = resolution.cssVariables[MarkdownThemeColorRole.text.cssVariable],
+              let text = MarkdownThemeColor(hex: hex) else { return terminalForeground }
+        return NSColor(
+            srgbRed: CGFloat(text.red) / 255,
+            green: CGFloat(text.green) / 255,
+            blue: CGFloat(text.blue) / 255,
+            alpha: CGFloat(text.alpha) / 255
+        )
+    }
+
+    /// The argument of `window.__cmuxSetMarkdownTheme` in `markdown-theme.js`.
+    var pagePayloadJSON: String? {
+        let payload: [String: Any] = [
+            "cssVariables": resolution.cssVariables,
+            "syntaxCSS": resolution.syntaxCSS,
+            "mermaid": resolution.mermaid.mapValues(\.foundationObject),
+            "vega": resolution.vega.mapValues(\.foundationObject),
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func resolve(
+        theme: MarkdownTheme,
+        appearance: MarkdownThemeAppearance,
+        backgroundColor: NSColor
+    ) -> MarkdownWebTheme {
+        MarkdownWebTheme(resolution: MarkdownThemeResolver.resolve(
+            theme,
+            appearance: appearance,
+            terminalBackground: backgroundColor
+        ))
+    }
+
+    /// The built-in `default` theme on `backgroundColor`, light or dark by the
+    /// background's brightness: the viewer's original look.
     static func resolve(backgroundColor: NSColor) -> MarkdownWebTheme {
-        let base = backgroundColor.markdownOpaqueSRGB
-        let isDark = !base.isLightColor
-        let overlayColor: NSColor = isDark ? .white : .black
-        let muted = base.markdownThemeOverlay(
-            targetContrast: isDark ? 1.09 : 1.06,
-            of: overlayColor
-        )
-        let neutralMuted = base.markdownThemeOverlay(
-            targetContrast: isDark ? 1.35 : 1.20,
-            of: overlayColor
-        )
-        let border = base.markdownThemeOverlay(
-            targetContrast: isDark ? 1.92 : 1.43,
-            of: overlayColor
-        )
-        return MarkdownWebTheme(
-            isDark: isDark,
-            background: "transparent",
-            mutedBackground: muted.markdownCSSColor,
-            neutralMutedBackground: neutralMuted.markdownCSSColor,
-            border: border.markdownCSSColor,
-            mutedBorder: border.withAlphaComponent(border.alphaComponent * 0.70).markdownCSSColor
-        )
+        resolve(theme: MarkdownThemeStore.builtInDefaultTheme, appearance: .auto, backgroundColor: backgroundColor)
     }
 }
 
@@ -461,73 +501,5 @@ final class MarkdownRendererSession {
 
     func renderedText() async -> String? {
         await ownedCoordinator.renderedText()
-    }
-}
-
-extension NSColor {
-    var markdownOpaqueSRGB: NSColor {
-        (usingColorSpace(.sRGB) ?? self).withAlphaComponent(1)
-    }
-
-    var markdownCSSColor: String {
-        let color = usingColorSpace(.sRGB) ?? self
-        var red: CGFloat = 0
-        var green: CGFloat = 0
-        var blue: CGFloat = 0
-        var alpha: CGFloat = 1
-        color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
-        let r = min(255, max(0, Int((red * 255).rounded())))
-        let g = min(255, max(0, Int((green * 255).rounded())))
-        let b = min(255, max(0, Int((blue * 255).rounded())))
-        let a = min(1, max(0, alpha))
-        return String(format: "rgba(%d, %d, %d, %.3f)", r, g, b, Double(a))
-    }
-
-    func markdownThemeOverlay(targetContrast: CGFloat, of color: NSColor) -> NSColor {
-        let base = markdownOpaqueSRGB
-        let overlay = color.markdownOpaqueSRGB
-        var low: CGFloat = 0
-        var high: CGFloat = 1
-        var result: CGFloat = 1
-
-        for _ in 0..<18 {
-            let mid = (low + high) / 2
-            let candidate = base.blended(withFraction: mid, of: overlay) ?? base
-            if candidate.markdownContrastRatio(with: base) < Double(targetContrast) {
-                low = mid
-            } else {
-                high = mid
-                result = mid
-            }
-        }
-
-        return overlay.withAlphaComponent(result)
-    }
-
-    var markdownRelativeLuminance: Double {
-        let color = usingColorSpace(.sRGB) ?? self
-        var red: CGFloat = 0
-        var green: CGFloat = 0
-        var blue: CGFloat = 0
-        var alpha: CGFloat = 1
-        color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
-
-        func linear(_ component: CGFloat) -> Double {
-            let value = Double(component)
-            if value <= 0.04045 {
-                return value / 12.92
-            }
-            return pow((value + 0.055) / 1.055, 2.4)
-        }
-
-        return (0.2126 * linear(red)) + (0.7152 * linear(green)) + (0.0722 * linear(blue))
-    }
-
-    func markdownContrastRatio(with other: NSColor) -> Double {
-        let first = markdownRelativeLuminance
-        let second = other.markdownRelativeLuminance
-        let lighter = max(first, second)
-        let darker = min(first, second)
-        return (lighter + 0.05) / (darker + 0.05)
     }
 }
