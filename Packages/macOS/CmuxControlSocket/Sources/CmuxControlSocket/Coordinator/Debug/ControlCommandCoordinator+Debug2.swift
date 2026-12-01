@@ -395,6 +395,34 @@ extension ControlCommandCoordinator {
         ]))
     }
 
+    // MARK: - debug.mobile.pairing_offer
+
+    /// `debug.mobile.pairing_offer` — issue a one-time iPhone pairing code and
+    /// return the offer URL the pairing window would show. Errors with
+    /// `unavailable` and the reason when the host is not listening.
+    func debugMobilePairingOffer() -> ControlCallResult {
+        guard let offer = debugContext?.controlDebugMobilePairingOffer() else {
+            return .err(code: "unavailable", message: Self.debugContextUnavailableResponse, data: nil)
+        }
+        guard let url = offer.url else {
+            return .err(code: "unavailable", message: offer.unavailableReason ?? "Pairing is unavailable", data: nil)
+        }
+        return .ok(.object(["url": .string(url)]))
+    }
+
+    // MARK: - debug.mobile.remove_paired_devices
+
+    /// `debug.mobile.remove_paired_devices` — unpair every phone, as Remove in
+    /// Settings > Mobile does, closing their connections. Lets an end-to-end
+    /// test (driving the phone, which types this into a Mac terminal) check
+    /// that a removed phone loses access.
+    func debugMobileRemovePairedDevices() -> ControlCallResult {
+        guard let removed = debugContext?.controlDebugMobileRemovePairedDevices() else {
+            return .err(code: "unavailable", message: Self.debugContextUnavailableResponse, data: nil)
+        }
+        return .ok(.object(["removed": .int(Int64(removed))]))
+    }
+
     // MARK: - debug.window.screenshot
 
     /// `debug.window.screenshot` — capture a window screenshot (shared v1

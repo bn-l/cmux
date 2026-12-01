@@ -65,25 +65,43 @@ final class TerminalSurfaceSpawnPolicyBridge: TerminalSurfaceSpawnPolicyProvidin
     }
 }
 
-// MARK: Byte tee
+// MARK: Mobile byte tee
 
-/// No-op ``TerminalByteTeeBinding``. The mobile PTY byte tee this once
-/// installed was removed with the phone-pairing stack; the `CmuxTerminal`
-/// runtime seam still requires a binding, so this satisfies it without
-/// installing a tee or retaining any per-surface state.
+/// Installs the libghostty PTY tee for `MobileTerminalByteTee` and keys
+/// drop/replay state by surface id, so a paired phone can replay and follow
+/// each terminal's output.
 final class TerminalMobileByteTeeBridge: TerminalByteTeeBinding {
-    /// No-op lease; nothing is retained, so `release()` has nothing to balance.
+    /// Wraps the retained tee userdata; `release()` runs exactly where the
+    /// surface releases its tee.
+    /// @unchecked Sendable: the Unmanaged box is exclusively owned by this
+    /// lease from install until release.
     final class Lease: TerminalByteTeeLease, @unchecked Sendable {
-        func release() {}
+        private let context: Unmanaged<MobileTerminalByteTeeUserdata>
+
+        init(context: Unmanaged<MobileTerminalByteTeeUserdata>) {
+            self.context = context
+        }
+
+        func release() {
+            context.release()
+        }
     }
 
     @MainActor
     func installTee(on surface: ghostty_surface_t, surfaceID: UUID) -> any TerminalByteTeeLease {
-        Lease()
+        let teeContext = Unmanaged.passRetained(MobileTerminalByteTeeUserdata(surfaceID: surfaceID))
+        ghostty_surface_set_pty_tee_cb(
+            surface,
+            cmuxMobileTerminalByteTeeCallback,
+            teeContext.toOpaque()
+        )
+        return Lease(context: teeContext)
     }
 
     @MainActor
-    func dropSurface(surfaceID: UUID) {}
+    func dropSurface(surfaceID: UUID) {
+        MobileTerminalByteTee.shared.dropSurface(surfaceID: surfaceID)
+    }
 }
 
 // MARK: Renderer reclamation

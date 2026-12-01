@@ -161,6 +161,23 @@ public protocol SettingsHostActions: AnyObject {
     /// `async` because the availability check probes a real bind.
     func applyMobilePairingPort(_ port: Int) async -> MobilePairingPortApplyResult
 
+    /// The phones paired with this Mac. The Mobile section lists them with a
+    /// Remove button. See ``mobilePairedDeviceUpdates()`` for live refresh.
+    func mobilePairedDevices() -> [MobilePairedDeviceSnapshot]
+
+    /// A stream that yields the paired-device list whenever it changes
+    /// (a phone paired, was removed, or authenticated).
+    func mobilePairedDeviceUpdates() -> AsyncStream<[MobilePairedDeviceSnapshot]>
+
+    /// Unpairs a phone and closes its open connections. Returns whether the
+    /// host removed it.
+    func removeMobilePairedDevice(id: String) async -> Bool
+
+    /// Asks the dictation transcription server at `serverURL` for its models
+    /// (`GET <url>/models`), for the Mobile section's model picker and Test
+    /// button.
+    func mobileDictationModels(serverURL: String) async -> MobileDictationModelsResult
+
     /// Shows the Sleepy Mode screensaver as a non-locking preview (any key/click
     /// exits, no Touch ID). The host owns the overlay window.
     func sleepyModePreview()
@@ -235,6 +252,22 @@ public extension SettingsHostActions {
     /// Default: save-for-later, for hosts without a live mobile service (previews/tests).
     func applyMobilePairingPort(_ port: Int) async -> MobilePairingPortApplyResult {
         (1...65535).contains(port) ? .savedForLater(port: port) : .invalid(requestedPort: port)
+    }
+
+    /// Default: none, for hosts without a live mobile service (previews/tests).
+    func mobilePairedDevices() -> [MobilePairedDeviceSnapshot] { [] }
+
+    /// Default: an immediately-finished stream, for hosts without a live mobile service.
+    func mobilePairedDeviceUpdates() -> AsyncStream<[MobilePairedDeviceSnapshot]> {
+        AsyncStream { $0.finish() }
+    }
+
+    /// Default: nothing to remove, for hosts without a live mobile service.
+    func removeMobilePairedDevice(id: String) async -> Bool { false }
+
+    /// Default: no transcription client, for previews/tests.
+    func mobileDictationModels(serverURL: String) async -> MobileDictationModelsResult {
+        .failed(String(localized: "settings.mobile.dictation.test.unavailable", defaultValue: "This build can't reach a transcription server."))
     }
 
     func sidebarFontSize() -> SettingsFontSize {

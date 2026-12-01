@@ -1,0 +1,61 @@
+// Shared.xcconfig: the server-free personal build (PLAN_ios_app_without_servers.md).
+
+// ==========================================
+// Project Identity
+// ==========================================
+PRODUCT_NAME = cmux
+PRODUCT_DISPLAY_NAME = cmux
+PRODUCT_BUNDLE_IDENTIFIER = com.benp.cmux
+// Free Apple ID personal team (Xcode > Settings > Accounts).
+DEVELOPMENT_TEAM = 77P63WP7BH
+CODE_SIGN_STYLE = Automatic
+MARKETING_VERSION = 1.0.0
+CURRENT_PROJECT_VERSION = 1
+
+// Dev-build identity, surfaced in-app (Settings > About) so a build is
+// tellable. ios/scripts/reload.sh overrides these on the xcodebuild command
+// line with the short git SHA and the --tag, and Config/Info.plist maps them
+// to the CMUXGitSHA / CMUXDevTag Info.plist keys that AppVersionInfo reads.
+CMUX_GIT_SHA =
+CMUX_DEV_TAG =
+
+// ==========================================
+// Platform Configuration
+// ==========================================
+IPHONEOS_DEPLOYMENT_TARGET = 18.4
+
+// (1 == iPhone, 2 == iPad)
+TARGETED_DEVICE_FAMILY = 1,2
+
+// ==========================================
+// Linking
+// ==========================================
+// GhosttyKit's static library carries C++ objects (glslang, SPIRV-Cross).
+// Upstream got the C++ runtime implicitly through the Sentry SDK, which this
+// build does not have.
+OTHER_LDFLAGS = $(inherited) -lc++
+
+// ==========================================
+// Info PLIST
+// ==========================================
+GENERATE_INFOPLIST_FILE = NO
+INFOPLIST_FILE = Config/Info.plist
+INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationLandscapeRight UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationPortrait
+INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = UIInterfaceOrientationLandscapeRight UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown
+INFOPLIST_KEY_NSCameraUsageDescription = Scan the pairing QR code your Mac shows.
+
+// ==========================================
+// Entitlements
+// ==========================================
+// None: no push, no Sign in with Apple, no keychain groups. A free Apple ID
+// personal team cannot sign those capabilities, and the app needs none of them.
+CODE_SIGN_ENTITLEMENTS =
+
+// ==========================================
+// Pairing URL scheme
+// ==========================================
+// The scheme the Mac's pairing QR uses, registered in CFBundleURLTypes
+// (Config/Info.plist) so the Camera app opens this app. Distinct from the
+// upstream App Store app's cmux-ios/cmux-ios-dev. Keep in sync with
+// CmxPairingURLScheme / CmxLocalPairingOffer.scheme in Packages/Shared/CMUXMobileCore.
+CMUX_IOS_URL_SCHEME = cmux-benp

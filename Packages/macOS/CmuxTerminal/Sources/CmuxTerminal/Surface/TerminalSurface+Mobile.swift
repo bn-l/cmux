@@ -24,7 +24,12 @@ extension TerminalSurface {
         let posX = (Double(col) + 0.5) * cellWidthPt
         let posY = (Double(row) + 0.5) * cellHeightPt
         ghostty_surface_mouse_pos(surface, posX, posY, GHOSTTY_MODS_NONE)
-        ghostty_surface_mouse_scroll(surface, 0, deltaLines, 0)
+        // The phone sends whole lines. A precision scroll in pixels (bit 0 of
+        // the scroll mods, ghostty/src/input/mouse.zig) moves exactly that many;
+        // a discrete (wheel) scroll would round each request up to a whole tick
+        // of 3 lines.
+        let precision: ghostty_input_scroll_mods_t = 1
+        ghostty_surface_mouse_scroll(surface, 0, deltaLines * Double(size.cell_height_px), precision)
     }
 
     /// Forward a mobile tap to this real surface as a left mouse click at the

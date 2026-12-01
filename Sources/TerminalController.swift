@@ -310,6 +310,24 @@ class TerminalController {
     )
     private var browserDownloadObserver: NSObjectProtocol?
 
+    // Paired-phone viewport reports per terminal surface, used by the mobile
+    // host handlers in TerminalController+MobileHost.swift (internal so that
+    // extension file can reach them).
+    struct MobileViewportReport {
+        var columns: Int; var rows: Int; var updatedAt: Date; var generation: UInt64? = nil
+        /// Sticky reports come from the dedicated `mobile.terminal.viewport`
+        /// RPC and live for the client's connection lifetime (cleared on
+        /// disconnect or surface detach), so an idle paired device keeps its
+        /// viewport border. Non-sticky reports piggyback on `terminal.input`
+        /// and expire on the TTL so a client that only ever typed once does
+        /// not pin the grid forever.
+        var sticky: Bool = false
+    }
+    static let mobileViewportReportTTL: TimeInterval = 5
+    var mobileViewportReportsBySurfaceID: [UUID: [String: MobileViewportReport]] = [:]
+    var mobileViewportGenerationsBySurfaceID: [UUID: [String: UInt64]] = [:]
+    var mobileViewportReportCleanupTimersBySurfaceID: [UUID: DispatchSourceTimer] = [:]
+
     func cleanupSurfaceState(surfaceIds: [UUID], paneIds: [UUID] = []) {
         for surfaceId in Set(surfaceIds) {
             v2BrowserFrameSelectorBySurface.removeValue(forKey: surfaceId)
@@ -705,6 +723,9 @@ class TerminalController {
     /// Update which window's TabManager receives socket commands.
     /// This is used when the user switches between multiple terminal windows.
     func setActiveTabManager(_ tabManager: TabManager?) {
+        if let tabManager {
+            AppDelegate.shared?.ensureMobileWorkspaceListObserver(for: tabManager)
+        }
         self.tabManager = tabManager
     }
 
@@ -5367,7 +5388,7 @@ class TerminalController {
         }
     }
 
-    private func readTerminalTextFromVTExportForSnapshot(
+    func readTerminalTextFromVTExportForSnapshot(
         terminalPanel: TerminalPanel,
         bindingAction: String = "write_screen_file:copy,vt",
         lineLimit: Int?,

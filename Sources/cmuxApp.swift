@@ -1453,6 +1453,7 @@ private let cmuxAuxiliaryWindowIdentifiers: Set<String> = [
     "cmux.recentlyClosedHistory",
     "cmux.tabBarBackdropLab",
     "cmux.taskManager",
+    "cmux.mobilePairingWindow",
     "cmux.aboutTitlebarDebug",
     "cmux.debugWindowControls",
     "cmux.browserImportHintDebug",

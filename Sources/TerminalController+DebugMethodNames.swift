@@ -34,6 +34,8 @@ extension TerminalController {
         "debug.notification.focus",
         "debug.notification.delivery_counts",
         "debug.markdown.eval",
+        "debug.mobile.pairing_offer",
+        "debug.mobile.remove_paired_devices",
         "debug.flash.count",
         "debug.flash.reset",
         "debug.canvas.command_scroll_hint",

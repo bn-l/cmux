@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>$(DEVELOPMENT_LANGUAGE)</string>
+	<key>CFBundleDisplayName</key>
+	<string>$(PRODUCT_DISPLAY_NAME)</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CMUXDevTag</key>
+	<string>$(CMUX_DEV_TAG)</string>
+	<key>CMUXGitSHA</key>
+	<string>$(CMUX_GIT_SHA)</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>com.benp.cmux.pair</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<!-- CMUX_IOS_URL_SCHEME (Config/Shared.xcconfig): cmux-benp, the scheme of
+				     the Mac's pairing QR. -->
+				<string>$(CMUX_IOS_URL_SCHEME)</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Scan the pairing QR code your Mac shows.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Connect to your paired Mac over Tailscale.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Record audio to transcribe your voice into the message box.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Attach photos to send to your terminal agent.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Transcribe your speech into the message box.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<!-- The in-app browser (WKWebView) loads pages the user navigates to,
+		     which include plain-HTTP sites and local dev servers (localhost,
+		     127.0.0.1, and RFC1918 private-LAN like 192.168.x). This key exempts
+		     ONLY WKWebView web content from ATS; the app's own API/auth/pairing
+		     traffic stays under ATS and still requires HTTPS. NSAllowsLocalNetworking
+		     alone would not cover routable private-LAN dev servers. -->
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+	</dict>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<true/>
+		<key>UISceneConfigurations</key>
+		<dict/>
+	</dict>
+	<key>UIApplicationSupportsIndirectInputEvents</key>
+	<true/>
+	<key>UILaunchScreen</key>
+	<dict/>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationPortraitUpsideDown</string>
+	</array>
+</dict>
+</plist>

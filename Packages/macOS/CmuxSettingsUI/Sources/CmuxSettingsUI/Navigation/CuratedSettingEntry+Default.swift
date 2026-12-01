@@ -199,6 +199,9 @@ extension Array where Element == CuratedSettingEntry {
             .init(section: .mobile, id: "iOSPairingHost", title: "iOS Pairing", synonyms: "ios iphone ipad mobile pairing local network permission sync"),
             .init(section: .mobile, id: "iOSPairingPort", title: String(localized: "settings.mobile.port", defaultValue: "Pairing Port"), synonyms: "mobile.iOSPairingHost.port ios iphone mobile pairing port tcp listener firewall conflict"),
             .init(section: .mobile, id: "iOSPairingDisplayName", title: String(localized: "settings.mobile.displayName", defaultValue: "Display Name"), synonyms: "mobile.iOSPairingHost.displayName ios iphone mobile pairing display name mac hostname device label"),
+            .init(section: .mobile, id: "phoneNotifications", title: String(localized: "settings.mobile.phoneNotifications", defaultValue: "Notify iPhones"), synonyms: "mobile.phoneNotifications ios iphone phone notifications forward away idle locked push alert"),
+            .init(section: .mobile, id: "dictationServerURL", title: String(localized: "settings.mobile.dictation.server", defaultValue: "Dictation Server"), synonyms: "mobile.dictation.serverURL ios iphone dictation voice speech transcription whisper openai server url"),
+            .init(section: .mobile, id: "dictationModel", title: String(localized: "settings.mobile.dictation.model", defaultValue: "Dictation Model"), synonyms: "mobile.dictation.model ios iphone dictation voice speech transcription whisper model"),
 
             // Custom Sidebars
             .init(section: .customSidebars, id: "enabled", title: String(localized: "settings.customSidebars.enabled", defaultValue: "Show Custom Sidebars"), synonyms: "custom sidebars enable show vibe swift json interpreted picker beta"),

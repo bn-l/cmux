@@ -5,8 +5,7 @@ import Foundation
 
 /// Renders a pairing payload string as a scanner-friendly QR bitmap.
 ///
-/// The rendering half of the pairing-QR domain (``CmxPairingQRCode`` is the
-/// payload half). The output is one pixel per module, pure black on pure
+/// The payload is a ``CmxLocalPairingOffer`` URL. The output is one pixel per module, pure black on pure
 /// white, with the full ISO/IEC 18004 quiet zone baked into the bitmap, so
 /// the white margin scales with the code no matter how the host view lays it
 /// out and stays white regardless of app theme. Callers upscale with

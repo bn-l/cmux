@@ -408,5 +408,34 @@ extension TerminalController: ControlDebugContext {
     func controlDebugPortalStats() -> JSONValue? {
         JSONValue(foundationObject: TerminalWindowPortalRegistry.debugPortalStats())
     }
+
+    // MARK: - debug.mobile.pairing_offer
+
+    func controlDebugMobilePairingOffer() -> (url: String?, unavailableReason: String?) {
+        let host = MobileHostService.shared
+        if let reason = host.pairingUnavailableReason() {
+            return (nil, String(describing: reason))
+        }
+        guard let issued = host.makePairingOffer() else {
+            return (nil, "not listening")
+        }
+        return (issued.offer.urlString, nil)
+    }
+
+    // MARK: - debug.mobile.remove_paired_devices
+
+    func controlDebugMobileRemovePairedDevices() -> Int {
+        let host = MobileHostService.shared
+        var removed = 0
+        for device in host.pairedDevices {
+            do {
+                try host.removePairedDevice(id: device.id)
+                removed += 1
+            } catch {
+                NSLog("debug.mobile.remove_paired_devices: removing %@ failed: %@", device.id, String(describing: error))
+            }
+        }
+        return removed
+    }
 #endif
 }

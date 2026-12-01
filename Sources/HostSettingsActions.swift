@@ -1,4 +1,5 @@
 import AppKit
+import CMUXMobileCore
 import CmuxWorkspaces
 import CmuxSettings
 import CmuxSettingsUI
@@ -278,6 +279,176 @@ final class HostSettingsActions: SettingsHostActions {
         CmuxGhosttyConfigSettingEditor().formattedFontSize(points)
     }
 
+    func mobilePairingStatus() -> MobilePairingStatusSnapshot? {
+        Self.mobilePairingSnapshot(from: MobileHostService.shared.statusSnapshot())
+    }
+
+    func mobilePairingStatusUpdates() -> AsyncStream<MobilePairingStatusSnapshot> {
+        AsyncStream { continuation in
+            // Bridge the notification through a Sendable `Void` signal stream so
+            // the non-Sendable `Notification` never crosses into the MainActor
+            // drain task. Mirrors `UserDefaultsSettingsStore.values(for:)`.
+            let (signals, signalContinuation) = AsyncStream<Void>.makeStream(
+                bufferingPolicy: .bufferingNewest(1)
+            )
+            let observer = MobileHostStatusObserverToken(
+                NotificationCenter.default.addObserver(
+                    forName: .mobileHostStatusDidChange,
+                    object: nil,
+                    queue: nil
+                ) { _ in
+                    signalContinuation.yield(())
+                }
+            )
+            let drainTask = Task { @MainActor in
+                // Seed with the current status, then forward every change.
+                continuation.yield(Self.mobilePairingSnapshot(from: MobileHostService.shared.statusSnapshot()))
+                for await _ in signals {
+                    if Task.isCancelled { break }
+                    continuation.yield(Self.mobilePairingSnapshot(from: MobileHostService.shared.statusSnapshot()))
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in
+                drainTask.cancel()
+                signalContinuation.finish()
+                observer.remove()
+            }
+        }
+    }
+
+    /// Maps the host's ``MobileHostServiceStatus`` into the settings package's
+    /// Foundation-only ``MobilePairingStatusSnapshot``. Static so the status
+    /// stream's forwarding task does not retain this host bridge.
+    private static func mobilePairingSnapshot(from status: MobileHostServiceStatus) -> MobilePairingStatusSnapshot {
+        let routes = status.routes.compactMap { route -> MobilePairingRoute? in
+            guard case let .hostPort(host, port) = route.endpoint else { return nil }
+            return MobilePairingRoute(
+                id: route.id,
+                kindLabel: routeKindLabel(route.kind),
+                host: host,
+                port: port
+            )
+        }
+        return MobilePairingStatusSnapshot(
+            isRunning: status.isRunning,
+            configuredPort: status.configuredPort,
+            boundPort: status.port,
+            usesEphemeralFallback: status.usesEphemeralFallback,
+            activeConnectionCount: status.activeConnectionCount,
+            routes: routes
+        )
+    }
+
+    func openMobilePairingWindow() {
+        MobilePairingWindowController.shared.show()
+    }
+
+    func mobilePairedDevices() -> [MobilePairedDeviceSnapshot] {
+        Self.pairedDeviceSnapshots(MobileHostService.shared.pairedDevices)
+    }
+
+    func mobilePairedDeviceUpdates() -> AsyncStream<[MobilePairedDeviceSnapshot]> {
+        AsyncStream { continuation in
+            let (signals, signalContinuation) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            let observer = MobileHostStatusObserverToken(
+                NotificationCenter.default.addObserver(forName: .mobilePairedDevicesDidChange, object: nil, queue: nil) { _ in
+                    signalContinuation.yield(())
+                }
+            )
+            let drainTask = Task { @MainActor in
+                continuation.yield(Self.pairedDeviceSnapshots(MobileHostService.shared.pairedDevices))
+                for await _ in signals {
+                    if Task.isCancelled { break }
+                    continuation.yield(Self.pairedDeviceSnapshots(MobileHostService.shared.pairedDevices))
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in
+                drainTask.cancel()
+                signalContinuation.finish()
+                observer.remove()
+            }
+        }
+    }
+
+    func removeMobilePairedDevice(id: String) async -> Bool {
+        do {
+            try MobileHostService.shared.removePairedDevice(id: id)
+            return true
+        } catch {
+            hostSettingsLogger.error("removing paired device \(id, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+            return false
+        }
+    }
+
+    func mobileDictationModels(serverURL: String) async -> MobileDictationModelsResult {
+        guard let url = MobileDictationTranscriber.serverURL(serverURL) else {
+            return .failed(String(
+                localized: "settings.mobile.dictation.test.invalidURL",
+                defaultValue: "Enter an http:// or https:// address, e.g. http://127.0.0.1:9477/v1."
+            ))
+        }
+        do {
+            return .models(try await MobileDictationTranscriber().models(at: url))
+        } catch {
+            hostSettingsLogger.error("dictation server test failed: \(String(describing: error), privacy: .public)")
+            return .failed(Self.dictationTestFailureMessage(error))
+        }
+    }
+
+    private static func dictationTestFailureMessage(_ failure: MobileDictationTranscriber.Failure) -> String {
+        switch failure {
+        case .timedOut:
+            String(localized: "settings.mobile.dictation.test.timeout", defaultValue: "The server didn't answer in time.")
+        case let .httpStatus(status, _):
+            String(localized: "settings.mobile.dictation.test.http", defaultValue: "The server answered HTTP \(status).")
+        case .malformedResponse:
+            String(localized: "settings.mobile.dictation.test.malformed", defaultValue: "The server's answer isn't an OpenAI-compatible model list.")
+        case let .unreachable(detail):
+            String(localized: "settings.mobile.dictation.test.unreachable", defaultValue: "Couldn't reach the server: \(detail)")
+        case .notConfigured, .invalidRequest, .unsupportedFormat, .emptyAudio, .tooLarge:
+            String(localized: "settings.mobile.dictation.test.unreachable", defaultValue: "Couldn't reach the server: \(String(describing: failure))")
+        }
+    }
+
+    private static func pairedDeviceSnapshots(_ devices: [MobilePairedDevice]) -> [MobilePairedDeviceSnapshot] {
+        devices.map { MobilePairedDeviceSnapshot(id: $0.id, name: $0.name, pairedAt: $0.pairedAt, lastSeenAt: $0.lastSeenAt) }
+    }
+
+    func mobilePairingDefaultDisplayName() -> String {
+        // The Mac's system name, the pairing name used when no override is set.
+        // Stable across override edits, so the placeholder never goes stale.
+        Host.current().localizedName ?? ""
+    }
+
+    func applyMobilePairingPort(_ port: Int) async -> MobilePairingPortApplyResult {
+        switch await MobileHostService.shared.applyConfiguredPort(port) {
+        case .applied(let bound):
+            return .applied(port: bound)
+        case .portInUse:
+            return .portInUse(requestedPort: port)
+        case .savedWhileDisabled:
+            return .savedForLater(port: port)
+        case .invalid:
+            return .invalid(requestedPort: port)
+        }
+    }
+
+    /// Localized transport label for a pairing route shown in diagnostics.
+    private static func routeKindLabel(_ kind: CmxAttachTransportKind) -> String {
+        switch kind {
+        case .tailscale:
+            return String(localized: "settings.mobile.route.tailscale", defaultValue: "Tailscale")
+        case .debugLoopback:
+            return String(localized: "settings.mobile.route.loopback", defaultValue: "Loopback")
+        case .iroh:
+            return String(localized: "settings.mobile.route.iroh", defaultValue: "Iroh")
+        case .websocket:
+            return String(localized: "settings.mobile.route.websocket", defaultValue: "WebSocket")
+        }
+    }
+
     /// Writes a clamped font-size value to cmux's editable Ghostty config and
     /// triggers a live reload so open windows re-render at the new size.
     ///
@@ -298,6 +469,23 @@ final class HostSettingsActions: SettingsHostActions {
         return true
     }
 
+}
+
+/// Wraps the opaque observer returned by `NotificationCenter.addObserver` so the
+/// `@Sendable` stream-termination closure can hold it for removal. Objective-C
+/// doesn't model `Sendable`; the token is immutable and only hands the opaque
+/// observer back to NotificationCenter's thread-safe removal API. CmuxSettings
+/// has an identical internal token, which isn't `public`, so it's duplicated.
+final class MobileHostStatusObserverToken: @unchecked Sendable {
+    private let token: NSObjectProtocol
+
+    init(_ token: NSObjectProtocol) {
+        self.token = token
+    }
+
+    func remove() {
+        NotificationCenter.default.removeObserver(token)
+    }
 }
 
 /// Serializes cmux Ghostty config writes for the font-size settings so rapid

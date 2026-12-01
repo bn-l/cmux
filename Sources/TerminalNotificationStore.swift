@@ -184,6 +184,8 @@ final class TerminalNotificationStore: ObservableObject {
             refreshUnreadPresentation()
             logReadStateChanges(from: oldValue)
             if !suppressNotificationDiffPublishing { CmuxEventBus.shared.publishNotificationChanges(oldValue: oldValue, newValue: notifications) }
+            // Every change, clears included: a paired phone mirrors them all.
+            MobileNotificationRelay.shared.notificationsDidChange(from: oldValue, to: notifications, unreadCount: indexes.unreadCount)
         }
     }
     @Published private(set) var notificationMenuSnapshot = NotificationMenuSnapshotBuilder.make(notifications: [])
@@ -278,6 +280,23 @@ final class TerminalNotificationStore: ObservableObject {
     var lastNotificationDateByCooldownKey: [String: Date] = [:]
     var lastNotificationHookFailureDateByKey: [NotificationHookFailureThrottleKey: Date] = [:]
     private var indexes = NotificationIndexes()
+
+    /// Unread notification entries, the count a paired phone's badge mirrors.
+    /// The phone's banners mirror notification entries, so this excludes the
+    /// workspace-level manual unread indicators the Dock badge also counts.
+    var unreadNotificationCount: Int { indexes.unreadCount }
+
+    /// Which of a paired phone's delivered banner ids are handled on this Mac:
+    /// still in the store and read, or recently read/removed here (the
+    /// relay's tombstones). An id that is currently unread is never handled,
+    /// even with an older tombstone. Ids this Mac has never seen are not
+    /// reported, so the phone leaves banners from another Mac alone.
+    func reconcileHandledNotificationIDs(deliveredIDs: [UUID]) -> [String] {
+        var isReadByID: [UUID: Bool] = [:]
+        for notification in notifications { isReadByID[notification.id] = notification.isRead }
+        let relay = MobileNotificationRelay.shared
+        return deliveredIDs.filter { isReadByID[$0] ?? relay.wasDismissed($0) }.map(\.uuidString)
+    }
 
     private init(userNotificationCenter: UserNotificationCenterService) {
         self.userNotificationCenter = userNotificationCenter
