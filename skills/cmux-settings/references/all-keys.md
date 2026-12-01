@@ -81,7 +81,7 @@ Terminal presentation settings from Settings > Terminal.
 | `terminal.textBoxSubmitActions` | array | `[]` | Configurable TextBox submit actions shown on the submit button, Shift-Tab cycle, and right-click menu. |
 | `terminal.resumeCommands` | array | `[]` | Signed command-prefix approvals for restoring non-agent terminal surfaces. cmux writes this list when you approve a surface resume command. |
 | `terminal.uploadCommands` | array | `[]` | Host-scoped rules that replace the built-in scp for terminal file drops and pastes over SSH. When the ssh destination matches a rule, cmux runs that rule's command once per file instead of scp, and inserts the command's stdout at the cursor (verbatim, with control characters stripped); if the command prints nothing, cmux inserts the shell-escaped remote path it chose instead. Per-file outputs are space-joined. First matching enabled rule wins; no match runs the built-in scp unchanged. A non-zero exit, timeout, or cancel inserts nothing. |
-| `terminal.smoothScrolling` | boolean | `true` | Use native pixel-precise scrollback for trackpad and Magic Mouse gestures instead of Ghostty's row-based wheel handling. |
+| `terminal.smoothScrolling` | boolean | `true` | Use native pixel-precise scrollback for trackpad and Magic Mouse gestures, moving the same distance as the gesture. Set to false to scroll exactly like Ghostty: a whole row at a time, at Ghostty's speed. |
 
 ## notifications
 

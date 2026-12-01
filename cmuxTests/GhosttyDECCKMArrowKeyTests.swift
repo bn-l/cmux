@@ -21,7 +21,7 @@ struct GhosttyDECCKMArrowKeyTests {
     }
 
     @Test
-    func windowKeyEquivalentTerminalArrowsEncodeDECCKMBytes() throws {
+    func windowKeyEquivalentTerminalArrowsEncodeDECCKMBytes() async throws {
         AppDelegate.installWindowResponderSwizzlesForTesting()
 
         let captureReadyMarker = "CMUX_DECCKM_READY_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
@@ -55,26 +55,20 @@ struct GhosttyDECCKMArrowKeyTests {
         try script.write(to: scriptURL, atomically: true, encoding: .utf8)
         defer { try? FileManager.default.removeItem(at: scriptURL) }
 
-        let hostedTerminal = try makeHostedTerminalWindow(
+        let hostedTerminal = try await makeHostedTerminalWindow(
             initialCommand: "/usr/bin/python3 \(shellSingleQuoted(scriptURL.path))"
         )
         let window = hostedTerminal.window
         let surfaceView = hostedTerminal.surfaceView
         defer { window.orderOut(nil) }
 
-        // Headless CI runners can fail to initialize a Metal-backed Ghostty
-        // surface. In that environment the predicate tests below still cover
-        // the routing decision; this byte-level integration path needs a live
-        // surface to poll terminal text.
-        guard hostedTerminal.surface.hasLiveSurface else { return }
-
         #expect(window.makeFirstResponder(surfaceView), "Expected terminal surface to own first responder")
 
-        let readyText = try waitForTerminalText(from: hostedTerminal) {
+        let readyText = try await waitForTerminalText(from: hostedTerminal) {
             $0.contains(captureReadyMarker)
         }
         #expect(readyText.contains(captureReadyMarker), "Expected DECCKM capture harness to become ready")
-        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        try await Task.sleep(for: .milliseconds(200))
 
         let navigationKeys: [(name: String, characters: String, keyCode: UInt16)] = [
             ("up", String(UnicodeScalar(NSUpArrowFunctionKey)!), 126),
@@ -108,7 +102,7 @@ struct GhosttyDECCKMArrowKeyTests {
             }
         }
 
-        let captureText = try waitForTerminalText(from: hostedTerminal, timeout: 5) {
+        let captureText = try await waitForTerminalText(from: hostedTerminal, timeout: 5) {
             $0.contains(captureMarker)
         }
         let markerRange = try #require(captureText.range(of: "\(captureMarker)="))
@@ -173,7 +167,10 @@ struct GhosttyDECCKMArrowKeyTests {
         ))
     }
 
-    private func makeHostedTerminalWindow(initialCommand: String? = nil) throws -> HostedTerminalWindow {
+    // Waits suspend instead of spinning the run loop: a Swift Testing @MainActor body runs
+    // as a main-queue job, so a nested run loop never drains the main queue and the
+    // surface's startup work (and with it the runtime surface) would never run.
+    private func makeHostedTerminalWindow(initialCommand: String? = nil) async throws -> HostedTerminalWindow {
         _ = NSApplication.shared
 
         let surface = TerminalSurface(
@@ -203,7 +200,15 @@ struct GhosttyDECCKMArrowKeyTests {
         contentView.layoutSubtreeIfNeeded()
         hostedView.setVisibleInUI(true)
         hostedView.setActive(true)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        try await Task.sleep(for: .milliseconds(50))
+        let liveDeadline = Date().addingTimeInterval(10)
+        while !surface.hasLiveSurface, Date() < liveDeadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        try #require(
+            surface.hasLiveSurface,
+            "Needs a live Ghostty surface (a Metal device); the byte-level check cannot run without one"
+        )
 
         return HostedTerminalWindow(
             surface: surface,
@@ -214,15 +219,17 @@ struct GhosttyDECCKMArrowKeyTests {
     }
 
     private func readTerminalText(from terminal: HostedTerminalWindow) throws -> String {
+        // SCREEN is scrollback plus the active screen. SURFACE would be the scrollback
+        // history alone, which is empty until output scrolls off the top.
         let runtimeSurface = try #require(terminal.surface.surface)
         let topLeft = ghostty_point_s(
-            tag: GHOSTTY_POINT_SURFACE,
+            tag: GHOSTTY_POINT_SCREEN,
             coord: GHOSTTY_POINT_COORD_TOP_LEFT,
             x: 0,
             y: 0
         )
         let bottomRight = ghostty_point_s(
-            tag: GHOSTTY_POINT_SURFACE,
+            tag: GHOSTTY_POINT_SCREEN,
             coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT,
             x: 0,
             y: 0
@@ -247,12 +254,12 @@ struct GhosttyDECCKMArrowKeyTests {
         from terminal: HostedTerminalWindow,
         timeout: TimeInterval = 5,
         matching predicate: (String) -> Bool
-    ) throws -> String {
+    ) async throws -> String {
         let deadline = Date().addingTimeInterval(timeout)
         var latest = try readTerminalText(from: terminal)
         while Date() < deadline {
             if predicate(latest) { return latest }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+            try await Task.sleep(for: .milliseconds(50))
             latest = try readTerminalText(from: terminal)
         }
         return latest

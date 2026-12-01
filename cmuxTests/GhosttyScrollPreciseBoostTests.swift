@@ -9,8 +9,8 @@ import Testing
 
 /// Regression coverage for high-resolution mice (e.g. Logitech free-spin
 /// wheels) being double-amplified in the terminal. Such mice report precise
-/// scrolling deltas like a trackpad but carry no gesture phase, so the 2x boost
-/// must not apply to them.
+/// scrolling deltas like a trackpad but carry no gesture phase, so with smooth
+/// scrolling on the 2x boost must not apply to them (upstream #6449).
 @Suite
 struct GhosttyScrollPreciseBoostTests {
     @Test
@@ -19,7 +19,8 @@ struct GhosttyScrollPreciseBoostTests {
             GhosttyTerminalScrollBoost(
                 hasPreciseScrollingDeltas: true,
                 phase: .changed,
-                momentumPhase: []
+                momentumPhase: [],
+                scrollsLikeGhostty: false
             ).shouldDoublePreciseScrollDelta
         )
     }
@@ -30,7 +31,8 @@ struct GhosttyScrollPreciseBoostTests {
             GhosttyTerminalScrollBoost(
                 hasPreciseScrollingDeltas: true,
                 phase: [],
-                momentumPhase: .changed
+                momentumPhase: .changed,
+                scrollsLikeGhostty: false
             ).shouldDoublePreciseScrollDelta
         )
     }
@@ -42,7 +44,8 @@ struct GhosttyScrollPreciseBoostTests {
             !GhosttyTerminalScrollBoost(
                 hasPreciseScrollingDeltas: true,
                 phase: [],
-                momentumPhase: []
+                momentumPhase: [],
+                scrollsLikeGhostty: false
             ).shouldDoublePreciseScrollDelta
         )
     }
@@ -53,7 +56,51 @@ struct GhosttyScrollPreciseBoostTests {
             !GhosttyTerminalScrollBoost(
                 hasPreciseScrollingDeltas: false,
                 phase: [],
-                momentumPhase: []
+                momentumPhase: [],
+                scrollsLikeGhostty: false
+            ).shouldDoublePreciseScrollDelta
+        )
+    }
+}
+
+/// With smooth scrolling off cmux scrolls exactly like Ghostty, whose app doubles
+/// every precise event (`SurfaceView_AppKit.scrollWheel`) and no other.
+@Suite
+struct GhosttyScrollPreciseBoostGhosttyModeTests {
+    @Test
+    func highResMouseWithoutPhaseIsBoostedLikeGhostty() {
+        #expect(
+            GhosttyTerminalScrollBoost(
+                hasPreciseScrollingDeltas: true,
+                phase: [],
+                momentumPhase: [],
+                scrollsLikeGhostty: true
+            ).shouldDoublePreciseScrollDelta
+        )
+    }
+
+    @Test
+    func trackpadPhasesAreBoostedLikeGhostty() {
+        for (phase, momentumPhase) in [(NSEvent.Phase.changed, NSEvent.Phase()), ([], .changed)] {
+            #expect(
+                GhosttyTerminalScrollBoost(
+                    hasPreciseScrollingDeltas: true,
+                    phase: phase,
+                    momentumPhase: momentumPhase,
+                    scrollsLikeGhostty: true
+                ).shouldDoublePreciseScrollDelta
+            )
+        }
+    }
+
+    @Test
+    func notchedMouseIsNotBoostedLikeGhostty() {
+        #expect(
+            !GhosttyTerminalScrollBoost(
+                hasPreciseScrollingDeltas: false,
+                phase: [],
+                momentumPhase: [],
+                scrollsLikeGhostty: true
             ).shouldDoublePreciseScrollDelta
         )
     }

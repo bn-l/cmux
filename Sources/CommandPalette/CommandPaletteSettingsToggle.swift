@@ -419,7 +419,7 @@ enum CommandPaletteSettingsToggleCommands {
                     String(localized: "settings.terminal.smoothScrolling", defaultValue: "Smooth Terminal Scrolling")
                 },
                 sectionTitle: terminal,
-                keywords: ["terminal.smoothScrolling", "terminal", "smooth", "scroll", "scrollback", "trackpad"],
+                keywords: ["terminal.smoothScrolling", "terminal", "smooth", "scroll", "scrollback", "trackpad", "ghostty"],
                 defaultValue: TerminalSmoothScrollingSettings.defaultEnabled,
                 defaultsKey: TerminalSmoothScrollingSettings.enabledKey,
                 didSet: { _, _, notificationCenter in

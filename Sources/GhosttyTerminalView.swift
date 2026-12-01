@@ -3656,7 +3656,16 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
     private let _renderedFrameLock = NSLock()
     nonisolated let selectionAccessibilitySignal = TerminalSelectionAccessibilitySignal()
     private var selectionAccessibilityNotifier: TerminalSelectionAccessibilityNotifier?
+    /// Ghostty's cell size in backing pixels, exactly as `GHOSTTY_ACTION_CELL_SIZE`
+    /// reports it (upstream cmux stores it unconverted; Ghostty's own app converts).
+    /// Use `cellSizeInPoints` wherever it meets AppKit geometry.
     var cellSize: CGSize = .zero
+
+    /// `cellSize` in points, the unit of view, clip-view and scroll-document geometry.
+    var cellSizeInPoints: CGSize {
+        let backingScaleFactor = max(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1, 1)
+        return CGSize(width: cellSize.width / backingScaleFactor, height: cellSize.height / backingScaleFactor)
+    }
     private var lastKnownMousePointInView: NSPoint?
     private var ghosttyMouseShape: ghostty_action_mouse_shape_e = GHOSTTY_MOUSE_SHAPE_TEXT
     static func retainRenderedFrameNotifications() -> () -> Void {
@@ -4572,6 +4581,13 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
         return true
     }
 
+#if DEBUG
+    /// The keyboard copy-mode cursor overlay's frame in this view, or nil while it is hidden.
+    var debugKeyboardCopyModeCursorFrame: NSRect? {
+        keyboardCopyModeCursorOverlayView.isHidden ? nil : keyboardCopyModeCursorOverlayView.frame
+    }
+#endif
+
     private func setKeyboardCopyModeActive(_ active: Bool) {
         keyboardCopyModeInputState.reset()
         keyboardCopyModeVisualActive = false
@@ -4648,13 +4664,10 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
         let size = ghostty_surface_size(surface)
         let backingRows = max(Int(size.rows), 1)
         let columns = max(Int(size.columns), 1)
+        // `cellSize` and `size.cell_*_px` are both backing pixels; the grid is laid out in points.
         let backingScaleFactor = max(window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1, 1)
-        let resolvedCellWidth = cellSize.width > 0
-            ? cellSize.width
-            : CGFloat(size.cell_width_px) / backingScaleFactor
-        let resolvedCellHeight = cellSize.height > 0
-            ? cellSize.height
-            : CGFloat(size.cell_height_px) / backingScaleFactor
+        let resolvedCellWidth = (cellSize.width > 0 ? cellSize.width : CGFloat(size.cell_width_px)) / backingScaleFactor
+        let resolvedCellHeight = (cellSize.height > 0 ? cellSize.height : CGFloat(size.cell_height_px)) / backingScaleFactor
         guard resolvedCellWidth > 0, resolvedCellHeight > 0 else { return nil }
 
         let rows = terminalKeyboardCopyModeVisibleViewportRows(
@@ -4662,15 +4675,14 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
             viewHeight: Double(bounds.height),
             cellHeight: Double(resolvedCellHeight)
         )
-        let terminalWidth = CGFloat(columns) * resolvedCellWidth
-        let terminalHeight = CGFloat(rows) * resolvedCellHeight
+        // Ghostty anchors the grid at the top-left padding, not centered (see `ghosttyGridOrigin`).
         return KeyboardCopyModeGridMetrics(
             rows: rows,
             columns: columns,
             cellWidth: resolvedCellWidth,
             cellHeight: resolvedCellHeight,
-            xInset: max(0, (bounds.width - terminalWidth) / 2),
-            yInset: max(0, (bounds.height - terminalHeight) / 2),
+            xInset: Self.ghosttyGridOrigin.x,
+            yInset: Self.ghosttyGridOrigin.y,
             viewHeight: bounds.height
         )
     }
@@ -9209,6 +9221,13 @@ final class GhosttySurfaceScrollView: NSView {
     /// application to the clip view. Accumulated so several packets between two
     /// synchronization passes cannot lose a move.
     private var pendingGhosttyRowDelta: Double?
+    /// The viewport row (from the top of scrollback) the clip view was last left on,
+    /// and the scrollback total Ghostty reported then. AppKit keeps a non-flipped clip
+    /// view's distance from the *bottom* when its height changes while Ghostty keeps
+    /// the top row, so after a pane resize the clip geometry no longer names the row
+    /// being read. These do.
+    private var heldRowOffset: CGFloat?
+    private var heldScrollbackTotal: UInt64?
     private var liveScrollUpdateGeneration = 0
     /// Generation of the coalesced update currently queued, if any. A generation
     /// rather than a flag so a cancelled update cannot swallow its replacement.
@@ -12312,7 +12331,7 @@ final class GhosttySurfaceScrollView: NSView {
             documentHeight: documentView.frame.height,
             viewportOriginY: visibleRect.origin.y,
             viewportHeight: visibleRect.height,
-            cellHeight: surfaceView.cellSize.height
+            cellHeight: surfaceView.cellSizeInPoints.height
         )
     }
 
@@ -12321,13 +12340,14 @@ final class GhosttySurfaceScrollView: NSView {
         return GhosttyTerminalScrollGeometry.maximumRowOffset(
             documentHeight: documentView.frame.height,
             viewportHeight: visibleRect.height,
-            cellHeight: surfaceView.cellSize.height
+            cellHeight: surfaceView.cellSizeInPoints.height
         )
     }
 
     private func scroll(toRowOffset rowOffset: CGFloat) {
-        let cellHeight = surfaceView.cellSize.height
+        let cellHeight = surfaceView.cellSizeInPoints.height
         guard cellHeight > 0 else { return }
+        defer { heldRowOffset = currentRowOffset() }
         let visibleRect = scrollView.contentView.documentVisibleRect
         guard let originY = GhosttyTerminalScrollGeometry.viewportOriginY(
             rowOffset: rowOffset,
@@ -12429,8 +12449,12 @@ final class GhosttySurfaceScrollView: NSView {
 
     private func synchronizeScrollViewGeometry() {
         var didChangeGeometry = false
-        let previousRowOffset = currentRowOffset()
-        let previousMaxRowOffset = maxRowOffset()
+        let previousRowOffset = heldRowOffset ?? currentRowOffset()
+        let previousScrollbackTotal = heldScrollbackTotal
+        defer {
+            heldRowOffset = currentRowOffset()
+            heldScrollbackTotal = surfaceView.scrollbar?.total
+        }
         let ghosttyRowDelta = pendingGhosttyRowDelta
         pendingGhosttyRowDelta = nil
 
@@ -12448,27 +12472,28 @@ final class GhosttySurfaceScrollView: NSView {
                 // libghostty reported a move it made itself — eviction, a keyboard
                 // scroll, a prompt jump. The delta is exact, so follow it.
                 anchorScrollback(to: previousRowOffset + CGFloat(ghosttyRowDelta))
-            } else if didChangeGeometry,
-                      let previousMaxRowOffset,
-                      let maximum = maxRowOffset(),
-                      maximum < previousMaxRowOffset {
-                // No packet to attribute — a layout or cell-size pass, or a report
-                // whose row collided with one recently held — and scrollback capacity
-                // fell, so rows were pruned above the anchor and it moved up by the
-                // shortfall. Approximate: a prune that arrives with appends in the same
-                // packet understates by the appended count. Prunes reported as an exact
-                // delta above do not come through here.
-                anchorScrollback(to: previousRowOffset + maximum - previousMaxRowOffset)
-            } else if didChangeGeometry {
-                // Rows were appended below the anchor, which leaves its offset from the
-                // top alone. AppKit's default holds a fixed distance from the *bottom*,
-                // which would instead drag the viewport toward the newest output.
+            } else if let previousScrollbackTotal,
+                      let total = surfaceView.scrollbar?.total,
+                      total < previousScrollbackTotal {
+                // No packet to attribute — a report whose row collided with one
+                // recently held — and scrollback shrank, so rows were pruned above the
+                // anchor and it moved up by the shortfall. Approximate: a prune that
+                // arrives with appends in the same packet understates by the appended
+                // count. Prunes reported as an exact delta above do not come through
+                // here. Measured on the total, not the maximum offset: a taller pane
+                // also lowers the maximum without pruning anything.
+                anchorScrollback(to: previousRowOffset - CGFloat(previousScrollbackTotal - total))
+            } else {
+                // Rows appended below the anchor, a layout or cell-size pass, or a
+                // resized pane: none of these moves the row being read. AppKit's
+                // default holds a fixed distance from the *bottom*, which would drag
+                // the viewport toward the newest output or shift it by the resize.
                 anchorScrollback(to: previousRowOffset)
             }
         }
 
         if !isLiveScrolling {
-            let cellHeight = surfaceView.cellSize.height
+            let cellHeight = surfaceView.cellSizeInPoints.height
             if cellHeight > 0, let scrollbar = surfaceView.scrollbar {
                 let targetRowOffset = CGFloat(scrollbar.offset)
 
@@ -12506,6 +12531,7 @@ final class GhosttySurfaceScrollView: NSView {
         synchronizeSurfaceView()
         guard !isSynchronizingScrollView else { return }
         // This bounds change came from the user, not from our own reconciliation.
+        heldRowOffset = currentRowOffset()
         // `synchronizeScrollView()` gates auto-follow on `userScrolledAwayFromBottom`
         // and can run from an in-flight libghostty scrollbar packet before the
         // coalesced commit below, so update the flag now: deferring it lets a stale
@@ -12517,7 +12543,7 @@ final class GhosttySurfaceScrollView: NSView {
     }
 
     private func updateUserScrolledAwayFromBottom() {
-        let cellHeight = surfaceView.cellSize.height
+        let cellHeight = surfaceView.cellSizeInPoints.height
         guard cellHeight > 0, let rowOffset = currentRowOffset() else { return }
         let maximum = maxRowOffset() ?? rowOffset
         let distanceFromBottom = max(maximum - rowOffset, 0) * cellHeight
@@ -12541,7 +12567,7 @@ final class GhosttySurfaceScrollView: NSView {
     }
 
     private func handleLiveScroll(force: Bool = false) {
-        guard surfaceView.cellSize.height > 0 else { return }
+        guard surfaceView.cellSizeInPoints.height > 0 else { return }
         guard let rowOffset = currentRowOffset() else { return }
         updateUserScrolledAwayFromBottom()
 
@@ -12662,7 +12688,7 @@ final class GhosttySurfaceScrollView: NSView {
 
     private func documentHeight() -> CGFloat {
         let contentHeight = scrollView.contentSize.height
-        let cellHeight = surfaceView.cellSize.height
+        let cellHeight = surfaceView.cellSizeInPoints.height
         if cellHeight > 0, let scrollbar = surfaceView.scrollbar {
             let documentGridHeight = CGFloat(scrollbar.total) * cellHeight
             let padding = contentHeight - (CGFloat(scrollbar.len) * cellHeight)
@@ -13070,8 +13096,8 @@ extension GhosttyNSView: NSTextInputClient {
         // Use Ghostty's IME point API for accurate cursor position if available.
         var x: Double = 0
         var y: Double = 0
-        var w: Double = cellSize.width
-        var h: Double = cellSize.height
+        var w: Double = cellSizeInPoints.width
+        var h: Double = cellSizeInPoints.height
 #if DEBUG
         if range.length > 0,
            range != selectedRange(),
@@ -13107,7 +13133,7 @@ extension GhosttyNSView: NSTextInputClient {
             x: x,
             y: frame.size.height - y,
             width: w,
-            height: max(h, cellSize.height)
+            height: max(h, cellSizeInPoints.height)
         )
         let winRect = convert(viewRect, to: nil)
         return window.convertToScreen(winRect)

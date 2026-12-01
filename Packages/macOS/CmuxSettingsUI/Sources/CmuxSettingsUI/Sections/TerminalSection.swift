@@ -287,7 +287,7 @@ public struct TerminalSection: View {
                 String(localized: "settings.terminal.smoothScrolling", defaultValue: "Smooth Terminal Scrolling"),
                 subtitle: smoothScrolling.current
                     ? String(localized: "settings.terminal.smoothScrolling.subtitleOn", defaultValue: "Uses native pixel-precise scrollback for trackpads and Magic Mouse gestures. Mouse-reporting terminal apps keep their own wheel handling.")
-                    : String(localized: "settings.terminal.smoothScrolling.subtitleOff", defaultValue: "Uses Ghostty's row-based scrollback handling for terminal wheel gestures.")
+                    : String(localized: "settings.terminal.smoothScrolling.subtitleOff", defaultValue: "Scrolls exactly like Ghostty: a whole row at a time, at Ghostty's speed.")
             ) {
                 Toggle("", isOn: Binding(get: { smoothScrolling.current }, set: { value in
                     smoothScrolling.set(value) {
