@@ -161,8 +161,16 @@ def _open_ssh_workspace(client: cmux, cli: str, *, name: str) -> str:
             trimmed = option.strip()
             if trimmed:
                 ssh_args.extend(["--ssh-option", trimmed])
+    # A default `cmux ssh` workspace runs a persistent SSH PTY and deliberately stays remote after
+    # its terminals exit (WorkspaceRemoteConnectionTests.testRemoteTerminalSessionEndPreservesPersistentPTYWorkspace).
+    # This regression covers the plain-ssh path, which ControlMaster=no selects.
+    ssh_args.extend(["--ssh-option", "ControlMaster=no"])
 
     payload = _run_cli_json(cli, ssh_args)
+    _must(
+        not str(payload.get("persistent_daemon_slot") or ""),
+        f"ControlMaster=no should give a plain ssh workspace, but cmux ssh reserved a persistent PTY slot: {payload}",
+    )
     workspace_id = _resolve_workspace_id(client, payload, before_workspace_ids=before_workspace_ids)
     _wait_remote_ready(client, workspace_id)
     client.select_workspace(workspace_id)
