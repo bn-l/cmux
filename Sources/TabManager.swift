@@ -2008,6 +2008,16 @@ class TabManager: ObservableObject {
         sidebarGitMetadataService.clearSurfaceGitBranch(workspaceId: tabId, panelId: surfaceId)
     }
 
+    /// Tells the terminal that its shell integration reported in, so socket
+    /// input held while the shell started can be delivered. Runs for every
+    /// report, including ones the shell-activity dedupe drops: a respawned
+    /// shell repeats its predecessor's state.
+    func noteSurfaceShellIntegrationReport(tabId: UUID, surfaceId: UUID) {
+        tabs.first(where: { $0.id == tabId })?
+            .terminalPanel(for: surfaceId)?
+            .surface.noteShellIntegrationReport()
+    }
+
     func updateSurfaceShellActivity(
         tabId: UUID,
         surfaceId: UUID,

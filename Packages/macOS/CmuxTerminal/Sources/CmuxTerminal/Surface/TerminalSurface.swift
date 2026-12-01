@@ -217,6 +217,9 @@ public final class TerminalSurface: Identifiable, ObservableObject {
     var pendingSocketInputQueue: [PendingSocketInput] = []
     var pendingSocketInputBytes: Int = 0
     let maxPendingSocketInputBytes = 1_048_576
+    /// Holds socket input while a new runtime surface's shell starts.
+    var socketInputStartupGate = SocketInputStartupGate()
+    var socketInputStartupFallbackTask: Task<Void, Never>?
     var backgroundSurfaceStartQueued = false
     var backgroundSurfaceStartSource: RuntimeSurfaceCreationSource = .normal
     var paneHostAttachCreationSource: RuntimeSurfaceCreationSource = .normal
