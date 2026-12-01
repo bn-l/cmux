@@ -39,12 +39,14 @@ When we change the fork, update this document and the parent submodule SHA.
   layouts, `CompressionIterator`, and embedded surface wheel APIs must be
   reconciled with upstream renderer/compression changes as one unit.
 
-Current cmux pinned fork head: `235251ccd` on fork branch `cmux-1.4.0`: Ghostty
-v1.4.0 merged into the previous pin `75e516284` (branch `cmux-smooth-scroll`),
-plus a Zig 0.17 fix for the helper CLI's usage output (`fa1025f3f`) and the zsh
-Pure prompt redraw fix (section 15). Built with Zig 0.17.0.
+Current cmux pinned fork head: `221275138` on fork branch `cmux-1.4.0`
+(fast-forwarded from `cmux-ios-build` when `mobile-local` merged into `main`):
+Ghostty v1.4.0 merged into the previous pin `75e516284` (branch
+`cmux-smooth-scroll`), plus a Zig 0.17 fix for the helper CLI's usage output
+(`fa1025f3f`), the zsh Pure prompt redraw fix (section 15) and the mobile
+xcframework target (section 16). Built with Zig 0.17.1.
 Prebuilt archive:
-https://github.com/bn-l/ghostty/releases/tag/xcframework-235251ccd774d647c8a8a163e85df24fcd6fa6d7-crashsubdir-cmux-crash-v1
+https://github.com/bn-l/ghostty/releases/tag/xcframework-2212751381bf7082fb66efa229487250ba3fa553-crashsubdir-cmux-crash-v1
 
 ### Ghostty 1.4.0 merge (`75e516284` + v1.4.0 `83fb95624` = `afcdfb972`)
 
@@ -628,12 +630,11 @@ tend to conflict together during rebases.
   - Upstream changes to `GhosttyXCFramework.zig` will conflict; keep the
     `mobile` arm and keep iOS out of `universal`.
 
-The current cmux pin on `main` is `235251ccd` on bn-l/ghostty branch `cmux-1.4.0`
-(Ghostty 1.4.0 merge `afcdfb972` + `fa1025f3f` Zig 0.17 helper fix + section 15).
-Branch `mobile-local` pins `221275138` on bn-l/ghostty branch `cmux-ios-build`
-(a fast-forward of `cmux-1.4.0` + section 16); fast-forward `cmux-1.4.0` to it
-when `mobile-local` merges. bn-l/ghostty `main` is stale (2026-07-15) and is
-not the line these pins live on.
+The current cmux pin on `main` is `221275138` on bn-l/ghostty branch `cmux-1.4.0`
+(Ghostty 1.4.0 merge `afcdfb972` + `fa1025f3f` Zig 0.17 helper fix + section 15
++ section 16). `cmux-1.4.0` was fast-forwarded to it from `cmux-ios-build` when
+`mobile-local` merged (2026-12-01); the previous pin was `235251ccd`.
+bn-l/ghostty `main` is stale (2026-07-15) and is not the line these pins live on.
 The GhosttyKit release and checksum pin must be regenerated whenever this commit
 changes, even for shell-integration-only changes, because the release tag is
 keyed by the Ghostty commit SHA.
