@@ -32,6 +32,9 @@ def _run_shell(
     state_path: Path,
 ) -> tuple[int, str]:
     env = dict(os.environ)
+    # The integration prefers CMUX_BUNDLED_CLI_PATH over `cmux` on PATH; a runner that
+    # sets it (run-tests-v2.sh points it at the tagged CLI) would bypass the fake CLI.
+    env.pop("CMUX_BUNDLED_CLI_PATH", None)
     env.update(
         {
             "PATH": f"{bin_dir}:/usr/bin:/bin:/usr/sbin:/sbin",
