@@ -717,6 +717,67 @@ final class WorkspaceRemoteConnectionTests: XCTestCase {
         XCTAssertTrue(histfile.contains("/dotfiles/.zsh_history"))
     }
 
+    /// A remote host without the user's zsh startup files (no ~/.zlogin is the common case) must
+    /// reach the first prompt with `$?` = 0. A non-zero status there makes `exit` as the first
+    /// command end ssh with that status, and cmux then shows "ssh exited with status 1 … the
+    /// remote VM may have been paused" instead of closing the pane.
+    func testRelayZshBootstrapStartsWithZeroStatusWhenUserStartupFilesAreMissing() throws {
+        // Arrange: the user has a .zshrc but no .zshenv, .zprofile or .zlogin.
+        let onlyZshrc = try runRelayZshFirstCommandStatus { home in
+            try ":\n".write(to: home.appendingPathComponent(".zshrc"), atomically: true, encoding: .utf8)
+        }
+        // Arrange: the user has no zsh startup files at all.
+        let noStartupFiles = try runRelayZshFirstCommandStatus { _ in }
+
+        // Assert
+        XCTAssertEqual(onlyZshrc, "0", "first command saw a failed startup status (user has only .zshrc)")
+        XCTAssertEqual(noStartupFiles, "0", "first command saw a failed startup status (user has no zsh startup files)")
+    }
+
+    /// Writes the generated relay startup files, runs a real interactive login zsh through them
+    /// and returns the `$?` its first command sees.
+    private func runRelayZshFirstCommandStatus(configureUserHome: (URL) throws -> Void) throws -> String {
+        let fileManager = FileManager.default
+        let home = fileManager.temporaryDirectory.appendingPathComponent("cmux-relay-zsh-status-\(UUID().uuidString)")
+        let relayDir = home.appendingPathComponent(".cmux/relay/64012.shell")
+        try fileManager.createDirectory(at: relayDir, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: home) }
+        try configureUserHome(home)
+
+        let bootstrap = RemoteRelayZshBootstrap(shellStateDir: relayDir.path)
+        try writeShellFile(at: relayDir.appendingPathComponent(".zshenv"), lines: bootstrap.zshEnvLines)
+        try writeShellFile(at: relayDir.appendingPathComponent(".zprofile"), lines: bootstrap.zshProfileLines)
+        try writeShellFile(at: relayDir.appendingPathComponent(".zshrc"), lines: bootstrap.zshRCLines(commonShellLines: []))
+        try writeShellFile(at: relayDir.appendingPathComponent(".zlogin"), lines: bootstrap.zshLoginLines)
+
+        let result = runProcess(
+            executablePath: "/usr/bin/env",
+            arguments: [
+                "-i",
+                "HOME=\(home.path)",
+                "TERM=xterm-256color",
+                "SHELL=/bin/zsh",
+                "USER=\(NSUserName())",
+                "PATH=/usr/bin:/bin",
+                "CMUX_REAL_ZDOTDIR=\(home.path)",
+                "ZDOTDIR=\(relayDir.path)",
+                "/bin/zsh",
+                "-ilc",
+                "print -r -- \"cmux-first-status=$?\"",
+            ],
+            timeout: 5
+        )
+
+        XCTAssertFalse(result.timedOut, result.stderr)
+        XCTAssertEqual(result.status, 0, result.stderr)
+        let marker = result.stdout
+            .split(separator: "\n")
+            .last(where: { $0.hasPrefix("cmux-first-status=") })
+        let status = marker.map { String($0.dropFirst("cmux-first-status=".count)) }
+        XCTAssertNotNil(status, "zsh printed no status marker. stdout: \(result.stdout) stderr: \(result.stderr)")
+        return status ?? "missing"
+    }
+
     func testRemoteUTF8LocaleSetupLinesSeedUTF8LocaleWhenMissing() {
         let script = (RemoteShellEnvironment.utf8LocaleSetupLines() + [
             #"printf '%s' "${LANG}|${LC_CTYPE}|${LC_ALL}""#,
