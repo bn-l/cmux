@@ -2219,89 +2219,122 @@ final class GhosttyKeyEquivalentRegressionTests: XCTestCase {
     }
 
     func testCommandShiftVPasteAsPlainTextStillInvokesTerminalFallbackWhenMainMenuMisses() throws {
-        installGhosttyPasteActionSwizzle()
+        // Ghostty defaults Cmd+Shift+V to selection paste. Native clipboard
+        // fallback applies only when that trigger is configured for clipboard paste.
+        try assertCommandShiftVPasteFallback(
+            binding: "performable:super+shift+v=paste_from_clipboard",
+            expectedPlainTextPasteCount: 1,
+            expectedGhosttyKeyDownCount: 0
+        )
+        try assertCommandShiftVPasteFallback(
+            binding: "super+shift+v=paste_from_selection",
+            expectedPlainTextPasteCount: 0,
+            expectedGhosttyKeyDownCount: 1
+        )
+    }
 
-        let hostedTerminal = try makeHostedTerminalWindow()
-        let terminalSurface = hostedTerminal.surface
-        let window = hostedTerminal.window
-        let surfaceView = hostedTerminal.surfaceView
-        defer { window.orderOut(nil) }
+    private func assertCommandShiftVPasteFallback(
+        binding: String,
+        expectedPlainTextPasteCount: Int,
+        expectedGhosttyKeyDownCount: Int
+    ) throws {
+        do {
+            installGhosttyPasteActionSwizzle()
 
-        window.makeFirstResponder(surfaceView)
-        XCTAssertNotNil(surfaceView.terminalSurface)
+            let hostedTerminal = try makeHostedTerminalWindow()
+            let terminalSurface = hostedTerminal.surface
+            let window = hostedTerminal.window
+            let surfaceView = hostedTerminal.surfaceView
+            defer {
+                window.orderOut(nil)
+            }
 
-        let previousMainMenu = NSApp.mainMenu
-        NSApp.mainMenu = installUnrelatedMainMenu()
-        defer { NSApp.mainMenu = previousMainMenu }
+            let config = try XCTUnwrap(ghostty_config_new())
+            defer { ghostty_config_free(config) }
+            let contents = "keybind = \(binding)\n"
+            contents.withCString { pointer in
+                ghostty_config_load_string(config, pointer, UInt(contents.utf8.count), "/__cmux_test__/paste.conf")
+            }
+            ghostty_config_finalize(config)
+            XCTAssertEqual(ghostty_config_diagnostics_count(config), 0)
+            ghostty_surface_update_config(try XCTUnwrap(terminalSurface.surface), config)
 
-        let pasteboard = NSPasteboard.general
-        let pasteboardSnapshot = snapshotPasteboardItems(pasteboard)
-        defer { restorePasteboardItems(pasteboardSnapshot, to: pasteboard) }
-        pasteboard.clearContents()
-        pasteboard.setString("opencode paste plain text", forType: .string)
+            window.makeFirstResponder(surfaceView)
+            XCTAssertNotNil(surfaceView.terminalSurface)
 
-        var pasteInvocationCount = 0
-        let previousPasteHook = ghosttyPasteActionHook
-        ghosttyPasteActionHook = { candidateView, sender in
-            previousPasteHook?(candidateView, sender)
-            guard candidateView === surfaceView else { return }
-            pasteInvocationCount += 1
-        }
-        defer { ghosttyPasteActionHook = previousPasteHook }
+            let previousMainMenu = NSApp.mainMenu
+            NSApp.mainMenu = installUnrelatedMainMenu()
+            defer { NSApp.mainMenu = previousMainMenu }
 
-        var pasteAsPlainTextInvocationCount = 0
-        let previousPasteAsPlainTextHook = ghosttyPasteAsPlainTextActionHook
-        ghosttyPasteAsPlainTextActionHook = { candidateView, sender in
-            previousPasteAsPlainTextHook?(candidateView, sender)
-            guard candidateView === surfaceView else { return }
-            pasteAsPlainTextInvocationCount += 1
-        }
-        defer { ghosttyPasteAsPlainTextActionHook = previousPasteAsPlainTextHook }
+            let pasteboard = NSPasteboard.general
+            let pasteboardSnapshot = snapshotPasteboardItems(pasteboard)
+            defer { restorePasteboardItems(pasteboardSnapshot, to: pasteboard) }
+            pasteboard.clearContents()
+            pasteboard.setString("opencode paste plain text", forType: .string)
 
-        var forwardedCommandVCount = 0
-        let previousKeyEventObserver = GhosttyNSView.debugGhosttySurfaceKeyEventObserver
-        GhosttyNSView.debugGhosttySurfaceKeyEventObserver = { keyEvent in
-            previousKeyEventObserver?(keyEvent)
-            guard keyEvent.action == GHOSTTY_ACTION_PRESS, keyEvent.keycode == 9 else { return }
-            forwardedCommandVCount += 1
-        }
-        defer {
-            GhosttyNSView.debugGhosttySurfaceKeyEventObserver = previousKeyEventObserver
-        }
+            var pasteInvocationCount = 0
+            let previousPasteHook = ghosttyPasteActionHook
+            ghosttyPasteActionHook = { candidateView, sender in
+                previousPasteHook?(candidateView, sender)
+                guard candidateView === surfaceView else { return }
+                pasteInvocationCount += 1
+            }
+            defer { ghosttyPasteActionHook = previousPasteHook }
 
-        guard let event = NSEvent.keyEvent(
-            with: .keyDown,
-            location: .zero,
-            modifierFlags: [.command, .shift],
-            timestamp: ProcessInfo.processInfo.systemUptime,
-            windowNumber: window.windowNumber,
-            context: nil,
-            characters: "V",
-            charactersIgnoringModifiers: "v",
-            isARepeat: false,
-            keyCode: 9
-        ) else {
-            XCTFail("Failed to construct Cmd+Shift+V event")
-            return
-        }
+            var pasteAsPlainTextInvocationCount = 0
+            let previousPasteAsPlainTextHook = ghosttyPasteAsPlainTextActionHook
+            ghosttyPasteAsPlainTextActionHook = { candidateView, sender in
+                previousPasteAsPlainTextHook?(candidateView, sender)
+                guard candidateView === surfaceView else { return }
+                pasteAsPlainTextInvocationCount += 1
+            }
+            defer { ghosttyPasteAsPlainTextActionHook = previousPasteAsPlainTextHook }
 
-        withExtendedLifetime(terminalSurface) {
-            XCTAssertTrue(window.performKeyEquivalent(with: event))
-            XCTAssertEqual(
-                pasteInvocationCount,
-                0,
-                "Cmd+Shift+V should route through pasteAsPlainText instead of the regular terminal paste action"
-            )
-            XCTAssertEqual(
-                pasteAsPlainTextInvocationCount,
-                1,
-                "Cmd+Shift+V should still invoke the terminal pasteAsPlainText action even if the window main-menu fast path misses"
-            )
-            XCTAssertEqual(
-                forwardedCommandVCount,
-                0,
-                "Cmd+Shift+V should not fall back to Ghostty keyDown when the terminal plain-text paste action is available"
-            )
+            var forwardedCommandVCount = 0
+            let previousKeyEventObserver = GhosttyNSView.debugGhosttySurfaceKeyEventObserver
+            GhosttyNSView.debugGhosttySurfaceKeyEventObserver = { keyEvent in
+                previousKeyEventObserver?(keyEvent)
+                guard keyEvent.action == GHOSTTY_ACTION_PRESS, keyEvent.keycode == 9 else { return }
+                forwardedCommandVCount += 1
+            }
+            defer {
+                GhosttyNSView.debugGhosttySurfaceKeyEventObserver = previousKeyEventObserver
+            }
+
+            guard let event = NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: [.command, .shift],
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber,
+                context: nil,
+                characters: "V",
+                charactersIgnoringModifiers: "v",
+                isARepeat: false,
+                keyCode: 9
+            ) else {
+                XCTFail("Failed to construct Cmd+Shift+V event")
+                return
+            }
+
+            withExtendedLifetime(terminalSurface) {
+                XCTAssertTrue(window.performKeyEquivalent(with: event))
+                XCTAssertEqual(
+                    pasteInvocationCount,
+                    0,
+                    "Cmd+Shift+V should route through pasteAsPlainText instead of the regular terminal paste action"
+                )
+                XCTAssertEqual(
+                    pasteAsPlainTextInvocationCount,
+                    expectedPlainTextPasteCount,
+                    "Native plain-text paste must respect the configured Cmd+Shift+V binding: \(binding)"
+                )
+                XCTAssertEqual(
+                    forwardedCommandVCount,
+                    expectedGhosttyKeyDownCount,
+                    "Menu misses must preserve Ghostty-owned selection bindings: \(binding)"
+                )
+            }
         }
     }
 
