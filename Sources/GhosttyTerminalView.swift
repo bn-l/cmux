@@ -5471,21 +5471,6 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
         )
     }
 
-    // MARK: - Clipboard paste
-
-    @IBAction func paste(_ sender: Any?) {
-        guard prepareSurfaceForPaste(reason: "paste.missingSurface") else { return }
-        recordDirectAgentHibernationTerminalInput()
-        _ = performBindingAction("paste_from_clipboard")
-    }
-
-    /// Pastes clipboard text as plain text, stripping any rich formatting.
-    @IBAction func pasteAsPlainText(_ sender: Any?) {
-        guard prepareSurfaceForPaste(reason: "pasteAsPlainText.missingSurface") else { return }
-        recordDirectAgentHibernationTerminalInput()
-        _ = performBindingAction("paste_from_clipboard")
-    }
-
     private func applyConfiguredMenuShortcut(_ shortcut: StoredShortcut, to item: NSMenuItem) {
         guard let keyEquivalent = shortcut.menuItemKeyEquivalent else {
             item.keyEquivalent = ""
@@ -5804,6 +5789,29 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
         performKeyEquivalent(with: event, shouldRetryMainMenu: false)
     }
 
+    /// Claims a consumed, performable root binding for `action` after its native
+    /// menu item missed. Ghostty records the trigger so the paired key release
+    /// is consumed instead of reaching the PTY.
+    private func ghosttyConsumeMenuAction(
+        _ action: String,
+        for event: NSEvent,
+        surface: ghostty_surface_t
+    ) -> Bool {
+        var keyEvent = ghosttyKeyEvent(for: event, surface: surface)
+        let text = textForKeyEvent(event).flatMap { shouldSendText($0) ? $0 : nil } ?? ""
+        return text.withCString { textPointer in
+            keyEvent.text = textPointer
+            return action.withCString { actionPointer in
+                ghostty_surface_key_consume_if_menu_action(
+                    surface,
+                    keyEvent,
+                    actionPointer,
+                    UInt(action.utf8.count)
+                )
+            }
+        }
+    }
+
     private func performKeyEquivalent(with event: NSEvent, shouldRetryMainMenu: Bool) -> Bool {
 #if DEBUG
         let typingTimingStart = CmuxTypingTiming.start()
@@ -5885,9 +5893,23 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
                 }
             }
 
-            // For performable bindings where the menu didn't handle the event,
-            // fall through to keyDown so Ghostty can perform the action directly
-            // (e.g. paste when no menu item exists).
+            // Claim only the actual paste binding (Cmd+V, Cmd+Shift+V), then use the
+            // native action's clipboard handling instead of replaying the key into
+            // Ghostty. Ghostty records the trigger, so its release is consumed too.
+            if isConsumed, !isAll, keySequence.isEmpty, keyTables.isEmpty,
+               flags == [.command] || flags == [.command, .shift],
+               event.charactersIgnoringModifiers?.lowercased() == "v",
+               ghosttyConsumeMenuAction("paste_from_clipboard", for: event, surface: surface) {
+                if flags.contains(.shift) {
+                    pasteAsPlainText(nil)
+                } else {
+                    paste(nil)
+                }
+                return true
+            }
+
+            // Other performable bindings the menu didn't handle fall through to
+            // keyDown so Ghostty performs the action directly.
             keyDown(with: event)
             return true
         }
@@ -13746,5 +13768,24 @@ struct GhosttyTerminalView: NSViewRepresentable {
         coordinator.hostedView = nil
 
         nsView.subviews.forEach { $0.removeFromSuperview() }
+    }
+}
+
+// MARK: - Clipboard paste
+
+// Declared in an extension (as upstream does) so these actions dispatch through
+// Objective-C messaging, the same path AppKit's responder chain and menu items use.
+extension GhosttyNSView {
+    @IBAction func paste(_ sender: Any?) {
+        guard prepareSurfaceForPaste(reason: "paste.missingSurface") else { return }
+        recordDirectAgentHibernationTerminalInput()
+        _ = performBindingAction("paste_from_clipboard")
+    }
+
+    /// Pastes clipboard text as plain text, stripping any rich formatting.
+    @IBAction func pasteAsPlainText(_ sender: Any?) {
+        guard prepareSurfaceForPaste(reason: "pasteAsPlainText.missingSurface") else { return }
+        recordDirectAgentHibernationTerminalInput()
+        _ = performBindingAction("paste_from_clipboard")
     }
 }
