@@ -2016,7 +2016,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             displayToken = "\(baseDisplayToken)\(displaySuffix)"
             let blockLine = "\(linePrefix)\(displayToken)"
             let shellBlockLine = singleQuotedShellLiteral(blockLine)
-            shellCommand = "clear\rprintf '\\033[?1049h\\033[H\\033[2J'; for i in $(seq 1 48); do printf '%s\\n' '\(shellBlockLine)'; done\r"
+            // Keep the command running like a real full-screen program: at the next
+            // prompt the cmux shell integration resets a killed program's modes,
+            // which leaves the alternate screen and drops these lines.
+            shellCommand = "clear\rprintf '\\033[?1049h\\033[H\\033[2J'; for i in $(seq 1 48); do printf '%s\\n' '\(shellBlockLine)'; done; sleep 3600\r"
         case "blank_tail", "wrapped_blank_tail":
             displayToken = baseDisplayToken
             shellCommand = ""
@@ -2480,18 +2483,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 payload["lastCommandResult"] = result
                 if let openedPath = result["openedPath"] as? String {
                     payload["lastCommandOpenedPath"] = openedPath
-                    let canonicalOpenedPath = (openedPath as NSString).resolvingSymlinksInPath
-                    let openedInFilePreview = workspace.panels.values.contains { panel in
-                        guard let filePreview = panel as? FilePreviewPanel else { return false }
-                        return (filePreview.filePath as NSString).resolvingSymlinksInPath == canonicalOpenedPath
-                    }
-                    let openedInMarkdownViewer = workspace.panels.values.contains { panel in
-                        guard let markdown = panel as? MarkdownPanel else { return false }
-                        return (markdown.filePath as NSString).resolvingSymlinksInPath == canonicalOpenedPath
-                    }
-                    payload["lastCommandOpenedInFilePreview"] = openedInFilePreview ? "1" : "0"
-                    payload["lastCommandOpenedInMarkdownViewer"] = openedInMarkdownViewer ? "1" : "0"
                     payload["lastCommandSucceeded"] = "1"
+                    let reportOpenedPanels: @MainActor (inout [String: Any]) -> Void = { payload in
+                        let canonicalOpenedPath = (openedPath as NSString).resolvingSymlinksInPath
+                        let openedInFilePreview = workspace.panels.values.contains { panel in
+                            guard let filePreview = panel as? FilePreviewPanel else { return false }
+                            return (filePreview.filePath as NSString).resolvingSymlinksInPath == canonicalOpenedPath
+                        }
+                        let openedInMarkdownViewer = workspace.panels.values.contains { panel in
+                            guard let markdown = panel as? MarkdownPanel else { return false }
+                            return (markdown.filePath as NSString).resolvingSymlinksInPath == canonicalOpenedPath
+                        }
+                        payload["lastCommandOpenedInFilePreview"] = openedInFilePreview ? "1" : "0"
+                        payload["lastCommandOpenedInMarkdownViewer"] = openedInMarkdownViewer ? "1" : "0"
+                    }
+                    if result["resolutionSource"] as? String == "runtimeOpenURL" {
+                        // Ghostty's link route hands the file to
+                        // `CommandClickFileOpenRouter.deferredOpenFileInCmux`, which
+                        // opens it one main-loop turn later; report after that turn.
+                        lastHandledCommandID = commandID
+                        DispatchQueue.main.async {
+                            var deferredPayload = payload
+                            reportOpenedPanels(&deferredPayload)
+                            writeState(
+                                terminalPanel: terminalPanel,
+                                window: window,
+                                ready: true,
+                                additionalPayload: deferredPayload
+                            )
+                        }
+                        return
+                    }
+                    reportOpenedPanels(&payload)
                 } else if let error = result["error"] as? String {
                     payload["lastCommandError"] = error
                 } else {

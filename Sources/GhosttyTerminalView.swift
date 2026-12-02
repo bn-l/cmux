@@ -3358,6 +3358,7 @@ class GhosttyApp {
                     }
                     #if DEBUG
                     cmuxDebugLog("link.openURL resolvedAsFilePath=\(resolvedPath)")
+                    surfaceView.debugRecordCommandClickRuntimeOpenedFilePath(resolvedPath)
                     #endif
                     let fileURL = URL(fileURLWithPath: resolvedPath)
                     CommandClickFileOpenRouter.deferredOpenFileInCmux(
@@ -3401,6 +3402,9 @@ class GhosttyApp {
                           CommandClickFileOpenRouter.shouldRouteInCmux(path: fileURL.path) else {
                         return false
                     }
+                    #if DEBUG
+                    surfaceView.debugRecordCommandClickRuntimeOpenedFilePath(fileURL.path)
+                    #endif
                     CommandClickFileOpenRouter.deferredOpenFileInCmux(
                         workspace: workspace,
                         preferredWorkspaceId: workspace.id,
@@ -6888,6 +6892,17 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
         commandClickReleaseRuntimeOutcome = outcome
     }
 
+#if DEBUG
+    /// The local file Ghostty's link route sent into cmux during the current
+    /// simulated command-click release (UI-test harness only).
+    private var debugCommandClickRuntimeOpenedFilePath: String?
+
+    fileprivate func debugRecordCommandClickRuntimeOpenedFilePath(_ path: String) {
+        guard commandClickReleaseRoutingActive else { return }
+        debugCommandClickRuntimeOpenedFilePath = path
+    }
+#endif
+
     /// Sends one left-button release to Ghostty and gives the click exactly
     /// one owner: the URL Ghostty opened for it, or cmux's path fallback, or
     /// nothing. Production releases and the debug click helpers share it.
@@ -7543,6 +7558,14 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
         cmuxDebugLog(
             "link.githubReference token=\(reference.rawToken) url=\(reference.url.absoluteString)"
         )
+        // UI tests record what leaves on the URL route instead of opening it,
+        // as Ghostty's own link route does (GHOSTTY_ACTION_OPEN_URL).
+        if UITestCaptureSink().appendLineIfConfigured(
+            envKey: "CMUX_UI_TEST_CAPTURE_OPEN_URL_PATH",
+            line: target.url.absoluteString
+        ) {
+            return
+        }
 #endif
         _ = GhosttyApp.openTerminalWebLink(
             target,
@@ -7713,6 +7736,7 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
 
         ghostty_surface_mouse_pos(surface, clampedPoint.x, bounds.height - clampedPoint.y, mods)
         let pressHandled = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, mods)
+        debugCommandClickRuntimeOpenedFilePath = nil
         let release = dispatchCommandClickRelease(
             surface: surface,
             at: clampedPoint,
@@ -7720,6 +7744,8 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
             mouseMods: mods
         )
         let resolution = release.resolution
+        let runtimeOpenedFilePath = debugCommandClickRuntimeOpenedFilePath
+        debugCommandClickRuntimeOpenedFilePath = nil
 
         var payload: [String: Any] = [
             "pressHandled": pressHandled ? "1" : "0",
@@ -7730,6 +7756,11 @@ class GhosttyNSView: NSView, NSUserInterfaceValidations {
             payload["openedPath"] = resolution.path
             payload["resolutionSource"] = resolution.source.rawValue
             payload["rawToken"] = resolution.rawToken
+        } else if release.runtimeOutcome == .openURL, let runtimeOpenedFilePath {
+            // Ghostty matched the token as a link and its open-URL route sent the
+            // file into cmux, which opens it one main-loop turn later.
+            payload["openedPath"] = runtimeOpenedFilePath
+            payload["resolutionSource"] = "runtimeOpenURL"
         }
         return payload
     }
