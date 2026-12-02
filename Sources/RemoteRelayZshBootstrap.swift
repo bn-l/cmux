@@ -22,7 +22,7 @@ struct RemoteRelayZshBootstrap {
 
     var zshEnvLines: [String] {
         [
-            "[ -f \"$CMUX_REAL_ZDOTDIR/.zshenv\" ] && source \"$CMUX_REAL_ZDOTDIR/.zshenv\"",
+            "if [ -f \"$CMUX_REAL_ZDOTDIR/.zshenv\" ]; then source \"$CMUX_REAL_ZDOTDIR/.zshenv\"; fi",
             "if [ -n \"${ZDOTDIR:-}\" ] && [ \"$ZDOTDIR\" != \"\(shellStateDir)\" ]; then export CMUX_REAL_ZDOTDIR=\"$ZDOTDIR\"; fi",
         ] + sharedHistoryLines + [
             "export ZDOTDIR=\"\(shellStateDir)\"",
@@ -31,19 +31,19 @@ struct RemoteRelayZshBootstrap {
 
     var zshProfileLines: [String] {
         [
-            "[ -f \"$CMUX_REAL_ZDOTDIR/.zprofile\" ] && source \"$CMUX_REAL_ZDOTDIR/.zprofile\"",
+            "if [ -f \"$CMUX_REAL_ZDOTDIR/.zprofile\" ]; then source \"$CMUX_REAL_ZDOTDIR/.zprofile\"; fi",
         ]
     }
 
     func zshRCLines(commonShellLines: [String]) -> [String] {
         sharedHistoryLines + [
-            "[ -f \"$CMUX_REAL_ZDOTDIR/.zshrc\" ] && source \"$CMUX_REAL_ZDOTDIR/.zshrc\"",
+            "if [ -f \"$CMUX_REAL_ZDOTDIR/.zshrc\" ]; then source \"$CMUX_REAL_ZDOTDIR/.zshrc\"; fi",
         ] + commonShellLines
     }
 
     var zshLoginLines: [String] {
         [
-            "[ -f \"$CMUX_REAL_ZDOTDIR/.zlogin\" ] && source \"$CMUX_REAL_ZDOTDIR/.zlogin\"",
+            "if [ -f \"$CMUX_REAL_ZDOTDIR/.zlogin\" ]; then source \"$CMUX_REAL_ZDOTDIR/.zlogin\"; fi",
         ]
     }
 }
