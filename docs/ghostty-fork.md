@@ -39,14 +39,14 @@ When we change the fork, update this document and the parent submodule SHA.
   layouts, `CompressionIterator`, and embedded surface wheel APIs must be
   reconciled with upstream renderer/compression changes as one unit.
 
-Current cmux pinned fork head: `221275138` on fork branch `cmux-1.4.0`
-(fast-forwarded from `cmux-ios-build` when `mobile-local` merged into `main`):
+Current cmux pinned fork head: `6384d4b9e` on fork branch `cmux-1.4.0`:
 Ghostty v1.4.0 merged into the previous pin `75e516284` (branch
 `cmux-smooth-scroll`), plus a Zig 0.17 fix for the helper CLI's usage output
-(`fa1025f3f`), the zsh Pure prompt redraw fix (section 15) and the mobile
-xcframework target (section 16). Built with Zig 0.17.1.
+(`fa1025f3f`), the zsh Pure prompt redraw fix (section 15), the mobile
+xcframework target (section 16) and the menu-owned binding consume API
+(section 17). Built with Zig 0.17.1.
 Prebuilt archive:
-https://github.com/bn-l/ghostty/releases/tag/xcframework-2212751381bf7082fb66efa229487250ba3fa553-crashsubdir-cmux-crash-v1
+https://github.com/bn-l/ghostty/releases/tag/xcframework-6384d4b9e4e391054480fdf969962f2b8df99dda-crashsubdir-cmux-crash-v1
 
 ### Ghostty 1.4.0 merge (`75e516284` + v1.4.0 `83fb95624` = `afcdfb972`)
 
@@ -630,10 +630,28 @@ tend to conflict together during rebases.
   - Upstream changes to `GhosttyXCFramework.zig` will conflict; keep the
     `mobile` arm and keep iOS out of `universal`.
 
-The current cmux pin on `main` is `221275138` on bn-l/ghostty branch `cmux-1.4.0`
-(Ghostty 1.4.0 merge `afcdfb972` + `fa1025f3f` Zig 0.17 helper fix + section 15
-+ section 16). `cmux-1.4.0` was fast-forwarded to it from `cmux-ios-build` when
-`mobile-local` merged (2026-12-01); the previous pin was `235251ccd`.
+### 17) Menu-owned binding consume after a native menu miss
+
+- Commit: `6384d4b9e` (port of manaflow-ai/ghostty `22d6c589fe`, cmux #8895)
+- Files: `include/ghostty.h`, `src/apprt/embedded.zig`, `src/Surface.zig`,
+  `src/input/Binding.zig`
+- Summary:
+  - Adds `ghostty_surface_key_consume_if_menu_action(surface, key, action, len)`.
+    When cmux's native menu item for Cmd+V misses, it claims a consumed,
+    performable root binding for that action (`paste_from_clipboard`); Ghostty
+    records the trigger so the paired release is consumed too, and cmux then
+    runs its native paste action instead of replaying the key into Ghostty.
+  - `keyEventIsBinding` now shares `keyEventBindingEntry` with the new path.
+  - Sequences, key tables, unconsumed, `all:` and `global:` bindings are never
+    claimed (`Binding.Set.Value.isMenuEquivalentAction`).
+- Tests: Ghostty `menu-equivalent action` and `keyboard menu action owns the
+  paired release` tests; cmux `GhosttyKeyEquivalentRegressionTests`.
+
+The current cmux pin on `main` is `6384d4b9e` on bn-l/ghostty branch `cmux-1.4.0`
+(Ghostty 1.4.0 merge `afcdfb972` + `fa1025f3f` Zig 0.17 helper fix + sections 15,
+16 and 17). `cmux-1.4.0` was fast-forwarded to `221275138` from `cmux-ios-build`
+when `mobile-local` merged (2026-12-01), then to `6384d4b9e`; earlier pins were
+`235251ccd` and `221275138`.
 bn-l/ghostty `main` is stale (2026-07-15) and is not the line these pins live on.
 The GhosttyKit release and checksum pin must be regenerated whenever this commit
 changes, even for shell-integration-only changes, because the release tag is
