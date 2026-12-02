@@ -227,6 +227,8 @@ final class WorkspaceContentViewVisibilityTests {
         )
         window.isReleasedWhenClosed = false
         window.contentView = MainWindowHostingView(rootView: root)
+        window.makeKeyAndOrderFront(nil)
+        window.displayIfNeeded()
         defer {
             window.contentView = nil
             window.close()
@@ -236,6 +238,12 @@ final class WorkspaceContentViewVisibilityTests {
         #expect(counts.contentViewBody > 0)
         #expect(counts.workspaceContentBody > 0)
         #expect(counts.verticalTabsSidebarBody > 0)
+        // Setup keeps publishing for a few runloop turns after the first render
+        // (workspace directory and metadata discovery), and such a late change can
+        // land inside the toggle's window. Measure only once the window has gone
+        // quiet, as upstream's version of this test does.
+        let settled = await Self.waitForQuietChromeBodies(counts: counts, window: window)
+        try #require(settled, "The window must stop re-evaluating chrome bodies before the toggle is measured")
 
         counts.reset()
         defaults.set(
@@ -259,6 +267,24 @@ final class WorkspaceContentViewVisibilityTests {
     }
 
     @MainActor
+    /// Waits until three consecutive runloop drains re-evaluate none of the chrome
+    /// bodies (upstream's helper of the same name).
+    private static func waitForQuietChromeBodies(
+        counts: MinimalModeBodyProbeCounts,
+        window: NSWindow
+    ) async -> Bool {
+        var quietRounds = 0
+        for _ in 0..<100 where quietRounds < 3 {
+            counts.reset()
+            await drainMainRunLoop(for: window)
+            let settled = counts.contentViewBody == 0
+                && counts.workspaceContentBody == 0
+                && counts.verticalTabsSidebarBody == 0
+            quietRounds = settled ? quietRounds + 1 : 0
+        }
+        return quietRounds >= 3
+    }
+
     private static func drainMainRunLoop(for window: NSWindow, iterations: Int = 20) async {
         for _ in 0..<iterations {
             window.contentView?.layoutSubtreeIfNeeded()
