@@ -89,6 +89,18 @@ extension TerminalSurface {
     @MainActor
     @discardableResult
     public func sendNamedKey(_ keyName: String) -> NamedKeySendResult {
+        sendNamedKey(keyName, holdWhileShellStarts: true)
+    }
+
+    /// ``sendNamedKey(_:)`` with control over the socket startup hold.
+    ///
+    /// - Parameter holdWhileShellStarts: `false` for keys the user pressed in
+    ///   cmux (a shortcut that stands for a keystroke). Those reach a live
+    ///   surface at once, like typing the key would; only socket input waits
+    ///   for the shell (see ``SocketInputStartupGate``).
+    @MainActor
+    @discardableResult
+    public func sendNamedKey(_ keyName: String, holdWhileShellStarts: Bool) -> NamedKeySendResult {
         guard let event = pendingKeyEvent(for: keyName) else { return .unknownKey }
         guard surface != nil else {
             guard allowsRuntimeSurfaceCreation() else { return .surfaceUnavailable }
@@ -97,7 +109,9 @@ extension TerminalSurface {
             requestInputDemandSurfaceStartIfNeeded()
             return .queued
         }
-        if let queued = queueWhileShellStarts([.key(event)]) { return queued ? .queued : .inputQueueFull }
+        if holdWhileShellStarts, let queued = queueWhileShellStarts([.key(event)]) {
+            return queued ? .queued : .inputQueueFull
+        }
         guard let liveSurface = liveSurfaceForSocketWrite(reason: "socket.sendNamedKey") else {
             return .surfaceUnavailable
         }
@@ -119,12 +133,16 @@ extension TerminalSurface {
     /// heuristic scrolls the cleared screen into scrollback when shell prompt markers
     /// are present; unlike `clear_screen` (⌘K), scrollback is never erased.
     ///
+    /// It is a keystroke the user pressed, not socket input, so the socket startup
+    /// hold does not delay it: a program that never reports a shell prompt would
+    /// otherwise get the Ctrl-L only after the hold's fallback delay.
+    ///
     /// - Returns: `true` when the keystroke was delivered or queued for the focused
     ///   terminal, `false` when no live surface could accept it.
     @MainActor
     @discardableResult
     public func clearScreenKeepingScrollback() -> Bool {
-        return sendNamedKey("ctrl-l").accepted
+        return sendNamedKey("ctrl-l", holdWhileShellStarts: false).accepted
     }
 
     /// The visible viewport text, or nil without a live surface.
