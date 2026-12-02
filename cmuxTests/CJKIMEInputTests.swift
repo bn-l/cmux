@@ -1921,94 +1921,111 @@ final class GhosttyKeyEquivalentRegressionTests: XCTestCase {
         }
     }
 
-    func testStaleKittyKeyboardAfterClearHistoryDoesNotEncodePlainLetterAsCSIU() throws {
-        let captureReadyMarker = "CMUX_KBD_READY_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
-        let captureMarker = "CMUX_KBD_HEX_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
-        let scriptURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("cmux-kbd-capture-\(UUID().uuidString).py")
-        let script = """
-        import os
-        import select
-        import sys
-        import termios
-        import time
-        import tty
+    func testStaleKittyKeyboardAfterClearHistoryDoesNotEncodePlainLetterAsCSIU() async throws {
+        try await AppContextSerialGate.withExclusiveAppContext {
+            let captureMarker = "CMUX_KBD_HEX_\(UUID().uuidString.replacingOccurrences(of: "-", with: ""))"
+            let scriptURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("cmux-kbd-capture-\(UUID().uuidString).py")
+            let readyURL = scriptURL.appendingPathExtension("ready")
+            let captureURL = scriptURL.appendingPathExtension("capture")
+            let pendingCaptureURL = scriptURL.appendingPathExtension("capture.pending")
+            defer {
+                try? FileManager.default.removeItem(at: readyURL)
+                try? FileManager.default.removeItem(at: captureURL)
+                try? FileManager.default.removeItem(at: pendingCaptureURL)
+            }
+            let script = """
+            import os
+            from pathlib import Path
+            import select
+            import sys
+            import termios
+            import time
+            import tty
 
-        fd = 0
-        sys.stdout.write("\\x1b[>3u\(captureReadyMarker)\\n")
-        sys.stdout.flush()
-        old = termios.tcgetattr(fd)
-        try:
-            tty.setraw(fd)
-            data = bytearray()
-            if select.select([sys.stdin], [], [], 2.0)[0]:
-                data.extend(os.read(fd, 1))
-                deadline = time.monotonic() + 1.0
-                idle_deadline = time.monotonic() + 0.35
-                while time.monotonic() < deadline and time.monotonic() < idle_deadline:
-                    if select.select([sys.stdin], [], [], 0.05)[0]:
-                        data.extend(os.read(fd, 64))
-                        idle_deadline = time.monotonic() + 0.35
-        finally:
-            termios.tcsetattr(fd, termios.TCSADRAIN, old)
+            fd = 0
+            old = termios.tcgetattr(fd)
+            try:
+                tty.setraw(fd)
+                Path(__file__ + ".ready").write_text("ready")
+                data = bytearray()
+                if select.select([sys.stdin], [], [], 2.0)[0]:
+                    data.extend(os.read(fd, 1))
+                    deadline = time.monotonic() + 1.0
+                    idle_deadline = time.monotonic() + 0.35
+                    while time.monotonic() < deadline and time.monotonic() < idle_deadline:
+                        if select.select([sys.stdin], [], [], 0.05)[0]:
+                            data.extend(os.read(fd, 64))
+                            idle_deadline = time.monotonic() + 0.35
+            finally:
+                termios.tcsetattr(fd, termios.TCSADRAIN, old)
 
-        print("\\r\\n\(captureMarker)=" + data.hex(), flush=True)
-        """
-        try script.write(to: scriptURL, atomically: true, encoding: .utf8)
-        defer { try? FileManager.default.removeItem(at: scriptURL) }
+            # The parent treats file existence as completion, so publish only
+            # after every byte has been written and the file has been closed.
+            capture = Path(__file__ + ".capture.pending")
+            capture.write_text(data.hex())
+            capture.replace(__file__ + ".capture")
+            print("\\r\\n\(captureMarker)=" + data.hex(), flush=True)
+            """
+            try script.write(to: scriptURL, atomically: true, encoding: .utf8)
+            defer { try? FileManager.default.removeItem(at: scriptURL) }
 
-        let hostedTerminal = try makeHostedTerminalWindow(
-            initialCommand: "/usr/bin/python3 \(shellSingleQuoted(scriptURL.path))"
-        )
-        let window = hostedTerminal.window
-        defer { window.orderOut(nil) }
+            let hostedTerminal = try makeHostedTerminalWindow(
+                initialCommand: "/usr/bin/python3 \(shellSingleQuoted(scriptURL.path))"
+            )
+            let window = hostedTerminal.window
+            defer {
+                window.orderOut(nil)
+            }
 
-        let readyText = try waitForTerminalText(from: hostedTerminal) {
-            $0.contains(captureReadyMarker)
+            // The regression measures PTY input bytes. Observe the child at
+            // that boundary, independent of the renderer's viewport snapshot.
+            let childReady = await AppKitTestEventPump().waitUntil(timeout: .seconds(5)) {
+                FileManager.default.fileExists(atPath: readyURL.path)
+            }
+            XCTAssertTrue(childReady, "Expected the byte-capture child to enter raw mode")
+            guard childReady else { return }
+
+            // Seed the stale protocol state through the same output parser as
+            // the reset. A child-ready file does not acknowledge PTY parsing.
+            try processTerminalOutput(Data("\u{1B}[>3u".utf8), in: hostedTerminal)
+            let keyboardResetData = try cmuxZshTerminalKeyboardResetSequence()
+            XCTAssertEqual(
+                keyboardResetData,
+                Data("\u{1B}[>m\u{1B}[<8u".utf8),
+                "cmuxZshTerminalKeyboardResetSequence must reset modifyOtherKeys and Kitty keyboard state"
+            )
+            try processTerminalOutput(keyboardResetData, in: hostedTerminal)
+
+            // Mirrors the surface.clear_history socket handler path: clear_screen binding, then refresh.
+            XCTAssertTrue(hostedTerminal.surface.performBindingAction("clear_screen"))
+            hostedTerminal.surface.forceRefresh(reason: "unit.clearHistory")
+            await AppKitTestEventPump().drain()
+
+            let sent = hostedTerminal.hostedView.debugSendSyntheticKeyPressAndReleaseForUITest(
+                characters: "c",
+                charactersIgnoringModifiers: "c",
+                keyCode: 8
+            )
+            XCTAssertTrue(sent, "Expected ordinary c keyDown to be dispatched through ghostty_surface_key")
+
+            let captured = await AppKitTestEventPump().waitUntil(timeout: .seconds(5)) {
+                FileManager.default.fileExists(atPath: captureURL.path)
+            }
+            XCTAssertTrue(captured, "Expected the PTY child to publish its captured bytes")
+            guard captured else { return }
+            let capturedHex = try String(contentsOf: captureURL, encoding: .utf8)
+
+            XCTAssertEqual(
+                String(capturedHex),
+                "63",
+                "A plain c at the shell prompt must write one ASCII byte to PTY input, not a Kitty CSI-u sequence"
+            )
+            XCTAssertFalse(
+                capturedHex.contains("1b5b") || capturedHex.contains("39393b"),
+                "PTY input must not contain a CSI-u escape sequence"
+            )
         }
-        XCTAssertTrue(readyText.contains(captureReadyMarker), "Expected Kitty enable marker before clear-history")
-        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-
-        let keyboardResetData = try cmuxZshTerminalKeyboardResetSequence()
-        XCTAssertEqual(
-            keyboardResetData,
-            Data("\u{1B}[>m\u{1B}[<8u".utf8),
-            "cmuxZshTerminalKeyboardResetSequence must reset modifyOtherKeys and Kitty keyboard state"
-        )
-        try processTerminalOutput(keyboardResetData, in: hostedTerminal)
-
-        // Mirrors the surface.clear_history socket handler path: clear_screen binding, then refresh.
-        XCTAssertTrue(hostedTerminal.surface.performBindingAction("clear_screen"))
-        hostedTerminal.surface.forceRefresh(reason: "unit.clearHistory")
-        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
-
-        let sent = hostedTerminal.hostedView.debugSendSyntheticKeyPressAndReleaseForUITest(
-            characters: "c",
-            charactersIgnoringModifiers: "c",
-            keyCode: 8
-        )
-        XCTAssertTrue(sent, "Expected ordinary c keyDown to be dispatched through ghostty_surface_key")
-
-        let captureText = try waitForTerminalText(from: hostedTerminal, timeout: 5) {
-            $0.contains(captureMarker)
-        }
-        guard let markerRange = captureText.range(of: "\(captureMarker)=") else {
-            XCTFail("Expected raw PTY byte capture marker in terminal output: \(captureText)")
-            return
-        }
-        let hexCharacters = Set("0123456789abcdefABCDEF")
-        let capturedHex = captureText[markerRange.upperBound...]
-            .prefix { hexCharacters.contains($0) }
-
-        XCTAssertEqual(
-            String(capturedHex),
-            "63",
-            "A plain c at the shell prompt must write one ASCII byte to PTY input, not a Kitty CSI-u sequence"
-        )
-        XCTAssertFalse(
-            captureText.contains("c9;1:3u") || captureText.contains("99;1:3u"),
-            "CSI-u response bodies must not land in terminal output as printable text"
-        )
     }
 
     // MARK: - Terminal Paste Fallback
