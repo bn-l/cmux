@@ -2729,7 +2729,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     seedCommand = shellCommand
                 }
                 seeded = true
-                sendTextWhenReady(seedCommand, to: workspace, beforeSend: {
+                sendTextWhenReady(seedCommand, to: workspace, asTypedInput: true, beforeSend: {
                     workspace.updatePanelDirectory(panelId: terminalPanel.id, directory: fixtureDirectoryURL.path)
                 })
             }
@@ -7985,7 +7985,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     func sendWelcomeCommandWhenReady(to workspace: Workspace, markShownOnSend: Bool = false) {
-        sendTextWhenReady("cmux welcome\n", to: workspace, beforeSend: {
+        sendTextWhenReady("cmux welcome\n", to: workspace, asTypedInput: true, beforeSend: {
             if markShownOnSend {
                 UserDefaults.standard.set(true, forKey: AccountCatalogSection().welcomeShown.userDefaultsKey)
             }
@@ -8535,13 +8535,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         return tab.focusedTerminalPanel
     }
 
+    /// Delivers `text` to the tab's terminal once it is ready.
+    ///
+    /// - Parameter asTypedInput: `true` for a command line that should run, such as
+    ///   `"cmux welcome\n"`. It is typed, with Return sent as a key, so a shell with
+    ///   bracketed paste enabled runs it. A paste (the default) inserts the text,
+    ///   newlines included, into the shell's line editor without running it; that is
+    ///   always the case once the socket startup hold delivers text after the prompt.
     private func sendTextWhenReady(
         _ text: String,
         to tab: Tab,
         preferredPanelId: UUID? = nil,
+        asTypedInput: Bool = false,
         beforeSend: (() -> Void)? = nil,
         onFailure: (() -> Void)? = nil
     ) {
+        func deliver(to terminalPanel: TerminalPanel) -> Bool {
+            asTypedInput ? terminalPanel.sendInputResult(text).accepted : terminalPanel.sendText(text)
+        }
         let isReactGrabPasteback = preferredPanelId != nil
 #if DEBUG
         let initialTargetPanel = Self.resolveTerminalPanelForTextSend(
@@ -8566,7 +8577,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         ),
            terminalPanel.isAgentHibernated {
             beforeSend?()
-            if !terminalPanel.sendText(text) {
+            if !deliver(to: terminalPanel) {
                 onFailure?()
             }
             return
@@ -8587,7 +8598,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             }
 #endif
             beforeSend?()
-            let didSend = terminalPanel.sendText(text)
+            let didSend = deliver(to: terminalPanel)
 #if DEBUG
             if isReactGrabPasteback, didSend {
                 cmuxDebugLog(
@@ -8646,7 +8657,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             resolved = true
             cleanupObservers()
             beforeSend?()
-            let didSend = terminalPanel.sendText(text)
+            let didSend = deliver(to: terminalPanel)
 #if DEBUG
             if isReactGrabPasteback, didSend {
                 cmuxDebugLog(
@@ -8792,7 +8803,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let lineCount = max((targetBytes + baseBytesPerLine - 1) / baseBytesPerLine, minimumLineCount)
 
         let command = #"awk 'BEGIN { for (i = 1; i <= \#(lineCount); ++i) printf "scrollback %06d\n", i }'"# + "\n"
-        sendTextWhenReady(command, to: tab)
+        sendTextWhenReady(command, to: tab, asTypedInput: true)
     }
 
     @objc func openDebugLoremTab(_ sender: Any?) {
@@ -8806,7 +8817,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             lines.append(String(format: "%04d %@", index, base))
         }
         let payload = lines.joined(separator: "\n") + "\n"
-        sendTextWhenReady(payload, to: tab)
+        sendTextWhenReady(payload, to: tab, asTypedInput: true)
     }
 
     @objc func openDebugAgentSessionReact(_ sender: Any?) {

@@ -1224,7 +1224,7 @@ class TabManager: ObservableObject {
            terminalPanel.surface.surface != nil {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 UserDefaults.standard.set(true, forKey: AccountCatalogSection().welcomeShown.userDefaultsKey)
-                terminalPanel.sendText("cmux welcome\n")
+                terminalPanel.sendInput("cmux welcome\n")
             }
             return
         }
@@ -1244,7 +1244,7 @@ class TabManager: ObservableObject {
             panelsCancellable?.cancel()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 UserDefaults.standard.set(true, forKey: AccountCatalogSection().welcomeShown.userDefaultsKey)
-                terminalPanel.sendText("cmux welcome\n")
+                terminalPanel.sendInput("cmux welcome\n")
             }
         }
 
@@ -5241,7 +5241,7 @@ class TabManager: ObservableObject {
                 }
                 // Use an explicit shell exit command for deterministic child-exit behavior across
                 // startup timing variance; this still exercises the same SHOW_CHILD_EXITED path.
-                rightPanel.sendText("exit\r")
+                rightPanel.sendInput("exit\r")
 
                 // Wait for the right panel to close.
                 let closed = await withCheckedContinuation { (cont: CheckedContinuation<Bool, Never>) in
@@ -5458,7 +5458,7 @@ class TabManager: ObservableObject {
             // Keep child-exit keyboard tests deterministic across user shell configs.
             // `exec cat` exits on a single Ctrl+D and avoids ignore-eof shell settings.
             if let exitPanel = tab.terminalPanel(for: exitPanelId) {
-                exitPanel.sendText("exec cat\r")
+                exitPanel.sendInput("exec cat\r")
             }
 
             var exitPanelAttachedBeforeCtrlD = false
