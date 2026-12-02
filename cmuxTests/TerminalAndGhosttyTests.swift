@@ -2789,12 +2789,16 @@ final class TerminalNotificationDirectInteractionTests: XCTestCase {
             return
         }
 
-        let surface = TerminalSurface(
-            tabId: UUID(),
-            context: GHOSTTY_SURFACE_CONTEXT_SPLIT,
-            configTemplate: nil,
-            workingDirectory: nil
-        )
+        // Ghostty focus only follows the first responder for the terminal that the
+        // window's keyboard focus intent names, so the terminal comes from a real
+        // workspace bound to this window instead of a free-standing surface.
+        let fixture = TerminalPortalTestWorkspace()
+        defer { fixture.tearDown() }
+        fixture.bind(to: window)
+        guard let surface = fixture.workspace.focusedTerminalPanel?.surface else {
+            XCTFail("Expected the fixture workspace's focused terminal")
+            return
+        }
         let hostedView = surface.hostedView
         hostedView.frame = contentView.bounds
         hostedView.autoresizingMask = [.width, .height]

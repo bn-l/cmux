@@ -4860,119 +4860,159 @@ final class WorkspaceTerminalFocusRecoveryTests: XCTestCase {
         )
     }
 
-    func testTerminalFirstResponderFeedbackPreservesActiveFocusTransaction() {
-        let originalAppDelegate = AppDelegate.shared
-        let appDelegate = originalAppDelegate ?? AppDelegate()
-        let manager = TabManager(autoWelcomeIfNeeded: false)
-        let originalTabManager = appDelegate.tabManager
-        let windowId = appDelegate.registerMainWindowContextForTesting(tabManager: manager)
-        AppDelegate.shared = appDelegate
-        appDelegate.tabManager = manager
-        defer {
-            appDelegate.unregisterMainWindowContextForTesting(windowId: windowId)
-            appDelegate.tabManager = originalTabManager
-            AppDelegate.shared = originalAppDelegate
-        }
+    func testTerminalFirstResponderFeedbackPreservesActiveFocusTransaction() async {
+        await AppContextSerialGate.withExclusiveAppContext {
+            let originalAppDelegate = AppDelegate.shared
+            let appDelegate = originalAppDelegate ?? AppDelegate()
+            let manager = TabManager(autoWelcomeIfNeeded: false)
+            let originalTabManager = appDelegate.tabManager
+            let window = makeWindow()
+            defer { window.orderOut(nil) }
+            let windowId = UUID()
+            appDelegate.registerMainWindow(
+                window, windowId: windowId, tabManager: manager,
+                sidebarState: SidebarState(), sidebarSelectionState: SidebarSelectionState()
+            )
+            AppDelegate.shared = appDelegate
+            appDelegate.tabManager = manager
+            defer {
+                appDelegate.unregisterMainWindowContextForTesting(windowId: windowId)
+                appDelegate.forgetRecoverableMainWindowRoute(windowId: windowId)
+                appDelegate.tabManager = originalTabManager
+                AppDelegate.shared = originalAppDelegate
+            }
 
-        guard let workspace = manager.selectedWorkspace,
-              let leftPanelId = workspace.focusedPanelId,
-              let leftPanel = workspace.terminalPanel(for: leftPanelId),
-              let rightPanel = workspace.newTerminalSplit(from: leftPanelId, orientation: .horizontal),
-              let leftPaneId = workspace.paneId(forPanelId: leftPanel.id),
-              let leftTabId = workspace.surfaceIdFromPanelId(leftPanel.id) else {
-            XCTFail("Expected split terminal panels")
-            return
-        }
-
-        let window = makeWindow()
-        defer { window.orderOut(nil) }
-        guard let contentView = window.contentView else {
-            XCTFail("Expected content view")
-            return
-        }
-
-        leftPanel.hostedView.frame = NSRect(x: 0, y: 0, width: 180, height: 220)
-        rightPanel.hostedView.frame = NSRect(x: 180, y: 0, width: 180, height: 220)
-        contentView.addSubview(leftPanel.hostedView)
-        contentView.addSubview(rightPanel.hostedView)
-        leftPanel.hostedView.setVisibleInUI(true)
-        rightPanel.hostedView.setVisibleInUI(true)
-
-        window.makeKeyAndOrderFront(nil)
-        window.displayIfNeeded()
-        contentView.layoutSubtreeIfNeeded()
-        leftPanel.hostedView.layoutSubtreeIfNeeded()
-        rightPanel.hostedView.layoutSubtreeIfNeeded()
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-        FocusSurfaceBroadcaster.shared.flush()
-
-        var firstResponderFeedbackCount = 0
-        leftPanel.hostedView.setFocusHandler {
-            firstResponderFeedbackCount += 1
-            workspace.focusPanel(leftPanel.id, trigger: .terminalFirstResponder)
-        }
-
-        var observedTransactions: [UUID] = []
-        let token = NotificationCenter.default.addObserver(
-            forName: .ghosttyDidFocusSurface,
-            object: nil,
-            queue: nil
-        ) { notification in
-            guard notification.userInfo?[GhosttyNotificationKey.tabId] as? UUID == workspace.id,
-                  notification.userInfo?[GhosttyNotificationKey.surfaceId] as? UUID == leftPanel.id,
-                  let transactionId = notification.userInfo?[GhosttyNotificationKey.focusTransactionId] as? UUID else {
+            guard let workspace = manager.selectedWorkspace,
+                  let leftPanelId = workspace.focusedPanelId,
+                  let leftPanel = workspace.terminalPanel(for: leftPanelId),
+                  let rightPanel = workspace.newTerminalSplit(from: leftPanelId, orientation: .horizontal),
+                  let leftPaneId = workspace.paneId(forPanelId: leftPanel.id),
+                  let leftTabId = workspace.surfaceIdFromPanelId(leftPanel.id) else {
+                XCTFail("Expected split terminal panels")
                 return
             }
-            observedTransactions.append(transactionId)
-        }
-        defer { NotificationCenter.default.removeObserver(token) }
 
-        var sawFirstResponderNotification = false
-        var observedFirstResponderTransactions: [UUID] = []
-        let firstResponderToken = NotificationCenter.default.addObserver(
-            forName: .ghosttyDidBecomeFirstResponderSurface,
-            object: nil,
-            queue: nil
-        ) { notification in
-            guard notification.userInfo?[GhosttyNotificationKey.tabId] as? UUID == workspace.id,
-                  notification.userInfo?[GhosttyNotificationKey.surfaceId] as? UUID == leftPanel.id else {
+            manager.selectWorkspace(workspace)
+            workspace.setPortalRenderingEnabled(true, reason: "focus-feedback-test")
+            appDelegate.setActiveMainWindow(window)
+
+            guard let contentView = window.contentView else {
+                XCTFail("Expected content view")
                 return
             }
-            sawFirstResponderNotification = true
-            if let transactionId = notification.userInfo?[GhosttyNotificationKey.focusTransactionId] as? UUID {
-                observedFirstResponderTransactions.append(transactionId)
+
+            leftPanel.hostedView.frame = NSRect(x: 0, y: 0, width: 180, height: 220)
+            rightPanel.hostedView.frame = NSRect(x: 180, y: 0, width: 180, height: 220)
+            contentView.addSubview(leftPanel.hostedView)
+            contentView.addSubview(rightPanel.hostedView)
+            leftPanel.hostedView.setVisibleInUI(true)
+            rightPanel.hostedView.setVisibleInUI(true)
+            leftPanel.hostedView.setActive(true)
+            rightPanel.hostedView.setActive(true)
+
+            window.makeKeyAndOrderFront(nil)
+            appDelegate.setActiveMainWindow(window)
+            window.displayIfNeeded()
+            contentView.layoutSubtreeIfNeeded()
+            leftPanel.hostedView.layoutSubtreeIfNeeded()
+            rightPanel.hostedView.layoutSubtreeIfNeeded()
+            await AppKitTestEventPump().startSurface(leftPanel.surface)
+            await AppKitTestEventPump().startSurface(rightPanel.surface)
+            leftPanel.hostedView.reconcileGeometryNow()
+            rightPanel.hostedView.reconcileGeometryNow()
+            // The split parks the left view in reparent-focus suppression until the
+            // workspace's next layout attempt. On macOS 26 that attempt can land after
+            // the selection below, which then swallows the feedback under test.
+            workspace.debugAttemptEventDrivenLayoutFollowUpForTesting()
+            XCTAssertFalse(
+                workspace.debugHasPendingReparentFocusSuppressionsForTesting(),
+                "Expected the split's reparent-focus suppression to settle before selection"
+            )
+            appDelegate.noteMainPanelKeyboardFocusIntent(
+                workspaceId: workspace.id, panelId: leftPanel.id, in: window
+            )
+
+            var firstResponderFeedbackCount = 0
+            leftPanel.hostedView.setFocusHandler {
+                firstResponderFeedbackCount += 1
+                workspace.focusPanel(leftPanel.id, trigger: .terminalFirstResponder)
             }
+
+            var observedTransactions: [UUID] = []
+            let token = NotificationCenter.default.addObserver(
+                forName: .ghosttyDidFocusSurface,
+                object: nil,
+                queue: nil
+            ) { notification in
+                guard notification.userInfo?[GhosttyNotificationKey.tabId] as? UUID == workspace.id,
+                      notification.userInfo?[GhosttyNotificationKey.surfaceId] as? UUID == leftPanel.id,
+                      let transactionId = notification.userInfo?[GhosttyNotificationKey.focusTransactionId] as? UUID else {
+                    return
+                }
+                observedTransactions.append(transactionId)
+            }
+            defer { NotificationCenter.default.removeObserver(token) }
+
+            var sawFirstResponderNotification = false
+            var observedFirstResponderTransactions: [UUID] = []
+            let firstResponderToken = NotificationCenter.default.addObserver(
+                forName: .ghosttyDidBecomeFirstResponderSurface,
+                object: nil,
+                queue: nil
+            ) { notification in
+                guard notification.userInfo?[GhosttyNotificationKey.tabId] as? UUID == workspace.id,
+                      notification.userInfo?[GhosttyNotificationKey.surfaceId] as? UUID == leftPanel.id else {
+                    return
+                }
+                sawFirstResponderNotification = true
+                if let transactionId = notification.userInfo?[GhosttyNotificationKey.focusTransactionId] as? UUID {
+                    observedFirstResponderTransactions.append(transactionId)
+                }
+            }
+            defer { NotificationCenter.default.removeObserver(firstResponderToken) }
+
+            let transactionId = UUID()
+            window.makeFirstResponder(nil)
+            workspace.applyTabSelection(
+                tabId: leftTabId,
+                inPane: leftPaneId,
+                focusTransactionId: transactionId
+            )
+            FocusSurfaceBroadcaster.shared.flush()
+
+            // Selection applies focus through the AppKit event queue.  Drain the
+            // queue before inspecting callbacks so this assertion observes the
+            // same first-responder transition as the hosted app.
+            let firstResponderFeedbackObserved = await AppKitTestEventPump().waitUntil(
+                timeout: .seconds(5)
+            ) {
+                firstResponderFeedbackCount > 0
+            }
+            XCTAssertTrue(
+                firstResponderFeedbackObserved,
+                "Expected AppKit first-responder focus to feed back through workspace.focusPanel"
+            )
+
+            XCTAssertGreaterThan(
+                firstResponderFeedbackCount,
+                0,
+                "Expected AppKit first-responder focus to feed back through workspace.focusPanel"
+            )
+            XCTAssertTrue(
+                sawFirstResponderNotification,
+                "Expected the terminal first-responder notification to be posted for the focused panel"
+            )
+            XCTAssertEqual(
+                observedFirstResponderTransactions.last,
+                transactionId,
+                "Terminal first-responder notifications should carry the active focus transaction"
+            )
+            XCTAssertEqual(
+                observedTransactions.last,
+                transactionId,
+                "Terminal first-responder feedback should stay in the active focus transaction instead of starting a new circuit"
+            )
         }
-        defer { NotificationCenter.default.removeObserver(firstResponderToken) }
-
-        let transactionId = UUID()
-        window.makeFirstResponder(nil)
-        workspace.applyTabSelection(
-            tabId: leftTabId,
-            inPane: leftPaneId,
-            focusTransactionId: transactionId
-        )
-        FocusSurfaceBroadcaster.shared.flush()
-
-        XCTAssertGreaterThan(
-            firstResponderFeedbackCount,
-            0,
-            "Expected AppKit first-responder focus to feed back through workspace.focusPanel"
-        )
-        XCTAssertTrue(
-            sawFirstResponderNotification,
-            "Expected the terminal first-responder notification to be posted for the focused panel"
-        )
-        XCTAssertEqual(
-            observedFirstResponderTransactions.last,
-            transactionId,
-            "Terminal first-responder notifications should carry the active focus transaction"
-        )
-        XCTAssertEqual(
-            observedTransactions.last,
-            transactionId,
-            "Terminal first-responder feedback should stay in the active focus transaction instead of starting a new circuit"
-        )
     }
 
     func testTerminalClickRecoversSplitActiveStateWhenFocusCallbackIsSuppressed() {
@@ -5059,7 +5099,9 @@ final class WorkspaceTerminalFocusRecoveryTests: XCTestCase {
 
     func testClearSuppressReparentFocusReassertsGhosttyFocusForCurrentFirstResponder() throws {
 #if DEBUG
-        let workspace = Workspace()
+        let fixture = TerminalPortalTestWorkspace()
+        defer { fixture.tearDown() }
+        let workspace = fixture.workspace
         guard let leftPanelId = workspace.focusedPanelId,
               let leftPanel = workspace.terminalPanel(for: leftPanelId),
               let rightPanel = workspace.newTerminalSplit(from: leftPanelId, orientation: .horizontal) else {
@@ -5070,6 +5112,7 @@ final class WorkspaceTerminalFocusRecoveryTests: XCTestCase {
         XCTAssertEqual(workspace.focusedPanelId, leftPanel.id)
 
         let window = makeWindow()
+        fixture.bind(to: window)
         defer { window.orderOut(nil) }
         guard let contentView = window.contentView else {
             XCTFail("Expected content view")
@@ -5114,7 +5157,7 @@ final class WorkspaceTerminalFocusRecoveryTests: XCTestCase {
         leftPanel.hostedView.clearSuppressReparentFocus()
         XCTAssertTrue(leftPanel.surface.debugDesiredFocusState())
 #else
-        throw TestRequirementFailure("Debug-only regression test")
+        throw XCTSkip("Debug-only regression test")
 #endif
     }
 

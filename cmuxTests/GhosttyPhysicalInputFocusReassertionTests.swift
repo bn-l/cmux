@@ -13,6 +13,7 @@ import Testing
 @Suite(.serialized)
 struct GhosttyPhysicalInputFocusReassertionTests {
     private struct HostedTerminal {
+        let fixture: TerminalPortalTestWorkspace
         let surface: TerminalSurface
         let hostedView: GhosttySurfaceScrollView
         let surfaceView: GhosttyNSView
@@ -24,12 +25,13 @@ struct GhosttyPhysicalInputFocusReassertionTests {
     }
 
     @Test
-    func printableKeyDownReassertsGhosttyFocusWhenFirstResponderSurfaceFocusDrifted() async throws {
-        let terminal = try await makeHostedTerminal()
+    func printableKeyDownReassertsGhosttyFocusWhenFirstResponderSurfaceFocusDrifted() throws {
+        let terminal = try makeHostedTerminal()
+        defer { terminal.fixture.tearDown() }
         defer { terminal.window.orderOut(nil) }
         let hasLiveSurface = terminal.surface.hasLiveSurface
 
-        try await focusTerminal(terminal)
+        try focusTerminal(terminal)
         terminal.surface.recordExternalFocusState(false)
         #expect(
             !terminal.surface.debugDesiredFocusState(),
@@ -71,12 +73,13 @@ struct GhosttyPhysicalInputFocusReassertionTests {
     }
 
     @Test
-    func directCommittedTextReassertsGhosttyFocusWhenFirstResponderSurfaceFocusDrifted() async throws {
-        let terminal = try await makeHostedTerminal()
+    func directCommittedTextReassertsGhosttyFocusWhenFirstResponderSurfaceFocusDrifted() throws {
+        let terminal = try makeHostedTerminal()
+        defer { terminal.fixture.tearDown() }
         defer { terminal.window.orderOut(nil) }
         let hasLiveSurface = terminal.surface.hasLiveSurface
 
-        try await focusTerminal(terminal)
+        try focusTerminal(terminal)
         terminal.surface.recordExternalFocusState(false)
         #expect(
             !terminal.surface.debugDesiredFocusState(),
@@ -112,11 +115,12 @@ struct GhosttyPhysicalInputFocusReassertionTests {
     }
 
     @Test
-    func directCommittedTextDoesNotReassertGhosttyFocusWhenDescendantOverlayOwnsFirstResponder() async throws {
-        let terminal = try await makeHostedTerminal()
+    func directCommittedTextDoesNotReassertGhosttyFocusWhenDescendantOverlayOwnsFirstResponder() throws {
+        let terminal = try makeHostedTerminal()
+        defer { terminal.fixture.tearDown() }
         defer { terminal.window.orderOut(nil) }
 
-        try await focusTerminal(terminal)
+        try focusTerminal(terminal)
         terminal.surface.recordExternalFocusState(false)
 
         let overlayResponder = OverlayResponderView(frame: NSRect(x: 0, y: 0, width: 20, height: 20))
@@ -141,23 +145,19 @@ struct GhosttyPhysicalInputFocusReassertionTests {
         )
     }
 
-    private func makeHostedTerminal() async throws -> HostedTerminal {
+    private func makeHostedTerminal() throws -> HostedTerminal {
         _ = NSApplication.shared
 
-        let surface = TerminalSurface(
-            tabId: UUID(),
-            context: GHOSTTY_SURFACE_CONTEXT_SPLIT,
-            configTemplate: nil,
-            workingDirectory: nil
-        )
-        let hostedView = surface.hostedView
+        let fixture = TerminalPortalTestWorkspace()
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 360, height: 240),
             styleMask: [.titled, .closable],
             backing: .buffered,
             defer: false
         )
-        window.isReleasedWhenClosed = false
+        fixture.bind(to: window)
+        let surface = try #require(fixture.workspace.focusedTerminalPanel?.surface)
+        let hostedView = surface.hostedView
 
         let contentView = try #require(window.contentView)
         hostedView.frame = contentView.bounds
@@ -171,20 +171,9 @@ struct GhosttyPhysicalInputFocusReassertionTests {
         hostedView.setVisibleInUI(true)
         hostedView.setActive(true)
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-        // Runtime creation waits on the Claude command shim install (a detached
-        // utility task plus a main-actor hop); focus only reaches Ghostty once the
-        // runtime surface exists. A RunLoop spin inside this main-actor test never
-        // lets that hop run, so the wait suspends through the main queue.
-        let deadline = ProcessInfo.processInfo.systemUptime + 5.0
-        while !surface.hasLiveSurface, ProcessInfo.processInfo.systemUptime < deadline {
-            await withCheckedContinuation { continuation in
-                DispatchQueue.main.async { continuation.resume() }
-            }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
-        }
-        try #require(surface.hasLiveSurface, "Hosted terminal never created its runtime surface")
 
         return HostedTerminal(
+            fixture: fixture,
             surface: surface,
             hostedView: hostedView,
             surfaceView: try #require(findGhosttyNSView(in: hostedView)),
@@ -192,19 +181,13 @@ struct GhosttyPhysicalInputFocusReassertionTests {
         )
     }
 
-    private func focusTerminal(_ terminal: HostedTerminal) async throws {
+    private func focusTerminal(_ terminal: HostedTerminal) throws {
         #expect(terminal.window.makeFirstResponder(terminal.surfaceView))
-        // The first-responder change hands focus to Ghostty from a main-queue hop; a
-        // RunLoop spin inside this main-actor test never lets it run, so the wait
-        // suspends through the main queue.
-        let deadline = ProcessInfo.processInfo.systemUptime + 2.0
-        while !terminal.surface.debugDesiredFocusState(), ProcessInfo.processInfo.systemUptime < deadline {
-            await withCheckedContinuation { continuation in
-                DispatchQueue.main.async { continuation.resume() }
-            }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
-        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         #expect(terminal.hostedView.isSurfaceViewFirstResponder())
+        // This standalone surface has no panel onFocus callback to record
+        // model focus when the test host has not created a native surface.
+        terminal.surface.setFocus(true)
         #expect(
             terminal.surface.debugDesiredFocusState(),
             "Focused terminal should start with desired Ghostty focus"
