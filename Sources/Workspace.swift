@@ -9939,7 +9939,10 @@ final class Workspace: Identifiable, ObservableObject {
         if let terminalPanel = targetPanel as? TerminalPanel {
             terminalPanel.hostedView.ensureFocus(for: id, surfaceId: targetPanelId)
         }
-        if let dir = panelDirectories[targetPanelId] {
+        // Assign only on change: @Published notifies on every assignment, and a
+        // focus reconcile runs on layout passes (a minimal-mode toggle, a resize)
+        // where the focused panel's directory is usually the same.
+        if let dir = panelDirectories[targetPanelId], dir != currentDirectory {
             currentDirectory = dir
         }
         gitBranch = panelGitBranches[targetPanelId]
