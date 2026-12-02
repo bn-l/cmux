@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression: closing the last SSH surface should clear remote workspace state."""
+"""Regression: exiting SSH panes one by one keeps the workspace remote while one remains; the last exit leaves it disconnected with a reconnect placeholder."""
 
 from __future__ import annotations
 
@@ -222,35 +222,32 @@ def main() -> int:
             client.send_surface(remaining_surface_id, "exit")
             client.send_key_surface(remaining_surface_id, "enter")
 
-            def _remote_cleared() -> bool:
-                row_now = _workspace_row(client, workspace_id)
-                remote_now = row_now.get("remote") or {}
-                if bool(remote_now.get("enabled")):
-                    return False
-                surfaces_now = client.list_surfaces(workspace_id)
-                return len(surfaces_now) == 2
+            # Since the June disconnect change, the last plain-ssh terminal exiting leaves the
+            # workspace remote but disconnected, with one reconnect placeholder pane, instead of
+            # clearing the remote configuration (unit coverage:
+            # WorkspaceRemoteConnectionTests.testRemoteTerminalSessionEndRequestsControlMasterCleanupAndLeavesWorkspaceDisconnected).
+            def _remote_disconnected() -> bool:
+                remote_now = _workspace_row(client, workspace_id).get("remote") or {}
+                return (
+                    str(remote_now.get("state") or "") == "disconnected"
+                    and int(remote_now.get("active_terminal_sessions") or 0) == 0
+                )
 
-            _wait_for(_remote_cleared, timeout_s=15.0, step_s=0.15)
+            try:
+                _wait_for(_remote_disconnected, timeout_s=15.0, step_s=0.15)
+            except cmuxError as exc:
+                raise cmuxError(
+                    f"{exc}: workspace never reached disconnected after the last ssh surface exited. "
+                    f"row={_workspace_row(client, workspace_id)} surfaces={client.list_surfaces(workspace_id)}"
+                ) from exc
 
             final_row = _workspace_row(client, workspace_id)
             final_remote = final_row.get("remote") or {}
-            _must(bool(final_remote.get("enabled")) is False, f"workspace remote metadata should clear after last ssh surface closes: {final_row}")
-            _must(str(final_remote.get("state") or "") == "disconnected", f"workspace should end disconnected after remote metadata clears: {final_row}")
-            _must(int(final_remote.get("active_terminal_sessions") or 0) == 0, f"workspace should report zero active ssh terminal sessions after last ssh surface closes: {final_row}")
-
-            local_surface_ids = [surface_id for _index, surface_id, _focused in client.list_surfaces(workspace_id)]
-            _must(len(local_surface_ids) == 2, f"expected both panes to remain as local terminals after ssh exits, got {local_surface_ids}")
-            for idx, surface_id in enumerate(local_surface_ids):
-                socket_output = _run_surface_probe(
-                    client,
-                    surface_id,
-                    r'''printf '%s' "${CMUX_SOCKET_PATH:-}"''',
-                    f"SSH_LAST_SURFACE_SOCKET_{idx}",
-                ).strip()
-                _must(
-                    not socket_output.startswith("127.0.0.1:"),
-                    f"surface {surface_id} should be local after clearing remote state, got CMUX_SOCKET_PATH={socket_output!r}",
-                )
+            _must(bool(final_remote.get("enabled")) is True, f"workspace should keep its remote configuration for reconnect after the last ssh terminal exits: {final_row}")
+            _must(bool(final_remote.get("connected")) is False, f"workspace should not report a connection after the last ssh terminal exits: {final_row}")
+            _must(int(final_remote.get("active_terminal_sessions") or 0) == 0, f"workspace should report zero active ssh terminal sessions after the last ssh terminal exits: {final_row}")
+            remaining_surfaces = client.list_surfaces(workspace_id)
+            _must(len(remaining_surfaces) == 1, f"expected exactly the reconnect placeholder pane after the last ssh terminal exits, got {remaining_surfaces}")
     finally:
         if workspace_id:
             try:
@@ -259,7 +256,7 @@ def main() -> int:
             except Exception:
                 pass
 
-    print("PASS: exiting all ssh panes clears remote workspace state while fallback local panes remain local")
+    print("PASS: exiting the last plain-ssh pane leaves the workspace remote, disconnected, with one reconnect placeholder")
     return 0
 
 
