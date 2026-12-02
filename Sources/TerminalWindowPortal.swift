@@ -628,6 +628,7 @@ final class WindowTerminalPortal: NSObject {
     private var hasDeferredFullSyncScheduled = false
     private var hasExternalGeometrySyncScheduled = false
     private var pendingExternalGeometrySyncRequiresImmediate = false
+    private var pendingExternalGeometrySyncHasDeferredRequest = false
     private var externalGeometrySyncGeneration: UInt64 = 0
     private var geometryObservers: [NSObjectProtocol] = []
 #if DEBUG
@@ -726,11 +727,21 @@ final class WindowTerminalPortal: NSObject {
         scheduleExternalGeometrySynchronize(forceImmediate: true)
     }
 
-    fileprivate func scheduleExternalGeometrySynchronize(forceImmediate: Bool) {
+    /// - Parameter marksDeferredRequest: `false` only for the follow-up pass below,
+    ///   so that pass cannot schedule another one.
+    fileprivate func scheduleExternalGeometrySynchronize(
+        forceImmediate: Bool,
+        marksDeferredRequest: Bool = true
+    ) {
         // Coalesce to the latest request so ancestor/frame churn (for example
         // sidebar toggles) doesn't resize the PTY at stale intermediate widths.
         externalGeometrySyncGeneration &+= 1
         let generation = externalGeometrySyncGeneration
+        // A non-immediate request promises one extra main-queue hop, so a layout
+        // mutation queued on the same turn lands before the pass reads geometry.
+        if !forceImmediate, marksDeferredRequest {
+            pendingExternalGeometrySyncHasDeferredRequest = true
+        }
         guard !hasExternalGeometrySyncScheduled else {
             pendingExternalGeometrySyncRequiresImmediate =
                 pendingExternalGeometrySyncRequiresImmediate || forceImmediate
@@ -765,7 +776,16 @@ final class WindowTerminalPortal: NSObject {
                 }
                 self.hasExternalGeometrySyncScheduled = false
                 self.pendingExternalGeometrySyncRequiresImmediate = false
+                let hadDeferredRequest = self.pendingExternalGeometrySyncHasDeferredRequest
+                self.pendingExternalGeometrySyncHasDeferredRequest = false
                 self.synchronizeAllEntriesFromExternalGeometryChange()
+                // A flushed pass ran without the extra hop a folded deferred request
+                // was promised, so its geometry may predate a same-turn queued layout
+                // mutation. One follow-up deferred pass honors that contract (as
+                // upstream does); it does not mark itself, so the chain ends there.
+                if hadDeferredRequest, shouldFlushLatestNow {
+                    self.scheduleExternalGeometrySynchronize(forceImmediate: false, marksDeferredRequest: false)
+                }
             }
             var shouldPerformNow = forceImmediate
             if !shouldPerformNow {
