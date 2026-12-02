@@ -9075,8 +9075,11 @@ struct CMUXCLI {
         let environment = ProcessInfo.processInfo.environment
         let colorTerm = Self.normalizedEnvValue(environment["COLORTERM"]) ?? "truecolor"
         let termProgram = Self.normalizedEnvValue(environment["TERM_PROGRAM"]) ?? "ghostty"
+        // The CLI is a bare executable inside the app bundle, so Bundle.main has no
+        // Info.plist; resolve the enclosing app's version when the caller's
+        // environment (a cmux terminal sets it) doesn't provide one.
         let termProgramVersion = Self.normalizedEnvValue(environment["TERM_PROGRAM_VERSION"])
-            ?? (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+            ?? resolvedVersionInfo()["CFBundleShortVersionString"]
             ?? ""
         let trimmedShellFeatures = shellFeatures.trimmingCharacters(in: .whitespacesAndNewlines)
 
