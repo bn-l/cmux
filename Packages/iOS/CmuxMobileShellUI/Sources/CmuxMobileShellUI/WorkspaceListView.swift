@@ -103,11 +103,7 @@ struct WorkspaceListView: View {
     /// The active row filter (All / Unread), shared-model state behind the
     /// toolbar ``WorkspaceListFilterMenu``. Session-transient like a search.
     @State var filter: MobileWorkspaceListFilter = .all
-    @State private var macTitlePickerSwitchTask: Task<Void, Never>?
-    @State private var macTitlePickerSwitchIsCancellation = false
-    @State private var macTitlePickerSwitchGeneration: UInt64 = 0
-    @State private var macTitlePickerPendingSelection: WorkspaceMacSelection?
-    @State var deferredWorkspaceSelectionGeneration: UInt64 = 0
+    @State var macSwitchState = WorkspaceListMacSwitchState()
     /// Stable machine-menu content. Kept as value state so live workspace or
     /// device-tree updates that do not change the actual machine set/name
     /// snapshot do not rebuild an open native Menu. `nil` only before the first
@@ -139,11 +135,11 @@ struct WorkspaceListView: View {
     }
 
     var currentMacTitlePickerSelection: WorkspaceMacSelection {
-        macTitlePickerPendingSelection ?? visibleMacSelection
+        macSwitchState.pendingSelection ?? visibleMacSelection
     }
 
     var macTitlePickerShowsProgress: Bool {
-        macTitlePickerPendingSelection != nil
+        macSwitchState.pendingSelection != nil
     }
 
     /// Whether the list renders grouped sections. Groups are honored whenever the
@@ -375,25 +371,25 @@ struct WorkspaceListView: View {
             cancelStoreSwitch: !startsMachineSwitch
         )
         guard startsMachineSwitch else {
-            macTitlePickerPendingSelection = nil
+            macSwitchState.pendingSelection = nil
             macSelection = selection
             return nil
         }
-        macTitlePickerSwitchGeneration &+= 1
-        let generation = macTitlePickerSwitchGeneration
-        macTitlePickerPendingSelection = selection
+        macSwitchState.generation &+= 1
+        let generation = macSwitchState.generation
+        macSwitchState.pendingSelection = selection
         let task = Task { @MainActor in
             defer {
-                if macTitlePickerSwitchGeneration == generation {
-                    macTitlePickerSwitchTask = nil
-                    macTitlePickerSwitchIsCancellation = false
+                if macSwitchState.generation == generation {
+                    macSwitchState.task = nil
+                    macSwitchState.taskIsCancellation = false
                 }
             }
             await cancelTask?.value
             await applyMacTitlePickerSelection(selection, switchGeneration: generation)
         }
-        macTitlePickerSwitchTask = task
-        macTitlePickerSwitchIsCancellation = false
+        macSwitchState.task = task
+        macSwitchState.taskIsCancellation = false
         return task
     }
 
@@ -415,33 +411,33 @@ struct WorkspaceListView: View {
         restorePreviousOnCancel: Bool = true,
         cancelStoreSwitch: Bool = true
     ) -> Task<Void, Never>? {
-        let pendingSwitchTask = macTitlePickerSwitchTask
-        let pendingSwitchIsCancellation = pendingSwitchTask != nil && macTitlePickerSwitchIsCancellation
+        let pendingSwitchTask = macSwitchState.task
+        let pendingSwitchIsCancellation = pendingSwitchTask != nil && macSwitchState.taskIsCancellation
         if pendingSwitchIsCancellation {
             return pendingSwitchTask
         }
         if pendingSwitchTask != nil {
             pendingSwitchTask?.cancel()
         }
-        macTitlePickerSwitchTask = nil
-        macTitlePickerSwitchIsCancellation = false
-        macTitlePickerPendingSelection = nil
-        macTitlePickerSwitchGeneration &+= 1
-        let generation = macTitlePickerSwitchGeneration
+        macSwitchState.task = nil
+        macSwitchState.taskIsCancellation = false
+        macSwitchState.pendingSelection = nil
+        macSwitchState.generation &+= 1
+        let generation = macSwitchState.generation
         guard pendingSwitchTask != nil else { return nil }
         guard cancelStoreSwitch else { return nil }
         let cancelMacSwitch = cancelMacSwitch
         let task = Task { @MainActor in
             defer {
-                if macTitlePickerSwitchGeneration == generation {
-                    macTitlePickerSwitchTask = nil
-                    macTitlePickerSwitchIsCancellation = false
+                if macSwitchState.generation == generation {
+                    macSwitchState.task = nil
+                    macSwitchState.taskIsCancellation = false
                 }
             }
             await cancelMacSwitch?(restorePreviousOnCancel)
         }
-        macTitlePickerSwitchTask = task
-        macTitlePickerSwitchIsCancellation = true
+        macSwitchState.task = task
+        macSwitchState.taskIsCancellation = true
         return task
     }
 
@@ -453,24 +449,24 @@ struct WorkspaceListView: View {
         func isCurrentSwitchRequest() -> Bool {
             guard !Task.isCancelled else { return false }
             guard let switchGeneration else { return true }
-            return macTitlePickerSwitchGeneration == switchGeneration
+            return macSwitchState.generation == switchGeneration
         }
 
         switch selection {
         case .all, .automatic:
             guard isCurrentSwitchRequest() else { return }
-            macTitlePickerPendingSelection = nil
+            macSwitchState.pendingSelection = nil
             macSelection = selection
         case .machine(let id):
             guard isCurrentSwitchRequest() else { return }
             guard shouldSwitchForMacTitlePickerMachine(id), let switchMac else {
-                macTitlePickerPendingSelection = nil
+                macSwitchState.pendingSelection = nil
                 macSelection = selection
                 return
             }
             let switched = await switchMac(id)
             guard isCurrentSwitchRequest() else { return }
-            macTitlePickerPendingSelection = nil
+            macSwitchState.pendingSelection = nil
             guard switched else { return }
             macSelection = .machine(id)
         }

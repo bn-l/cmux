@@ -27,7 +27,7 @@ extension WorkspaceListView {
     @discardableResult
     func selectWorkspaceFromList(_ id: CmuxMobileShellModel.MobileWorkspacePreview.ID) -> Task<Void, Never>? {
         invalidateDeferredWorkspaceSelection()
-        let selectionGeneration = deferredWorkspaceSelectionGeneration
+        let selectionGeneration = macSwitchState.deferredWorkspaceSelectionGeneration
         guard let cancelTask = prepareWorkspaceSelectionFromList() else {
             selectWorkspace(id)
             return nil
@@ -35,14 +35,14 @@ extension WorkspaceListView {
         let task = Task { @MainActor in
             await cancelTask.value
             guard !Task.isCancelled,
-                  deferredWorkspaceSelectionGeneration == selectionGeneration else { return }
+                  macSwitchState.deferredWorkspaceSelectionGeneration == selectionGeneration else { return }
             selectWorkspace(id)
         }
         return task
     }
 
     func invalidateDeferredWorkspaceSelection() {
-        deferredWorkspaceSelectionGeneration &+= 1
+        macSwitchState.deferredWorkspaceSelectionGeneration &+= 1
     }
 
     var requestWorkspaceClose: ((CmuxMobileShellModel.MobileWorkspacePreview.ID) -> Void)? {
