@@ -39,14 +39,14 @@ When we change the fork, update this document and the parent submodule SHA.
   layouts, `CompressionIterator`, and embedded surface wheel APIs must be
   reconciled with upstream renderer/compression changes as one unit.
 
-Current cmux pinned fork head: `6384d4b9e` on fork branch `cmux-1.4.0`:
+Current cmux pinned fork head: `f178cc111` on fork branch `cmux-1.4.0`:
 Ghostty v1.4.0 merged into the previous pin `75e516284` (branch
 `cmux-smooth-scroll`), plus a Zig 0.17 fix for the helper CLI's usage output
 (`fa1025f3f`), the zsh Pure prompt redraw fix (section 15), the mobile
-xcframework target (section 16) and the menu-owned binding consume API
-(section 17). Built with Zig 0.17.1.
+xcframework target (section 16), the menu-owned binding consume API
+(section 17) and the v1.4.0 action tag order (section 18). Built with Zig 0.17.1.
 Prebuilt archive:
-https://github.com/bn-l/ghostty/releases/tag/xcframework-6384d4b9e4e391054480fdf969962f2b8df99dda-crashsubdir-cmux-crash-v1
+https://github.com/bn-l/ghostty/releases/tag/xcframework-f178cc111093673a9a3da45771711fea16e40d28-crashsubdir-cmux-crash-v1
 
 ### Ghostty 1.4.0 merge (`75e516284` + v1.4.0 `83fb95624` = `afcdfb972`)
 
@@ -81,10 +81,11 @@ renderer-memory hooks) is not in this fork; cherry-pick it when cmux needs it.
 - `itijah` is vendored in `vendor/itijah` because its build.zig does not
   compile with Zig 0.17. `apprt.none` has a no-op `wakeup`.
 - 1.4.0's universal xcframework is macOS only (no iOS slices).
-- Known failing tests: "Terminal: selection activity follows screen switches
-  and resets" (fails on `75e516284` too) and the kitty "temporary file outside
-  directory prefix" test (fails on pristine v1.4.0 when the checkout is under
-  /tmp).
+- Known failing test: the kitty "temporary file outside directory prefix" test
+  (fails on pristine v1.4.0 when the checkout is under /tmp). "Terminal:
+  selection activity follows screen switches and resets" (failed since
+  `75e516284`) was fixed in `7ff19622a`: the token is opaque and a switch back
+  to the primary screen advances it twice (clear + switch).
 - Zig 0.17 notes: dependency fetches need network TLS (they fail inside a
   sandbox), and Zig 0.17.0 stored fetched archives with their top-level
   directory still present, which made the build re-hash them as anonymous
@@ -647,11 +648,29 @@ tend to conflict together during rebases.
 - Tests: Ghostty `menu-equivalent action` and `keyboard menu action owns the
   paired release` tests; cmux `GhosttyKeyEquivalentRegressionTests`.
 
-The current cmux pin on `main` is `6384d4b9e` on bn-l/ghostty branch `cmux-1.4.0`
-(Ghostty 1.4.0 merge `afcdfb972` + `fa1025f3f` Zig 0.17 helper fix + sections 15,
-16 and 17). `cmux-1.4.0` was fast-forwarded to `221275138` from `cmux-ios-build`
-when `mobile-local` merged (2026-12-01), then to `6384d4b9e`; earlier pins were
-`235251ccd` and `221275138`.
+### 18) Action tag order matches Ghostty v1.4.0
+
+- Commit: `f178cc111`
+- Files: `include/ghostty.h`, `src/apprt/action.zig`
+- Summary:
+  - Upstream v1.4.0 declares `GHOSTTY_ACTION_SELECTION_CHANGED` right after
+    `RING_BELL` (tag 53). The fork had kept it last (from `1ae98c991`, written
+    before upstream had the action), so every action from `UNDO` to
+    `RESIZE_WINDOW` was one higher than upstream's.
+  - Fork-only actions go after `RESIZE_WINDOW`, the last v1.4.0 action.
+  - Swift code uses the header names, so cmux needed no source change, only a
+    rebuilt GhosttyKit.
+- Tests: "Action.Key preserves the public C ABI" pins v1.4.0's values
+  (`ring_bell` 52, `selection_changed` 53, `copy_title_to_clipboard` 67,
+  `resize_window` 69); "ghostty.h Action.Key" checks the header order.
+- Conflict note: when merging a newer upstream, take upstream's enum order and
+  update the pinned values in that test from upstream's `ghostty.h`.
+
+The current cmux pin on `main` is `f178cc111` on bn-l/ghostty branch `cmux-1.4.0`
+(Ghostty 1.4.0 merge `afcdfb972` + `fa1025f3f` Zig 0.17 helper fix + sections 15
+to 18). `cmux-1.4.0` was fast-forwarded to `221275138` from `cmux-ios-build`
+when `mobile-local` merged (2026-12-01), then to `6384d4b9e` and `f178cc111`;
+earlier pins were `235251ccd`, `221275138` and `6384d4b9e`.
 bn-l/ghostty `main` is stale (2026-07-15) and is not the line these pins live on.
 The GhosttyKit release and checksum pin must be regenerated whenever this commit
 changes, even for shell-integration-only changes, because the release tag is
