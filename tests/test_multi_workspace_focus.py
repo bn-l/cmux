@@ -85,6 +85,35 @@ def _wait_terminal_in_window(c: cmux, surface_idx: int, timeout: float = 5.0) ->
     return False
 
 
+def _new_selected_workspace(c: cmux) -> str:
+    """Create a workspace and select it. Socket commands only change selection when
+    they ask for focus (skills/cmux-socket-policy), so `new_workspace` alone leaves
+    the current workspace selected and later splits would land there."""
+    ws = c.new_workspace()
+    c.select_workspace(ws)
+    return ws
+
+
+def _focus_webview(c: cmux, panel_id: str, failure: str, timeout: float = 5.0) -> None:
+    """Make the browser's WKWebView first responder. v1 focus_webview only moves
+    first responder; it does not select the browser tab, and `new_surface` leaves
+    the new tab in the background (socket focus policy), so select the surface
+    first, as tests_v2 do. The web view stays hidden until the next render shows
+    the tab ("WebView is hidden"), so keep asking until it holds focus."""
+    c.focus_surface_by_panel(panel_id)
+    deadline = time.time() + timeout
+    last_error: Exception | None = None
+    while time.time() < deadline:
+        try:
+            c.focus_webview(panel_id)
+            if c.is_webview_focused(panel_id):
+                return
+        except cmuxError as e:
+            last_error = e
+        time.sleep(0.05)
+    raise AssertionError(f"{failure} (last error: {last_error})")
+
+
 def test_multi_workspace_terminal_responsive(c: cmux) -> None:
     """
     Create two workspaces with splits, cycle between them, and verify all terminals
@@ -93,7 +122,7 @@ def test_multi_workspace_terminal_responsive(c: cmux) -> None:
     view hierarchy.
     """
     # Workspace A
-    ws_a = c.new_workspace()
+    ws_a = _new_selected_workspace(c)
     time.sleep(0.3)
     c.new_split("right")
     time.sleep(0.8)
@@ -101,7 +130,7 @@ def test_multi_workspace_terminal_responsive(c: cmux) -> None:
     _wait_terminal_in_window(c, 1, timeout=5.0)
 
     # Workspace B
-    ws_b = c.new_workspace()
+    ws_b = _new_selected_workspace(c)
     time.sleep(0.3)
     c.new_split("right")
     time.sleep(0.8)
@@ -160,15 +189,15 @@ def test_three_workspaces_non_last_responsive(c: cmux) -> None:
     responsive. This is the worst case for the old bug since it has two inactive
     workspaces' NSViews stacked above it.
     """
-    ws_a = c.new_workspace()
+    ws_a = _new_selected_workspace(c)
     time.sleep(0.3)
     c.new_split("down")
     time.sleep(0.8)
 
-    ws_b = c.new_workspace()
+    ws_b = _new_selected_workspace(c)
     time.sleep(0.3)
 
-    ws_c = c.new_workspace()
+    ws_c = _new_selected_workspace(c)
     time.sleep(0.3)
 
     # Switch back to workspace A (furthest back in ZStack)
@@ -202,12 +231,12 @@ def test_rapid_workspace_switching_preserves_focus(c: cmux) -> None:
     Rapidly switch between workspaces and verify terminals remain responsive.
     The isHidden toggle must not break view attachment or cause blank terminals.
     """
-    ws_a = c.new_workspace()
+    ws_a = _new_selected_workspace(c)
     time.sleep(0.3)
     c.new_split("right")
     time.sleep(0.8)
 
-    ws_b = c.new_workspace()
+    ws_b = _new_selected_workspace(c)
     time.sleep(0.3)
 
     # Rapid switching
@@ -247,7 +276,7 @@ def test_browser_panel_focus_and_return(c: cmux) -> None:
     then switch back to the terminal. Verifies focus routing works correctly for
     browser panels.
     """
-    ws = c.new_workspace()
+    ws = _new_selected_workspace(c)
     time.sleep(0.3)
 
     # Get the terminal panel ID
@@ -259,16 +288,10 @@ def test_browser_panel_focus_and_return(c: cmux) -> None:
     # Create a browser surface in the same pane
     browser_panel_id = c.new_surface(panel_type="browser", url="about:blank")
 
-    # Focus the browser and verify: wait_for_webview_focus polls the real
+    # Focus the browser and verify: _focus_webview polls the real
     # first-responder signal, so it covers both surface readiness and focus
     # routing without a fixed sleep.
-    c.focus_webview(browser_panel_id)
-    try:
-        c.wait_for_webview_focus(browser_panel_id, timeout_s=5.0)
-    except cmuxError as e:
-        raise AssertionError(
-            "Browser panel should have focus after focus_webview"
-        ) from e
+    _focus_webview(c, browser_panel_id, "Browser panel should have focus after focus_webview")
 
     # Switch back to terminal and verify it's responsive. The marker file is
     # the real completion signal; _wait_marker deadline-bounds the wait.
@@ -295,23 +318,17 @@ def test_browser_focus_across_workspaces(c: cmux) -> None:
     Workspace A has a terminal, workspace B has a browser. Switching between them
     should correctly route focus to each panel type.
     """
-    ws_a = c.new_workspace()
+    ws_a = _new_selected_workspace(c)
     time.sleep(0.3)
 
-    ws_b = c.new_workspace()
+    ws_b = _new_selected_workspace(c)
     time.sleep(0.3)
     # Create a browser in workspace B
     browser_panel_id = c.new_surface(panel_type="browser", url="about:blank")
 
     # Focus browser in workspace B: wait on the real first-responder signal,
     # which also covers surface readiness, instead of a fixed sleep.
-    c.focus_webview(browser_panel_id)
-    try:
-        c.wait_for_webview_focus(browser_panel_id, timeout_s=5.0)
-    except cmuxError as e:
-        raise AssertionError(
-            "Browser should have focus in workspace B"
-        ) from e
+    _focus_webview(c, browser_panel_id, "Browser should have focus in workspace B")
 
     # Switch to workspace A (terminal)
     c.select_workspace(ws_a)
@@ -328,13 +345,7 @@ def test_browser_focus_across_workspaces(c: cmux) -> None:
     # Switch back to workspace B and verify browser still works. Polling the
     # real first-responder signal replaces the post-switch and post-focus sleeps.
     c.select_workspace(ws_b)
-    c.focus_webview(browser_panel_id)
-    try:
-        c.wait_for_webview_focus(browser_panel_id, timeout_s=5.0)
-    except cmuxError as e:
-        raise AssertionError(
-            "Browser should regain focus after switching back to workspace B"
-        ) from e
+    _focus_webview(c, browser_panel_id, "Browser should regain focus after switching back to workspace B")
 
     # Cleanup
     c.close_workspace(ws_b)
