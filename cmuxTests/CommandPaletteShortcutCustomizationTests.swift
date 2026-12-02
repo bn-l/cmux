@@ -277,6 +277,13 @@ final class CommandPaletteShortcutCustomizationTests: XCTestCase {
                     return
                 }
 
+                // The new window's ContentView writes its real (closed) palette
+                // state into the per-window store once it observes the window,
+                // asynchronously; the Ctrl+P wait above can run that sync. Mark the
+                // synthetic palette visible again so Ctrl+U is routed with the
+                // palette open, as Ctrl+P was.
+                appDelegate.setCommandPaletteVisible(true, for: window)
+
                 #if DEBUG
                 XCTAssertTrue(appDelegate.debugHandleCustomShortcut(event: controlUEvent))
                 #else
