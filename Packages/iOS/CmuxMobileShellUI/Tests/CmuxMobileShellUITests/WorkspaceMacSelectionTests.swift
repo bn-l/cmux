@@ -105,7 +105,7 @@ import Testing
         #expect(selected == .all)
     }
 
-    @Test(.disabled("title-picker switch tests fail or deadlock in CI (rotted while this target was unwired); fix and re-enable, see PR 7659")) func cancelingPendingTitlePickerSwitchCancelsUnderlyingSwitch() async throws {
+    @Test(.timeLimit(.minutes(1))) func cancelingPendingTitlePickerSwitchCancelsUnderlyingSwitch() async throws {
         let store = await shellStore(pairedMacs: [
             pairedMac(id: "mac-a", name: "Mac A", lastSeenAt: 20, isActive: true),
             pairedMac(id: "mac-b", name: "Mac B", lastSeenAt: 10),
@@ -185,7 +185,7 @@ import Testing
         #expect(selected == .all)
     }
 
-    @Test(.disabled("title-picker switch tests fail or deadlock in CI (rotted while this target was unwired); fix and re-enable, see PR 7659")) func pendingTitlePickerMachineSelectionLetsAllMacsCancelSwitch() async throws {
+    @Test(.timeLimit(.minutes(1))) func pendingTitlePickerMachineSelectionLetsAllMacsCancelSwitch() async throws {
         let store = await shellStore(pairedMacs: [
             pairedMac(id: "mac-a", name: "Mac A", lastSeenAt: 20, isActive: true),
             pairedMac(id: "mac-b", name: "Mac B", lastSeenAt: 10),
@@ -267,7 +267,7 @@ import Testing
         #expect(selected == .all)
     }
 
-    @Test(.disabled("title-picker switch tests fail or deadlock in CI (rotted while this target was unwired); fix and re-enable, see PR 7659")) func titlePickerWaitsForAllMacsCancelBeforeStartingNextMachineSwitch() async throws {
+    @Test(.timeLimit(.minutes(1))) func titlePickerWaitsForAllMacsCancelBeforeStartingNextMachineSwitch() async throws {
         let store = await shellStore(pairedMacs: [
             pairedMac(id: "mac-a", name: "Mac A", lastSeenAt: 30, isActive: true),
             pairedMac(id: "mac-b", name: "Mac B", lastSeenAt: 20),
@@ -359,7 +359,7 @@ import Testing
         await firstTask?.value
     }
 
-    @Test(.disabled("title-picker switch tests fail or deadlock in CI (rotted while this target was unwired); fix and re-enable, see PR 7659")) func replacingPendingTitlePickerMachineSelectionKeepsRollbackArmed() async throws {
+    @Test(.timeLimit(.minutes(1))) func replacingPendingTitlePickerMachineSelectionKeepsRollbackArmed() async throws {
         let store = await shellStore(pairedMacs: [
             pairedMac(id: "mac-a", name: "Mac A", lastSeenAt: 30, isActive: true),
             pairedMac(id: "mac-b", name: "Mac B", lastSeenAt: 20),
@@ -453,7 +453,7 @@ import Testing
         #expect(selected == .all)
     }
 
-    @Test(.disabled("title-picker switch tests fail or deadlock in CI (rotted while this target was unwired); fix and re-enable, see PR 7659")) func selectingWorkspaceCancelsPendingTitlePickerSwitch() async throws {
+    @Test(.timeLimit(.minutes(1))) func selectingWorkspaceCancelsPendingTitlePickerSwitch() async throws {
         let workspaceID = MobileWorkspacePreview.ID(rawValue: "ws-a")
         let store = await shellStore(pairedMacs: [
             pairedMac(id: "mac-a", name: "Mac A", lastSeenAt: 20, isActive: true),
@@ -518,7 +518,7 @@ import Testing
         #expect(selected == .all)
     }
 
-    @Test(.disabled("title-picker switch tests fail or deadlock in CI (rotted while this target was unwired); fix and re-enable, see PR 7659")) func newerWorkspaceSelectionInvalidatesDeferredRowSelection() async throws {
+    @Test(.timeLimit(.minutes(1))) func newerWorkspaceSelectionInvalidatesDeferredRowSelection() async throws {
         let firstWorkspaceID = MobileWorkspacePreview.ID(rawValue: "ws-a")
         let secondWorkspaceID = MobileWorkspacePreview.ID(rawValue: "ws-b")
         let store = await shellStore(pairedMacs: [
