@@ -4852,9 +4852,11 @@ class TabManager: ObservableObject {
 	    ) async {
         _ = shotsDir // legacy: screenshots removed in favor of IOSurface sampling
 
+        // Typed, not pasted: these are commands to run, and a paste reaching the
+        // shell after its first prompt would only insert them (bracketed paste).
         func sendText(_ panelId: UUID, _ text: String) {
             guard let tp = tab.terminalPanel(for: panelId) else { return }
-            tp.sendText(text)
+            tp.sendInput(text)
         }
 
         // Sample a very top strip so the probe remains valid even after vertical expand/collapse.
