@@ -242,8 +242,16 @@ final class WorkspaceSidebarScrollUITests: XCTestCase {
 
     private func workspaceRow(index: Int, count: Int, app: XCUIApplication) -> XCUIElement {
         let position = "workspace \(index) of \(count)"
-        return app.descendants(matching: .other)
-            .matching(NSPredicate(format: "label ENDSWITH %@", position))
+        // Match the row by its own identifier (SidebarWorkspaceRowView) and the
+        // position text, whatever role AppKit gives the combined row: on macOS 26
+        // it is an AXStaticText that carries the text in its value, not a label.
+        return app.descendants(matching: .any)
+            .matching(NSPredicate(
+                format: "identifier BEGINSWITH %@ AND (label ENDSWITH %@ OR value ENDSWITH %@)",
+                "sidebarWorkspace.",
+                position,
+                position
+            ))
             .firstMatch
     }
 
